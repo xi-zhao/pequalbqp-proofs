@@ -683,10 +683,16 @@ class TrackBLaunchHardeningTests(unittest.TestCase):
     # Finding #14: export_static refuses mismatched --rev and preserves Git landed paths when --catalog is supplied
     def test_peer_review_14_export_static_rev_mismatch_and_explicit_catalog_landed(self):
         repo_root = Path(__file__).resolve().parents[1]
-        parent_rev = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD~1"], text=True).strip()
         with tempfile.TemporaryDirectory() as tmp:
+            # Build a self-contained 2-commit clone so HEAD~1 exists even on shallow (depth=1) CI checkouts
+            clone = Path(tmp) / "two_commits"
+            subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(repo_root), str(clone)], check=True)
+            subprocess.run(["git", "-C", str(clone), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(clone), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(clone), "commit", "--allow-empty", "-q", "-m", "second"], check=True)
+            parent_rev = subprocess.check_output(["git", "-C", str(clone), "rev-parse", "HEAD~1"], text=True).strip()
             with self.assertRaises(ValueError):
-                export_static._load_git_tree_state(repo_root, parent_rev)
+                export_static._load_git_tree_state(clone, parent_rev)
             out_dir = Path(tmp) / "out_cat"
             export_static.main(
                 [
