@@ -101,11 +101,36 @@ def _board_reduction_index(board: dict | None) -> tuple[dict[str, dict], dict[st
     return by_id, cut_paths, cut_slots
 
 
-def next_free_slot(repo_root: Path, unit_id: str, *, board: dict | None = None) -> int:
+def _staged_slots_for_unit(out_dir: Path | None, unit_id: str) -> set[int]:
+    if out_dir is None:
+        return set()
+    root = Path(out_dir)
+    if not root.is_dir():
+        return set()
+    prefix = f"{unit_id}_slot"
+    slots: set[int] = set()
+    for entry in root.iterdir():
+        if entry.is_dir() and entry.name.startswith(prefix):
+            suffix = entry.name[len(prefix):]
+            if suffix.isdigit():
+                val = int(suffix)
+                if 1 <= val <= 999:
+                    slots.add(val)
+    return slots
+
+
+def next_free_slot(
+    repo_root: Path,
+    unit_id: str,
+    *,
+    board: dict | None = None,
+    out_dir: Path | None = None,
+) -> int:
     slug = unit_slug(unit_id)
     local = _local_slots_by_slug(repo_root).get(slug, set())
     _, _, remote_slots = _board_reduction_index(board)
-    used = local | remote_slots.get(unit_id, set())
+    staged = _staged_slots_for_unit(out_dir, unit_id)
+    used = local | remote_slots.get(unit_id, set()) | staged
     for n in range(1, 1000):
         if n not in used:
             return n
@@ -141,9 +166,9 @@ def list_reducible_candidates(
         status = str(live.get("status") or ("landed" if direct_local else "open"))
         if not include_landed and status == "landed":
             continue
-        existing_remote = len(remote_cut_paths.get(uid, set()))
         used_local = local_slots.get(slug, set())
-        existing_cuts = max(existing_remote, len(used_local))
+        used_remote_slots = remote_slots.get(uid, set())
+        existing_cuts = max(len(remote_cut_paths.get(uid, set())), len(used_remote_slots | used_local))
         slots_remaining = max(0, MAX_CUTS_PER_PARENT - existing_cuts)
         default_price = 0 if raw.get("practice_only") else _LEVEL_DEFAULT_PRICE.get(raw.get("level", "solid"), 45)
         price = int(live.get("price", default_price))

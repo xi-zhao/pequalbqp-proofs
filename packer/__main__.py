@@ -68,7 +68,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     repo = Path(args.repo_root).resolve()
     cfg = _load_config(Path(args.config) if args.config else None)
-    desk_url = args.desk_url or cfg.get("desk_url") or os.environ.get("PBQP_DESK_URL") or DEFAULT_DESK_URL
+    desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL") or cfg.get("desk_url") or DEFAULT_DESK_URL
 
     coder = RoleEndpoint.from_dict("coder", cfg["coder"])
     if args.review_file:
@@ -94,7 +94,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
         unit = eligible[0]
 
     ledger = _build_ledger(cfg, Path(args.budget_file) if args.budget_file else None)
-    out_dir = Path(args.out_dir or cfg.get("out_dir") or (repo / ".pbqp-packs"))
+    if args.out_dir:
+        out_dir = Path(args.out_dir)
+    else:
+        cfg_out = Path(cfg.get("out_dir") or ".pbqp-packs")
+        out_dir = cfg_out if cfg_out.is_absolute() else (repo / cfg_out)
 
     result = run_cut_pipeline(
         repo,

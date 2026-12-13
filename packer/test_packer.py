@@ -132,6 +132,36 @@ class DomainAndBoundaryTests(unittest.TestCase):
         self.assertTrue(validate_heterogeneous_roles(codex, claude))
         self.assertTrue(validate_heterogeneous_roles(codex, gemini))
 
+        # Ensure unanchored substrings like "o1"/"o4" do not misclassify non-OpenAI models,
+        # and distinct open-weights models on openai_compatible can review each other.
+        pro1 = RoleEndpoint(role="reviewer", provider="openai_compatible", model="deepseek-pro1")
+        qwen = RoleEndpoint(role="coder", provider="openai_compatible", model="qwen-co4-72b")
+        self.assertNotEqual(pro1.normalized_identity()[0], "openai")
+        self.assertNotEqual(qwen.normalized_identity()[0], "openai")
+        self.assertTrue(validate_heterogeneous_roles(codex, pro1))
+        self.assertTrue(validate_heterogeneous_roles(qwen, pro1))
+        with self.assertRaises(HeterogeneityError):
+            validate_heterogeneous_roles(pro1, pro1)
+
+    def test_parse_check_lean_output_rejects_malformed_outputs(self):
+        env_sha = frozen.environment(REPO_ROOT)
+        unit = get_unit_candidate(REPO_ROOT, "L-sim-6", offline=True)
+        for bad_out in (
+            "",
+            "REJECTED (reduce-waste): child 1 contains S",
+            "CHILDREN 2\nCHILD 1 1 = 1\nMANIFEST {}\nACCEPTED (reduce): x",
+            "CHILDREN 2\nCHILD 1 1 = 1\nCHILD 3 2 = 2\nMANIFEST {}\nACCEPTED (reduce): x",
+            "CHILDREN 2\nCHILD 1 1 = 1\nCHILD 2 2 = 2\nACCEPTED (reduce): x",  # missing MANIFEST
+        ):
+            ok, _, _, _ = parse_check_lean_output(
+                bad_out,
+                parent_statement=unit.statement,
+                imports=unit.imports,
+                environment_sha256=env_sha,
+                practice_only=unit.practice_only,
+            )
+            self.assertFalse(ok, f"expected failure for output: {bad_out!r}")
+
     def test_parse_check_lean_output_matches_committed_r_sim_6_1_child_ids(self):
         env_sha = frozen.environment(REPO_ROOT)
         c1 = "∀ (x1 : ℕ) (x2 : PEqualBQP.Bits x1), PEqualBQP.IsStabilizerState (PEqualBQP.ket x2)"
@@ -462,6 +492,212 @@ class PipelineAndPublisherTests(unittest.TestCase):
             self.assertTrue(timed_out)
             self.assertEqual(rc, 124)
             self.assertTrue(marker.is_file(), "timeout must deliver SIGTERM so check-lean.mjs can clear check.lock")
+
+    def test_publish_confirm_guards_state_path_offline_and_unleased(self):
+        import subprocess
+
+        unit = get_unit_candidate(REPO_ROOT, "L-end-7", offline=True)
+        lean_src = "import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.R_end_7_1 : V := by trivial\n"
+        coder = RoleEndpoint(
+            role="coder",
+            provider="mock",
+            model="gpt-6.3-astra",
+            mock_fn=lambda _: json.dumps(
+                {
+                    "rationale": "Clean split",
+                    "children": [
+                        {"role": "a", "math_claim": "m1", "difficulty": "solid", "statement_hint": "T1"},
+                        {"role": "b", "math_claim": "m2", "difficulty": "solid", "statement_hint": "T2"},
+                    ],
+                    "lean_source": lean_src,
+                }
+            ),
+        )
+        reviewer = RoleEndpoint(
+            role="reviewer",
+            provider="mock",
+            model="claude-opus-4-6",
+            mock_fn=lambda _: json.dumps(
+                {
+                    "decision": "APPROVE",
+                    "summary": "Sound",
+                    "blocking_issues": [],
+                    "child_risks": [
+                        {"index": 1, "verdict": "sound", "note": "ok"},
+                        {"index": 2, "verdict": "sound", "note": "ok"},
+                    ],
+                }
+            ),
+        )
+        fake_v = lambda repo_root, u, *, module, rel_path, lean_source, **kw: self._fake_kernel_accept(
+            u, lean_source, ("1 = 1", "2 = 2")
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            (fake_repo / "units").mkdir(parents=True)
+            (fake_repo / "lean" / "PEqualBQP" / "Outside").mkdir(parents=True)
+            (fake_repo / "tools").mkdir(parents=True)
+            (fake_repo / "units" / "season-1.json").write_bytes((REPO_ROOT / "units" / "season-1.json").read_bytes())
+            pack_root = fake_repo / ".pbqp-packs"
+
+            res = run_cut_pipeline(
+                REPO_ROOT,
+                unit,
+                coder=coder,
+                reviewer=reviewer,
+                out_dir=pack_root,
+                slot=1,
+                verifier_fn=fake_v,
+            )
+            assert res.pack_dir is not None
+            # Generated PUBLISH.sh must pass bash -n
+            syn = subprocess.run(["bash", "-n", str(res.pack_dir / "PUBLISH.sh")], capture_output=True, text=True)
+            self.assertEqual(syn.returncode, 0, syn.stderr)
+
+            # Next free slot skips already-staged slot 1 in pack_root
+            self.assertEqual(next_free_slot(REPO_ROOT, "L-end-7", out_dir=pack_root), 2)
+
+            # --offline with --confirm is refused
+            with self.assertRaises(ValueError):
+                publish_staged_pack(
+                    fake_repo,
+                    res.pack_dir,
+                    desk_url="https://desk.onemorebench.com",
+                    confirm=True,
+                    offline=True,
+                    skip_recheck=True,
+                )
+
+            # unleased dry-run includes local take command (1:1 parity with confirm=True)
+            dry_unleased = publish_staged_pack(
+                fake_repo,
+                res.pack_dir,
+                desk_url="https://desk.onemorebench.com",
+                confirm=False,
+                unleased=True,
+                offline=True,
+                skip_recheck=True,
+            )
+            self.assertEqual(len(dry_unleased.commands), 3)
+            self.assertEqual(dry_unleased.commands[0][:3], ["env", "-u", "PBQP_DESK_URL"])
+
+            # Pre-existing .pbqp-state pointing to another slot is blocked BEFORE take runs
+            state_dir = fake_repo / ".pbqp-state"
+            state_dir.mkdir(parents=True)
+            (state_dir / "L-end-7.json").write_text(
+                json.dumps({"mode": "reduce", "file": "lean/PEqualBQP/Outside/R_end_7_2.lean"}),
+                encoding="utf-8",
+            )
+            invoked: list[list[str]] = []
+            with self.assertRaises(RuntimeError):
+                publish_staged_pack(
+                    fake_repo,
+                    res.pack_dir,
+                    desk_url="https://desk.onemorebench.com",
+                    confirm=True,
+                    skip_recheck=True,
+                    board={"units": [{"id": "L-end-7", "status": "open", "price": 160}]},
+                    run_cmd=lambda cmd, **kw: invoked.append(list(cmd)),
+                )
+            self.assertEqual(invoked, [], "must refuse slot mismatch before invoking take")
+            (state_dir / "L-end-7.json").unlink()
+
+            # Happy-path confirm=True copies verified bytes, calls take/check/submit, marks PUBLISHED
+            def fake_run(cmd, **kw):
+                invoked.append(list(cmd))
+                if "take" in cmd:
+                    (state_dir / "L-end-7.json").write_text(
+                        json.dumps({"mode": "reduce", "file": "lean/PEqualBQP/Outside/R_end_7_1.lean"}),
+                        encoding="utf-8",
+                    )
+
+            pub = publish_staged_pack(
+                fake_repo,
+                res.pack_dir,
+                desk_url="https://desk.onemorebench.com",
+                confirm=True,
+                skip_recheck=True,
+                board={"units": [{"id": "L-end-7", "status": "open", "price": 160}]},
+                run_cmd=fake_run,
+            )
+            self.assertEqual(pub.mode, "published")
+            self.assertEqual(len(invoked), 3)
+            self.assertTrue((fake_repo / "lean/PEqualBQP/Outside/R_end_7_1.lean").is_file())
+            saved_meta = json.loads((res.pack_dir / "package.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved_meta["state"], PackState.PUBLISHED.value)
+
+            # Path traversal in package.json is rejected even when skip_recheck=True
+            saved_meta["state"] = PackState.STAGED.value
+            saved_meta["rel_path"] = "../../outside.lean"
+            (res.pack_dir / "package.json").write_text(json.dumps(saved_meta), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                publish_staged_pack(
+                    fake_repo,
+                    res.pack_dir,
+                    desk_url="https://desk.onemorebench.com",
+                    confirm=False,
+                    offline=True,
+                    skip_recheck=True,
+                )
+
+    def test_pipeline_reject_and_malformed_reviewer_and_claude_bridge_no_tmp_leak(self):
+        import os, subprocess
+
+        unit = get_unit_candidate(REPO_ROOT, "L-end-7", offline=True)
+        lean_src = "import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.R_end_7_1 : V := by trivial\n"
+        coder = RoleEndpoint(
+            role="coder",
+            provider="mock",
+            model="gpt-6.3-astra",
+            mock_fn=lambda _: json.dumps({"rationale": "r", "lean_source": lean_src}),
+        )
+        fake_v = lambda repo_root, u, *, module, rel_path, lean_source, **kw: self._fake_kernel_accept(
+            u, lean_source, ("1 = 1", "2 = 2")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            rejecter = RoleEndpoint(
+                role="reviewer",
+                provider="mock",
+                model="claude-opus-4-6",
+                mock_fn=lambda _: json.dumps(
+                    {"decision": "REJECT", "summary": "False child 1", "blocking_issues": ["counterexample"]}
+                ),
+            )
+            r_rej = run_cut_pipeline(
+                REPO_ROOT, unit, coder=coder, reviewer=rejecter, out_dir=Path(tmp), slot=1, verifier_fn=fake_v
+            )
+            self.assertEqual(r_rej.state, PackState.REJECTED)
+            self.assertIsNone(r_rej.pack_dir)
+
+            broken_rev = RoleEndpoint(
+                role="reviewer",
+                provider="mock",
+                model="claude-opus-4-6",
+                mock_fn=lambda _: "not valid json at all",
+            )
+            r_fail = run_cut_pipeline(
+                REPO_ROOT, unit, coder=coder, reviewer=broken_rev, out_dir=Path(tmp), slot=1, verifier_fn=fake_v
+            )
+            self.assertEqual(r_fail.state, PackState.FAILED)
+
+            # Verify fleet/claude-provider.sh cleans up its mktemp prompt file (no exec trap bypass)
+            tmp_probe = Path(tmp) / "probe_tmp"
+            tmp_probe.mkdir()
+            fake_claude = Path(tmp) / "fake-claude.sh"
+            fake_claude.write_text("#!/usr/bin/env bash\ncat\n", encoding="utf-8")
+            fake_claude.chmod(0o755)
+            env = dict(os.environ, TMPDIR=str(tmp_probe), CLAUDE_BIN=str(fake_claude))
+            proc = subprocess.run(
+                ["bash", str(REPO_ROOT / "fleet" / "claude-provider.sh")],
+                input="hello-claude",
+                text=True,
+                capture_output=True,
+                env=env,
+                check=True,
+            )
+            self.assertEqual(proc.stdout, "hello-claude")
+            self.assertEqual(list(tmp_probe.iterdir()), [], "claude-provider.sh leaked temp prompt file")
 
 
 if __name__ == "__main__":

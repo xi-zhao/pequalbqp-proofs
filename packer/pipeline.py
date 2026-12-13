@@ -105,9 +105,6 @@ def _render_review_markdown(pkg: CutPackage, lean_source: str) -> str:
 
 
 def _render_publish_script(pkg: CutPackage, lean_filename: str) -> str:
-    uid = shlex.quote(pkg.parent_id)
-    rel = shlex.quote(pkg.rel_path)
-    src = shlex.quote(lean_filename)
     return "\n".join(
         [
             "#!/usr/bin/env bash",
@@ -116,16 +113,49 @@ def _render_publish_script(pkg: CutPackage, lean_filename: str) -> str:
             "set -euo pipefail",
             "",
             'PACK_DIR="$(cd "$(dirname "$0")" && pwd)"',
-            'REPO_ROOT="${PBQP_REPO_ROOT:-$(pwd)}"',
+            'if [ -n "${PBQP_REPO_ROOT:-}" ]; then',
+            '  REPO_ROOT="$(cd "${PBQP_REPO_ROOT}" && pwd)"',
+            'elif [ -x "$PACK_DIR/../../tools/pbqp.sh" ]; then',
+            '  REPO_ROOT="$(cd "$PACK_DIR/../.." && pwd)"',
+            "else",
+            '  REPO_ROOT="$(pwd)"',
+            "fi",
+            f"UNIT_ID={shlex.quote(pkg.parent_id)}",
+            f"EXPECTED_REL={shlex.quote(pkg.rel_path)}",
+            f"SRC_NAME={shlex.quote(lean_filename)}",
             'export PBQP_DESK_URL="${PBQP_DESK_URL:-https://desk.onemorebench.com}"',
             "",
-            f'echo "==> Staging {pkg.rel_path} for {pkg.parent_id}"',
-            f'cd "$REPO_ROOT"',
-            f'tools/pbqp.sh take {uid} --reduce "$@"',
-            f'cp "$PACK_DIR/{src}" "$REPO_ROOT/{rel}"',
-            f'tools/pbqp.sh check {uid} --reduce',
-            f'echo "Verified locally. To publish a live PR, run:"',
-            f'echo "  tools/pbqp.sh submit {uid} --reduce --send"',
+            'if [ ! -x "$REPO_ROOT/tools/pbqp.sh" ]; then',
+            '  echo "ERROR: tools/pbqp.sh not found under $REPO_ROOT; set PBQP_REPO_ROOT." >&2',
+            "  exit 1",
+            "fi",
+            'if [ -e "$REPO_ROOT/$EXPECTED_REL" ]; then',
+            '  echo "ERROR: target file already exists: $REPO_ROOT/$EXPECTED_REL" >&2',
+            "  exit 1",
+            "fi",
+            'STATE_META="$REPO_ROOT/.pbqp-state/${UNIT_ID}.json"',
+            'if [ -f "$STATE_META" ]; then',
+            '  python3 - "$STATE_META" "$EXPECTED_REL" <<\'PY\'',
+            "import json, sys",
+            'meta = json.loads(open(sys.argv[1], encoding="utf-8").read())',
+            'if meta.get("mode") != "reduce" or meta.get("file") != sys.argv[2]:',
+            '    sys.exit(f"ERROR: existing .pbqp-state points to mode={meta.get(\'mode\')!r}, file={meta.get(\'file\')!r} (expected reduce, {sys.argv[2]!r})")',
+            "PY",
+            "fi",
+            "",
+            'echo "==> Staging $EXPECTED_REL for $UNIT_ID in $REPO_ROOT"',
+            'cd "$REPO_ROOT"',
+            'tools/pbqp.sh take "$UNIT_ID" --reduce "$@"',
+            'python3 - "$STATE_META" "$EXPECTED_REL" <<\'PY\'',
+            "import json, sys",
+            'meta = json.loads(open(sys.argv[1], encoding="utf-8").read())',
+            'if meta.get("mode") != "reduce" or meta.get("file") != sys.argv[2]:',
+            '    sys.exit(f"ERROR: take --reduce selected {meta.get(\'file\')!r}, expected {sys.argv[2]!r}")',
+            "PY",
+            'cp "$PACK_DIR/$SRC_NAME" "$REPO_ROOT/$EXPECTED_REL"',
+            'tools/pbqp.sh check "$UNIT_ID" --reduce',
+            'echo "Verified locally. To publish a live PR, run:"',
+            'echo "  tools/pbqp.sh submit $UNIT_ID --reduce --send"',
             "",
         ]
     )
@@ -189,7 +219,11 @@ def run_cut_pipeline(
             error=f"unit {unit.id} already has {unit.existing_cuts}/3 admitted cuts",
         )
 
-    chosen_slot = slot if slot is not None else next_free_slot(repo_root, unit.id, board=board)
+    chosen_slot = (
+        slot
+        if slot is not None
+        else next_free_slot(repo_root, unit.id, board=board, out_dir=out_dir)
+    )
     module, rel_path = reduction_paths(unit.id, chosen_slot)
 
     state = PackState.PLANNED
@@ -216,7 +250,7 @@ def run_cut_pipeline(
                 rel_path=rel_path,
                 repo_root=repo_root,
                 prior_draft=last_draft,
-                red_team_feedback=last_red_team if rep == 0 else None,
+                red_team_feedback=last_red_team,
                 kernel_error=kernel_error,
             )
             reply = invoke_role(coder, prompt, ledger=ledger, repo_root=repo_root)
@@ -390,15 +424,22 @@ def verify_staged_pack(
     if not meta_path.is_file():
         raise FileNotFoundError(f"missing package.json in {pack_dir}")
     pkg = CutPackage.from_dict(json.loads(meta_path.read_text(encoding="utf-8")))
-    lean_path = pack_dir / Path(pkg.rel_path).name
+    expected_module, expected_rel = reduction_paths(pkg.parent_id, pkg.slot)
+    if pkg.module != expected_module or pkg.rel_path != expected_rel:
+        raise ValueError(
+            f"staged package path/module mismatch (got module={pkg.module!r}, rel_path={pkg.rel_path!r}; "
+            f"expected module={expected_module!r}, rel_path={expected_rel!r})"
+        )
+    lean_path = pack_dir / Path(expected_rel).name
     if not lean_path.is_file():
         raise FileNotFoundError(f"missing Lean file {lean_path}")
-    lean_source = lean_path.read_text(encoding="utf-8")
-    actual_sha = hashlib.sha256(lean_source.encode("utf-8")).hexdigest()
+    lean_bytes = lean_path.read_bytes()
+    actual_sha = hashlib.sha256(lean_bytes).hexdigest()
     if actual_sha != pkg.file_sha256:
         raise ValueError(
             f"staged Lean bytes SHA-256 mismatch (package.json={pkg.file_sha256}, disk={actual_sha})"
         )
+    lean_source = lean_bytes.decode("utf-8")
     unit = get_unit_candidate(repo_root, pkg.parent_id, offline=True)
     verdict = verifier_fn(
         repo_root,

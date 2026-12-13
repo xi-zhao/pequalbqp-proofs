@@ -45,16 +45,20 @@ class RoleEndpoint:
         model_norm = re.sub(r"[^a-z0-9.+-]+", "-", (self.model or "").strip().lower()).strip("-")
         prov = (self.provider or "").strip().lower()
         cmd_text = " ".join(self.command).lower()
-        if any(k in model_norm for k in ("gpt", "codex", "o1", "o3", "o4", "astra")) or "codex" in cmd_text:
+        is_openai_model = (
+            any(k in model_norm for k in ("gpt", "codex", "astra"))
+            or bool(re.search(r"(?:^|-)o[134](?:$|-)", model_norm))
+        )
+        if is_openai_model or "codex" in cmd_text:
             family = "openai"
         elif "claude" in model_norm or prov == "anthropic" or "claude" in cmd_text:
             family = "anthropic"
         elif "gemini" in model_norm or prov == "gemini" or "agy" in cmd_text:
             family = "google"
-        elif prov in ("mock", "file"):
+        elif prov in ("mock", "file", "openai_compatible"):
             family = f"{prov}:{model_norm}"
         else:
-            family = prov or "unknown"
+            family = f"{prov or 'unknown'}:{model_norm}"
         return family, model_norm
 
     @classmethod
@@ -95,7 +99,9 @@ def validate_heterogeneous_roles(
     """
     c_fam, c_mod = coder.normalized_identity()
     r_fam, r_mod = reviewer.normalized_identity()
-    same = (c_mod == r_mod) or (c_fam == r_fam and not c_fam.startswith(("mock:", "file:")))
+    same = (c_mod == r_mod) or (
+        c_fam == r_fam and c_fam in ("openai", "anthropic", "google")
+    )
     if same and not allow_same_model:
         raise HeterogeneityError(
             f"heterogeneous review required: coder ({coder.model} / {c_fam}) and "

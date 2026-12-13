@@ -31,4 +31,4 @@ if [ -n "${CLAUDE_EFFORT:-}" ]; then
   ARGS+=(--effort "${CLAUDE_EFFORT}")
 fi
 
-exec "$CLAUDE_BIN" "${ARGS[@]}" <"$PROMPT_FILE"
+"$CLAUDE_BIN" "${ARGS[@]}" <"$PROMPT_FILE"
