@@ -145,6 +145,7 @@ def list_reducible_candidates(
     offline: bool = False,
     program: str | None = None,
     include_landed: bool = False,
+    hard_only: bool = False,
 ) -> list[UnitCandidate]:
     """List catalog units eligible for `--kind cut` reductions, ranked by impact."""
     catalog = load_catalog(repo_root)
@@ -158,6 +159,8 @@ def list_reducible_candidates(
         if raw.get("reductions") is not True or raw.get("kind") != "prove":
             continue
         if program and raw.get("program") != program:
+            continue
+        if hard_only and raw.get("level") not in ("hard", "open"):
             continue
         uid = raw["id"]
         slug = unit_slug(uid)

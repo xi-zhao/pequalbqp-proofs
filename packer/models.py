@@ -12,6 +12,45 @@ CHILD_BASE_PRICE = 45
 MAX_CUTS_PER_PARENT = 3
 MIN_CHILDREN_PER_CUT = 2
 MAX_CHILDREN_PER_CUT = 4
+DEFAULT_MAX_CHILD_CHARS = 1200
+CHECKLEMMA_MAX_CHILD_CHARS = 2000
+
+
+@dataclass(frozen=True)
+class RubricThresholds:
+    """3-axis benchmark quality bar: valuable, easy to verify, and hard to solve."""
+
+    min_value: int = 4
+    min_verifiability: int = 4
+    min_hardness: int = 4
+    max_child_chars: int = DEFAULT_MAX_CHILD_CHARS
+
+    def __post_init__(self) -> None:
+        for name in ("min_value", "min_verifiability", "min_hardness"):
+            val = getattr(self, name)
+            if type(val) is not int or not (1 <= val <= 5):
+                raise ValueError(f"rubric threshold {name} must be an integer in 1..5, got {val!r}")
+        if type(self.max_child_chars) is not int or not (
+            100 <= self.max_child_chars <= CHECKLEMMA_MAX_CHILD_CHARS
+        ):
+            raise ValueError(
+                f"max_child_chars must be an integer in 100..{CHECKLEMMA_MAX_CHILD_CHARS}, "
+                f"got {self.max_child_chars!r}"
+            )
+
+    def to_dict(self) -> dict[str, int]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> RubricThresholds:
+        if not data:
+            return cls()
+        return cls(
+            min_value=int(data.get("min_value", 4)),
+            min_verifiability=int(data.get("min_verifiability", 4)),
+            min_hardness=int(data.get("min_hardness", 4)),
+            max_child_chars=int(data.get("max_child_chars", DEFAULT_MAX_CHILD_CHARS)),
+        )
 
 
 class PackState(StrEnum):
@@ -108,6 +147,9 @@ class ChildRisk:
     index: int
     verdict: Literal["sound", "questionable", "false_or_trivial"]
     note: str
+    value_score: int = 0
+    verifiability_score: int = 0
+    hardness_score: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -134,6 +176,9 @@ class RedTeamVerdict:
                 index=int(r["index"]),
                 verdict=r["verdict"],
                 note=str(r["note"]),
+                value_score=int(r.get("value_score", 0)),
+                verifiability_score=int(r.get("verifiability_score", 0)),
+                hardness_score=int(r.get("hardness_score", 0)),
             )
             for r in (data.get("child_risks") or ())
         )
@@ -418,8 +463,24 @@ def parse_cut_draft(
     )
 
 
-def parse_red_team_verdict(raw_text: str, *, reviewer_model: str) -> RedTeamVerdict:
-    """Strictly parse a Red-Team reviewer response, failing closed on ambiguity or inconsistency."""
+def _parse_score_1_5(item: dict[str, Any], field: str, child_idx: int) -> int:
+    val = item.get(field)
+    if type(val) is not int or not (1 <= val <= 5):
+        raise BoundaryParseError(
+            f"child_risks[{child_idx}].{field} must be an integer in 1..5 (got {val!r})"
+        )
+    return val
+
+
+def parse_red_team_verdict(
+    raw_text: str,
+    *,
+    reviewer_model: str,
+    thresholds: RubricThresholds | None = None,
+    expected_children: int | None = None,
+) -> RedTeamVerdict:
+    """Strictly parse a Red-Team reviewer response, failing closed on ambiguity or rubric shortfalls."""
+    bar = thresholds or RubricThresholds()
     obj = extract_json_object(raw_text)
     decision = obj.get("decision")
     if decision not in ("APPROVE", "REVISE", "REJECT"):
@@ -439,29 +500,67 @@ def parse_red_team_verdict(raw_text: str, *, reviewer_model: str) -> RedTeamVerd
     if not isinstance(raw_risks, list):
         raise BoundaryParseError("reviewer JSON 'child_risks' must be a list")
     risks: list[ChildRisk] = []
+    seen_indices: set[int] = set()
     for pos, item in enumerate(raw_risks, 1):
         if not isinstance(item, dict):
             raise BoundaryParseError("each item in 'child_risks' must be an object")
         idx = item.get("index", pos)
         if type(idx) is not int or idx < 1 or idx > MAX_CHILDREN_PER_CUT:
             raise BoundaryParseError(f"invalid child_risks index: {idx!r}")
+        if idx in seen_indices:
+            raise BoundaryParseError(f"duplicate child_risks index: {idx}")
+        seen_indices.add(idx)
         verdict = item.get("verdict")
         if verdict not in ("sound", "questionable", "false_or_trivial"):
             raise BoundaryParseError(
                 f"child_risks[{idx}].verdict must be sound|questionable|false_or_trivial (got {verdict!r})"
             )
+        value_score = _parse_score_1_5(item, "value_score", idx)
+        verifiability_score = _parse_score_1_5(item, "verifiability_score", idx)
+        hardness_score = _parse_score_1_5(item, "hardness_score", idx)
         note = str(item.get("note", "")).strip()
-        risks.append(ChildRisk(index=idx, verdict=verdict, note=note))
-
-    # Fail-closed consistency invariant: APPROVE cannot coexist with blocking issues
-    # or any child marked false_or_trivial.
-    has_fatal_child = any(r.verdict == "false_or_trivial" for r in risks)
-    if decision == "APPROVE" and (blocking or has_fatal_child):
-        decision = "REVISE"
-        if not blocking:
-            blocking.append(
-                "Inconsistent review: reviewer returned APPROVE while marking a child false_or_trivial."
+        risks.append(
+            ChildRisk(
+                index=idx,
+                verdict=verdict,
+                note=note,
+                value_score=value_score,
+                verifiability_score=verifiability_score,
+                hardness_score=hardness_score,
             )
+        )
+
+    # Fail-closed rubric gate: APPROVE requires complete per-child scoring, sound verdict,
+    # and meeting the 3-axis quality bar (valuable, easy to verify, hard to solve).
+    if decision == "APPROVE":
+        if not risks:
+            blocking.append("Reviewer returned APPROVE without per-child 3-axis rubric scores.")
+        elif expected_children is not None and seen_indices != set(range(1, expected_children + 1)):
+            blocking.append(
+                f"Reviewer scored child indices {sorted(seen_indices)}, expected 1..{expected_children}."
+            )
+        for r in risks:
+            if r.verdict != "sound":
+                blocking.append(
+                    f"Child {r.index} marked {r.verdict!r}; APPROVE requires every child to be 'sound'."
+                )
+            if r.value_score < bar.min_value:
+                blocking.append(
+                    f"Child {r.index} value_score={r.value_score} < min_value={bar.min_value}: "
+                    "insufficient standalone scientific/reusable value."
+                )
+            if r.verifiability_score < bar.min_verifiability:
+                blocking.append(
+                    f"Child {r.index} verifiability_score={r.verifiability_score} < "
+                    f"min_verifiability={bar.min_verifiability}: statement is too bloated or hard to verify."
+                )
+            if r.hardness_score < bar.min_hardness:
+                blocking.append(
+                    f"Child {r.index} hardness_score={r.hardness_score} < min_hardness={bar.min_hardness}: "
+                    "child is too easy/trivial; subproblems must be hard to prove or solve."
+                )
+        if blocking:
+            decision = "REVISE"
 
     if decision in ("REVISE", "REJECT") and not blocking:
         blocking.append(summary.strip())

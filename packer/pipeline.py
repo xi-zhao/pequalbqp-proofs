@@ -20,6 +20,7 @@ from .models import (
     KernelVerdict,
     PackState,
     RedTeamVerdict,
+    RubricThresholds,
     UnitCandidate,
     parse_cut_draft,
     parse_red_team_verdict,
@@ -84,9 +85,21 @@ def _render_review_markdown(pkg: CutPackage, lean_source: str) -> str:
         ]
     )
     if pkg.red_team.child_risks:
-        lines.append("- **Per-child checks**:")
+        lines.extend(
+            [
+                "",
+                "| Child | Soundness | Value | Verifiability | Hardness | Notes |",
+                "|---|---|---:|---:|---:|---|",
+            ]
+        )
         for r in pkg.red_team.child_risks:
-            lines.append(f"  - Child {r.index} (`{r.verdict}`): {r.note}")
+            note_esc = r.note.replace("|", "\\|")
+            val_s = f"{r.value_score}/5" if r.value_score else "-"
+            ver_s = f"{r.verifiability_score}/5" if r.verifiability_score else "-"
+            hrd_s = f"{r.hardness_score}/5" if r.hardness_score else "-"
+            lines.append(
+                f"| #{r.index} | `{r.verdict}` | {val_s} | {ver_s} | {hrd_s} | {note_esc} |"
+            )
     lines.extend(
         [
             "",
@@ -190,12 +203,15 @@ def run_cut_pipeline(
     board: dict | None = None,
     ledger: BudgetLedger | None = None,
     allow_same_model: bool = False,
+    thresholds: RubricThresholds | None = None,
+    check_nontrivial: bool = True,
     max_revisions: int = 2,
     max_repairs: int = 3,
     checker_timeout_s: float = 1200.0,
     verifier_fn: Callable[..., KernelVerdict] = verify_reduction_source,
 ) -> PipelineResult:
     """Execute: PLANNED -> KERNEL_VERIFIED (with repair loop) -> RED_TEAMED -> STAGED."""
+    bar = thresholds or RubricThresholds()
     heterogeneous = validate_heterogeneous_roles(coder, reviewer, allow_same_model=allow_same_model)
 
     if unit.status == "landed":
@@ -249,6 +265,7 @@ def run_cut_pipeline(
                 module=module,
                 rel_path=rel_path,
                 repo_root=repo_root,
+                thresholds=bar,
                 prior_draft=last_draft,
                 red_team_feedback=last_red_team,
                 kernel_error=kernel_error,
@@ -276,6 +293,8 @@ def run_cut_pipeline(
                 rel_path=rel_path,
                 lean_source=draft.lean_source,
                 checker_timeout_s=checker_timeout_s,
+                max_child_chars=bar.max_child_chars,
+                check_nontrivial=check_nontrivial,
                 keep_file=False,
             )
             last_kernel = verdict
@@ -313,10 +332,16 @@ def run_cut_pipeline(
             verified_draft,
             repo_root=repo_root,
             canonical_children=canonical_children,
+            thresholds=bar,
         )
         review_reply = invoke_role(reviewer, review_prompt, ledger=ledger, repo_root=repo_root)
         try:
-            rt_verdict = parse_red_team_verdict(review_reply["text"], reviewer_model=reviewer.model)
+            rt_verdict = parse_red_team_verdict(
+                review_reply["text"],
+                reviewer_model=reviewer.model,
+                thresholds=bar,
+                expected_children=len(canonical_children),
+            )
         except BoundaryParseError as exc:
             state = transition_state(state, PackState.FAILED)
             return PipelineResult(

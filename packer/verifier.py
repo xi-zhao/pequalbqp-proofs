@@ -15,11 +15,19 @@ import tempfile
 from desk import frozen, reductions
 from fleet.runner import _kill_process_group
 
-from .models import CHILD_BASE_PRICE, FrozenChild, KernelVerdict, UnitCandidate
+from .models import (
+    CHECKLEMMA_MAX_CHILD_CHARS,
+    CHILD_BASE_PRICE,
+    DEFAULT_MAX_CHILD_CHARS,
+    FrozenChild,
+    KernelVerdict,
+    UnitCandidate,
+)
 
 _CHILDREN_RE = re.compile(r"^CHILDREN (\d+)$")
 _CHILD_RE = re.compile(r"^CHILD (\d+) (.+)$")
 _MANIFEST_RE = re.compile(r"^MANIFEST (\{.*\})$")
+_STDIN_ERR_LINE_RE = re.compile(r"^<stdin>:(\d+):\d+:\s*error:", re.MULTILINE)
 
 
 def _tool_env() -> dict[str, str]:
@@ -37,6 +45,88 @@ def _repo_lock_path(repo_root: Path) -> Path:
     return Path(tempfile.gettempdir()) / f"pequalbqp-packer-{digest}.lock"
 
 
+def _direct_lean_path(repo_root: Path) -> str:
+    lean_dir = Path(repo_root) / "lean"
+    lib_dirs: list[Path] = []
+    proj_lib = lean_dir / ".lake" / "build" / "lib" / "lean"
+    if proj_lib.is_dir():
+        lib_dirs.append(proj_lib)
+    pkg_root = lean_dir / ".lake" / "packages"
+    if pkg_root.is_dir():
+        for pkg in sorted(pkg_root.iterdir()):
+            d = pkg / ".lake" / "build" / "lib" / "lean"
+            if d.is_dir():
+                lib_dirs.append(d)
+    return os.pathsep.join(str(p) for p in lib_dirs)
+
+
+def probe_trivial_children(
+    repo_root: Path,
+    child_statements: list[str] | tuple[str, ...],
+    *,
+    imports: tuple[str, ...] = ("PEqualBQP.Defs",),
+    timeout_s: float = 60.0,
+) -> tuple[bool, list[int], str]:
+    """Mechanically test whether any child is proved by one-line Lean 4 tactics.
+
+    Returns (probe_ran, trivial_indices, diagnostic).
+    If `lean` or prebuilt `.olean` libraries are absent, returns (False, [], reason)
+    so unit tests without Lean builds are not misclassified.
+    """
+    if not child_statements:
+        return True, [], ""
+    repo = Path(repo_root).resolve()
+    lean_dir = repo / "lean"
+    lean_path = _direct_lean_path(repo)
+    if not lean_path:
+        return False, [], "prebuilt .lake/build/lib/lean directories unavailable"
+
+    header = [*(f"import {imp}" for imp in imports), "set_option linter.unusedTactic false", "set_option linter.unreachableTactic false"]
+    header_end = len(header)
+    lines = list(header)
+    decl_lines: dict[int, int] = {}
+    tactic = (
+        "first | trivial | rfl | decide | (intros; first | trivial | rfl | assumption | decide | simp | omega) "
+        "| simp | omega | exact PEqualBQP.UniformLanguages.uniformNand_subset_BQP"
+    )
+    for idx, stmt in enumerate(child_statements, 1):
+        lines.append("set_option maxHeartbeats 20000 in")
+        decl_line = len(lines) + 1
+        decl_lines[idx] = decl_line
+        lines.append(f"theorem _pbqp_trivial_probe_{idx} : ({stmt}) := by {tactic}")
+    src = "\n".join(lines) + "\n"
+
+    env = _tool_env()
+    env["LEAN_PATH"] = lean_path
+    try:
+        proc = subprocess.run(
+            ["lean", "--stdin"],
+            cwd=str(lean_dir),
+            input=src,
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=timeout_s,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return False, [], f"triviality probe could not run: {exc}"
+
+    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    err_lines = {int(m.group(1)) for m in _STDIN_ERR_LINE_RE.finditer(combined)}
+    if any(ln <= header_end for ln in err_lines):
+        return False, [], f"triviality probe import/header failed: {combined.strip()[:400]}"
+    if proc.returncode != 0 and not err_lines:
+        return False, [], f"triviality probe exited {proc.returncode} without line diagnostics: {combined.strip()[:400]}"
+
+    trivial = [idx for idx, decl_line in sorted(decl_lines.items()) if decl_line not in err_lines]
+    diag = (
+        f"mechanically proved trivial by one-line Lean tactic: child indices {trivial}"
+        if trivial
+        else ""
+    )
+    return True, trivial, diag
+
+
 def parse_check_lean_output(
     stdout: str,
     *,
@@ -44,6 +134,7 @@ def parse_check_lean_output(
     imports: tuple[str, ...],
     environment_sha256: str,
     practice_only: bool,
+    max_child_chars: int = DEFAULT_MAX_CHILD_CHARS,
 ) -> tuple[bool, str, tuple[FrozenChild, ...], dict]:
     """Parse and cryptographically validate stdout of `tools/check-lean.mjs ... reduce`."""
     lines = [ln.rstrip("\r") for ln in (stdout or "").splitlines() if ln.strip()]
@@ -94,10 +185,19 @@ def parse_check_lean_output(
     if sorted(child_map) != expected_indices:
         return False, f"non-contiguous CHILD indices: {sorted(child_map)}", (), manifest
 
+    char_limit = max(100, min(CHECKLEMMA_MAX_CHILD_CHARS, int(max_child_chars)))
     child_texts = [child_map[i] for i in expected_indices]
     for i, text in enumerate(child_texts, 1):
         if text.strip() == "True":
             return False, f"child {i} is trivial (`True`)", (), manifest
+        if len(text) > char_limit:
+            return (
+                False,
+                f"REJECTED (verifiability-bloat): child {i} prints as {len(text)} chars (limit {char_limit}); "
+                "simplify statement for fast unambiguous verification",
+                (),
+                manifest,
+            )
 
     evidence = {
         "environment": environment_sha256,
@@ -183,6 +283,8 @@ def verify_reduction_source(
     rel_path: str,
     lean_source: str,
     checker_timeout_s: float = 1200.0,
+    max_child_chars: int = DEFAULT_MAX_CHILD_CHARS,
+    check_nontrivial: bool = True,
     keep_file: bool = False,
     allow_existing: bool = False,
 ) -> KernelVerdict:
@@ -283,7 +385,20 @@ def verify_reduction_source(
                 imports=unit.imports,
                 environment_sha256=env_sha,
                 practice_only=unit.practice_only,
+                max_child_chars=max_child_chars,
             )
+            if ok and check_nontrivial and kids:
+                ran, trivial_idxs, probe_diag = probe_trivial_children(
+                    repo,
+                    [c.statement for c in kids],
+                    imports=unit.imports,
+                )
+                if ran and trivial_idxs:
+                    ok = False
+                    status_line = (
+                        f"REJECTED (trivial-child): {probe_diag}; "
+                        "every child must be a genuinely hard, non-trivial problem"
+                    )
             return KernelVerdict(
                 accepted=ok,
                 exit_code=0 if ok else 1,

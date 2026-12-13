@@ -11,6 +11,7 @@ import sys
 from fleet.budget import BudgetLedger
 
 from .catalog import get_unit_candidate, list_reducible_candidates
+from .models import RubricThresholds
 from .pipeline import run_cut_pipeline, verify_staged_pack
 from .providers import RoleEndpoint
 from .publisher import publish_staged_pack
@@ -50,6 +51,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
         offline=args.offline,
         program=args.program or None,
         include_landed=args.include_landed,
+        hard_only=args.hard_only,
     )
     if args.json:
         print(json.dumps([u.to_dict() for u in units], indent=2, ensure_ascii=False))
@@ -85,13 +87,31 @@ def _cmd_run(args: argparse.Namespace) -> int:
         unit = get_unit_candidate(repo, args.unit, desk_url=desk_url, offline=args.offline)
     else:
         candidates = list_reducible_candidates(
-            repo, desk_url=desk_url, offline=args.offline, program=args.program or "end"
+            repo,
+            desk_url=desk_url,
+            offline=args.offline,
+            program=args.program or "end",
+            hard_only=args.hard_only,
         )
         eligible = [c for c in candidates if c.slots_remaining > 0]
         if not eligible:
             print("No open reducible units with free cut slots found.", file=sys.stderr)
             return 1
         unit = eligible[0]
+
+    base_rubric = RubricThresholds.from_dict(cfg.get("rubric"))
+    thresholds = RubricThresholds(
+        min_value=args.min_value if args.min_value is not None else base_rubric.min_value,
+        min_verifiability=(
+            args.min_verifiability
+            if args.min_verifiability is not None
+            else base_rubric.min_verifiability
+        ),
+        min_hardness=args.min_hardness if args.min_hardness is not None else base_rubric.min_hardness,
+        max_child_chars=(
+            args.max_child_chars if args.max_child_chars is not None else base_rubric.max_child_chars
+        ),
+    )
 
     ledger = _build_ledger(cfg, Path(args.budget_file) if args.budget_file else None)
     if args.out_dir:
@@ -109,6 +129,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         slot=args.slot,
         ledger=ledger,
         allow_same_model=args.allow_same_model,
+        thresholds=thresholds,
+        check_nontrivial=not args.skip_trivial_probe,
         max_revisions=args.max_revisions,
         max_repairs=args.max_repairs,
         checker_timeout_s=args.checker_timeout,
@@ -189,6 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ins = sub.add_parser("inspect", help="List open reducible units and live cut-slot headroom.")
     p_ins.add_argument("--desk-url", default="", help="Proof Desk base URL.")
     p_ins.add_argument("--program", default="", help="Filter by program (e.g. end, sim, deq).")
+    p_ins.add_argument("--hard-only", action="store_true", help="Show only hard/open frontier units.")
     p_ins.add_argument("--offline", action="store_true", help="Skip live Desk query; read local catalog only.")
     p_ins.add_argument("--include-landed", action="store_true", help="Include landed units.")
     p_ins.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -197,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--config", default="", help="Packer JSON config path.")
     p_run.add_argument("--unit", default="", help="Target parent unit ID (e.g. L-end-7). Auto-selects if omitted.")
     p_run.add_argument("--program", default="end", help="Auto-selection program filter when --unit is omitted.")
+    p_run.add_argument("--hard-only", action="store_true", help="Auto-select only from hard/open frontier units.")
     p_run.add_argument("--slot", type=int, default=None, help="Explicit reduction slot 1..999.")
     p_run.add_argument("--desk-url", default="", help="Proof Desk base URL.")
     p_run.add_argument("--offline", action="store_true", help="Read local catalog only.")
@@ -205,6 +229,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--review-file", default="", help="Load Red-Team JSON verdict from a local file.")
     p_run.add_argument("--reviewer-model", default="", help="Reviewer model label when using --review-file.")
     p_run.add_argument("--allow-same-model", action="store_true", help="Explicitly override heterogeneous reviewer guard.")
+    p_run.add_argument("--min-value", type=int, default=None, help="Minimum value_score 1..5 per child (default 4).")
+    p_run.add_argument("--min-verifiability", type=int, default=None, help="Minimum verifiability_score 1..5 per child (default 4).")
+    p_run.add_argument("--min-hardness", type=int, default=None, help="Minimum hardness_score 1..5 per child (default 4).")
+    p_run.add_argument("--max-child-chars", type=int, default=None, help="Max canonical printed chars per child (default 1200).")
+    p_run.add_argument("--skip-trivial-probe", action="store_true", help="Skip Lean 4 one-line tactic triviality probe.")
     p_run.add_argument("--max-revisions", type=int, default=2, help="Max red-team revision rounds.")
     p_run.add_argument("--max-repairs", type=int, default=3, help="Max Lean compile/checker repair rounds.")
     p_run.add_argument("--checker-timeout", type=float, default=1200.0, help="Lean checker timeout in seconds.")

@@ -16,6 +16,7 @@ from packer.models import (
     FrozenChild,
     KernelVerdict,
     PackState,
+    RubricThresholds,
     StateTransitionError,
     parse_cut_draft,
     parse_red_team_verdict,
@@ -24,7 +25,12 @@ from packer.models import (
 from packer.pipeline import run_cut_pipeline, verify_staged_pack
 from packer.providers import HeterogeneityError, RoleEndpoint, invoke_role, validate_heterogeneous_roles
 from packer.publisher import publish_staged_pack
-from packer.verifier import _run_checker_subprocess, parse_check_lean_output, verify_reduction_source
+from packer.verifier import (
+    _run_checker_subprocess,
+    parse_check_lean_output,
+    probe_trivial_children,
+    verify_reduction_source,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,21 +105,103 @@ class DomainAndBoundaryTests(unittest.TestCase):
                 attempt=1,
             )
 
-    def test_parse_red_team_verdict_fails_closed_on_inconsistency(self):
+    def test_parse_red_team_verdict_fails_closed_on_inconsistency_and_rubric(self):
         inconsistent = json.dumps(
             {
                 "decision": "APPROVE",
                 "summary": "Looks fine except child 2 is false.",
                 "blocking_issues": [],
                 "child_risks": [
-                    {"index": 1, "verdict": "sound", "note": "ok"},
-                    {"index": 2, "verdict": "false_or_trivial", "note": "fails on empty word"},
+                    {
+                        "index": 1,
+                        "verdict": "sound",
+                        "value_score": 4,
+                        "verifiability_score": 4,
+                        "hardness_score": 4,
+                        "note": "ok",
+                    },
+                    {
+                        "index": 2,
+                        "verdict": "false_or_trivial",
+                        "value_score": 4,
+                        "verifiability_score": 4,
+                        "hardness_score": 4,
+                        "note": "fails on empty word",
+                    },
                 ],
             }
         )
         verdict = parse_red_team_verdict(inconsistent, reviewer_model="claude-opus-4-6")
         self.assertEqual(verdict.decision, "REVISE")
         self.assertTrue(verdict.blocking_issues)
+
+        # Easy child (hardness_score=2 < 4) must downgrade APPROVE -> REVISE
+        too_easy = json.dumps(
+            {
+                "decision": "APPROVE",
+                "summary": "Sound but child 2 is routine glue.",
+                "blocking_issues": [],
+                "child_risks": [
+                    {
+                        "index": 1,
+                        "verdict": "sound",
+                        "value_score": 5,
+                        "verifiability_score": 5,
+                        "hardness_score": 5,
+                        "note": "hard theorem",
+                    },
+                    {
+                        "index": 2,
+                        "verdict": "sound",
+                        "value_score": 4,
+                        "verifiability_score": 5,
+                        "hardness_score": 2,
+                        "note": "trivial wrapper",
+                    },
+                ],
+            }
+        )
+        v_easy = parse_red_team_verdict(
+            too_easy, reviewer_model="claude-opus-4-6", thresholds=RubricThresholds(min_hardness=4)
+        )
+        self.assertEqual(v_easy.decision, "REVISE")
+        self.assertTrue(any("hardness_score=2" in b for b in v_easy.blocking_issues))
+
+        # Low-value or hard-to-verify child must also downgrade APPROVE -> REVISE
+        low_val = json.dumps(
+            {
+                "decision": "APPROVE",
+                "summary": "Ad-hoc encoding helper.",
+                "blocking_issues": [],
+                "child_risks": [
+                    {
+                        "index": 1,
+                        "verdict": "sound",
+                        "value_score": 2,
+                        "verifiability_score": 3,
+                        "hardness_score": 5,
+                        "note": "bloated ad-hoc glue",
+                    },
+                ],
+            }
+        )
+        v_low = parse_red_team_verdict(low_val, reviewer_model="claude-opus-4-6", expected_children=2)
+        self.assertEqual(v_low.decision, "REVISE")
+        self.assertTrue(any("value_score=2" in b for b in v_low.blocking_issues))
+        self.assertTrue(any("verifiability_score=3" in b for b in v_low.blocking_issues))
+        self.assertTrue(any("expected 1..2" in b for b in v_low.blocking_issues))
+
+        # Missing numeric rubric scores must fail closed at boundary
+        missing_scores = json.dumps(
+            {
+                "decision": "APPROVE",
+                "summary": "Missing scores",
+                "blocking_issues": [],
+                "child_risks": [{"index": 1, "verdict": "sound", "note": "no scores"}],
+            }
+        )
+        with self.assertRaises(BoundaryParseError):
+            parse_red_team_verdict(missing_scores, reviewer_model="claude-opus-4-6")
 
         with self.assertRaises(BoundaryParseError):
             parse_red_team_verdict('{"decision": "MAYBE", "summary": "hmm"}', reviewer_model="claude")
@@ -198,6 +286,18 @@ class DomainAndBoundaryTests(unittest.TestCase):
         )
         self.assertIn("rests_on", manifest)
 
+        # Reject bloated child exceeding max_child_chars compactness cap
+        ok_b, status_b, _, _ = parse_check_lean_output(
+            stdout,
+            parent_statement=unit.statement,
+            imports=unit.imports,
+            environment_sha256=env_sha,
+            practice_only=unit.practice_only,
+            max_child_chars=100,
+        )
+        self.assertFalse(ok_b)
+        self.assertIn("verifiability-bloat", status_b)
+
         # Reject trivial `True` child even if checker accepted it
         trivial_stdout = stdout.replace(c1, "True")
         ok_t, status_t, _, _ = parse_check_lean_output(
@@ -235,6 +335,11 @@ class CatalogAndBudgetTests(unittest.TestCase):
         self.assertEqual(next_free_slot(REPO_ROOT, "L-end-7", board=fake_board), 4)
         # Units with remaining slots sort ahead of exhausted units
         self.assertGreater(units[0].slots_remaining, 0)
+
+        hard_only = list_reducible_candidates(REPO_ROOT, board=fake_board, program="end", hard_only=True)
+        self.assertTrue(hard_only)
+        self.assertTrue(all(u.level in ("hard", "open") for u in hard_only))
+        self.assertNotIn("L-end-5", {u.id for u in hard_only})
 
     def test_budget_ledger_caps_calls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -331,19 +436,47 @@ class PipelineAndPublisherTests(unittest.TestCase):
                         "summary": "Child 2 leaks empty-word edge case.",
                         "blocking_issues": ["Handle empty word [] explicitly in child 2."],
                         "child_risks": [
-                            {"index": 1, "verdict": "sound", "note": "good"},
-                            {"index": 2, "verdict": "questionable", "note": "missing empty word"},
+                            {
+                                "index": 1,
+                                "verdict": "sound",
+                                "value_score": 4,
+                                "verifiability_score": 4,
+                                "hardness_score": 4,
+                                "note": "good",
+                            },
+                            {
+                                "index": 2,
+                                "verdict": "questionable",
+                                "value_score": 4,
+                                "verifiability_score": 4,
+                                "hardness_score": 4,
+                                "note": "missing empty word",
+                            },
                         ],
                     }
                 )
             return json.dumps(
                 {
                     "decision": "APPROVE",
-                    "summary": "Both children are true, balanced, and edge-case clean.",
+                    "summary": "Both children are true, valuable, verifiable, and hard.",
                     "blocking_issues": [],
                     "child_risks": [
-                        {"index": 1, "verdict": "sound", "note": "verified"},
-                        {"index": 2, "verdict": "sound", "note": "verified"},
+                        {
+                            "index": 1,
+                            "verdict": "sound",
+                            "value_score": 5,
+                            "verifiability_score": 4,
+                            "hardness_score": 5,
+                            "note": "verified",
+                        },
+                        {
+                            "index": 2,
+                            "verdict": "sound",
+                            "value_score": 4,
+                            "verifiability_score": 5,
+                            "hardness_score": 4,
+                            "note": "verified",
+                        },
                     ],
                 }
             )
@@ -523,8 +656,22 @@ class PipelineAndPublisherTests(unittest.TestCase):
                     "summary": "Sound",
                     "blocking_issues": [],
                     "child_risks": [
-                        {"index": 1, "verdict": "sound", "note": "ok"},
-                        {"index": 2, "verdict": "sound", "note": "ok"},
+                        {
+                            "index": 1,
+                            "verdict": "sound",
+                            "value_score": 4,
+                            "verifiability_score": 5,
+                            "hardness_score": 4,
+                            "note": "ok",
+                        },
+                        {
+                            "index": 2,
+                            "verdict": "sound",
+                            "value_score": 4,
+                            "verifiability_score": 5,
+                            "hardness_score": 4,
+                            "note": "ok",
+                        },
                     ],
                 }
             ),
@@ -698,6 +845,22 @@ class PipelineAndPublisherTests(unittest.TestCase):
             )
             self.assertEqual(proc.stdout, "hello-claude")
             self.assertEqual(list(tmp_probe.iterdir()), [], "claude-provider.sh leaked temp prompt file")
+
+    def test_real_lean_triviality_probe_catches_trivial_and_passes_hard_children(self):
+        stmts = [
+            "(1 : ℕ) + 1 = 2",
+            "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, L ∈ PEqualBQP.UniformLanguages.P → L ∈ PEqualBQP.UniformLanguages.P",
+            "PEqualBQP.UniformLanguages.UniformNand ⊆ PEqualBQP.UniformLanguages.BQP",
+            (
+                "∀ (x1 : Type) (x2 x3 x4 : x1 → PEqualBQP.UniformLanguages.Word), "
+                "PEqualBQP.UniformLanguages.PolyTransduces x2 x3 → "
+                "PEqualBQP.UniformLanguages.PolyTransduces x3 x4 → "
+                "PEqualBQP.UniformLanguages.PolyTransduces x2 x4"
+            ),
+        ]
+        ran, trivial_idxs, diag = probe_trivial_children(REPO_ROOT, stmts, timeout_s=60.0)
+        self.assertTrue(ran, f"expected local Lean 4 probe to run: {diag}")
+        self.assertEqual(trivial_idxs, [1, 2, 3], f"unexpected trivial indices: {trivial_idxs} ({diag})")
 
 
 if __name__ == "__main__":

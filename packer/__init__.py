@@ -10,6 +10,7 @@ from .models import (
     KernelVerdict,
     PackState,
     RedTeamVerdict,
+    RubricThresholds,
     StateTransitionError,
     UnitCandidate,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "KernelVerdict",
     "PackState",
     "RedTeamVerdict",
+    "RubricThresholds",
     "StateTransitionError",
     "UnitCandidate",
 ]

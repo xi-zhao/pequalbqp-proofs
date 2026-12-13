@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .models import CutDraft, RedTeamVerdict, UnitCandidate
+from .models import CutDraft, RedTeamVerdict, RubricThresholds, UnitCandidate
 
 _DEFS_BY_PROGRAM: dict[str, tuple[str, ...]] = {
     "end": ("lean/PEqualBQP/Defs/UniformLanguages.lean",),
@@ -58,10 +58,12 @@ def build_proposer_prompt(
     module: str,
     rel_path: str,
     repo_root: Path,
+    thresholds: RubricThresholds | None = None,
     prior_draft: CutDraft | None = None,
     red_team_feedback: RedTeamVerdict | None = None,
     kernel_error: str | None = None,
 ) -> str:
+    bar = thresholds or RubricThresholds()
     defs_ctx = load_defs_context(repo_root, unit.program)
     ref_cut = load_reference_cut(repo_root)
     imports_str = ", ".join(unit.imports)
@@ -69,6 +71,24 @@ def build_proposer_prompt(
     sections = [
         "You are a Lean 4 formalization engineer building a kernel-verified `--kind cut` reduction "
         "for the PEqualBQP Proof Desk (`xi-zhao/pequalbqp-proofs`).",
+        "",
+        "## Core Benchmark Decomposition Principles (NON-NEGOTIABLE)",
+        "Every child lemma `Ti` you create will be posted as a public benchmark problem on OneMoreBench "
+        "and MUST satisfy all three criteria simultaneously:",
+        "1. **High Scientific & Reusable Value (`value_score >= " + str(bar.min_value) + "/5`)**: "
+        "Each child must be a meaningful, standalone mathematical or complexity-theory theorem that "
+        "researchers/agents would genuinely reuse — NEVER throwaway glue, ad-hoc proof-script scaffolding, "
+        "or a tautological wrapper.",
+        "2. **Easy to Verify (`verifiability_score >= " + str(bar.min_verifiability) + "/5`)**: "
+        f"Keep each child statement crisp, self-contained, and compact (target <= {bar.max_child_chars} printed "
+        "characters under `pp.fullNames`; hard kernel cap is 2000), expressed directly in frozen `PEqualBQP.Defs` "
+        "and standard Mathlib types with zero ambiguous conventions so Lean 4 kernel verification of any solution "
+        "is fast and deterministic.",
+        "3. **Hard to Prove or Solve (`hardness_score >= " + str(bar.min_hardness) + "/5`)**: "
+        "Maximize the verification-to-solving asymmetry. NEVER emit children solvable by one-line tactics "
+        "(`trivial`, `rfl`, `decide`, `simp`, `omega`) or routine warmup exercises, and NEVER smuggle the "
+        "entire difficulty into one child while leaving another child easy/routine. Every child must be a "
+        "genuinely hard, substantive bottleneck worth benchmarking frontier provers on.",
         "",
         "## Target Parent Unit",
         f"- ID: {unit.id}",
@@ -115,7 +135,8 @@ def build_proposer_prompt(
     if red_team_feedback is not None:
         issues = "\n".join(f"- {issue}" for issue in red_team_feedback.blocking_issues)
         risks = "\n".join(
-            f"- Child {r.index} [{r.verdict}]: {r.note}" for r in red_team_feedback.child_risks
+            f"- Child {r.index} [{r.verdict} | val={r.value_score}/5 verif={r.verifiability_score}/5 hard={r.hardness_score}/5]: {r.note}"
+            for r in red_team_feedback.child_risks
         )
         sections.extend(
             [
@@ -163,17 +184,19 @@ def build_red_team_prompt(
     *,
     repo_root: Path,
     canonical_children: tuple[str, ...] = (),
+    thresholds: RubricThresholds | None = None,
 ) -> str:
+    bar = thresholds or RubricThresholds()
     defs_ctx = load_defs_context(repo_root, unit.program)
     child_block = ""
     if canonical_children:
-        lines = [f"{i}. `{stmt}`" for i, stmt in enumerate(canonical_children, 1)]
+        lines = [f"{i}. ({len(stmt)} chars) `{stmt}`" for i, stmt in enumerate(canonical_children, 1)]
         child_block = "## Kernel-Printed Canonical Child Statements\n" + "\n".join(lines) + "\n"
 
     return "\n".join(
         [
             "You are an adversarial mathematical Red-Team Reviewer for the PEqualBQP Lean 4 Proof Desk.",
-            "Your job is to BREAK weak, false, vacuous, or unbalanced `--kind cut` decompositions BEFORE they are staged.",
+            "Your job is to BREAK weak, false, easy/trivial, bloated, or unbalanced `--kind cut` decompositions BEFORE they are staged.",
             "",
             "## Parent Unit",
             f"- ID: {unit.id} ({unit.program}/{unit.level}, {unit.price} pts)",
@@ -188,26 +211,44 @@ def build_red_team_prompt(
             "## Frozen PEqualBQP.Defs Reference",
             defs_ctx,
             "",
-            "## Adversarial Audit Checklist",
+            "## Adversarial Audit Checklist & Mandatory 3-Axis Benchmark Rubric (1..5 per child)",
             "1. **Soundness / Counterexamples**: Is EVERY child `Ti` mathematically TRUE under the exact frozen definitions "
-            "(including edge cases like empty word `[]`, `n = 0`, `Fresh`, `PolySize`, `Uniform`, `OutputsWithin`, `acceptance`)? "
-            "If ANY child is false or has a counterexample, mark it `false_or_trivial` and return `REVISE` or `REJECT`.",
-            "2. **Non-triviality / Anti-smuggling**: Is any child a tautology (`True`, trivial identity, already proved directly in `PEqualBQP.Defs`) "
-            "or a degenerate split where one child secretly equals `S` (or an equivalent trivial reformulation of `S`) while another child does almost no work?",
-            "3. **Solvers' Usability**: Can independent mathematicians / provers attack each child `Ti` cleanly as a standalone theorem "
-            "under `PEqualBQP.Defs` without missing hypotheses or broken quantifier scopes?",
-            "4. **CheckLemma Compliance**: Only one theorem `theorem " + draft.module + "`, 2..4 non-dependent arrows, "
+            "(including edge cases like empty word `[]`, `n = 0`, `d = 0`, `c = 0`, `Fresh`, `PolySize`, `Uniform`, `OutputsWithin`, `acceptance`)? "
+            "If ANY child is false or has a counterexample, mark `verdict: \"false_or_trivial\"` and return `REVISE` or `REJECT`.",
+            f"2. **Value (`value_score`, pass >= {bar.min_value}/5)**: "
+            "1 = throwaway glue/tautology; 2 = narrow one-off helper; 3 = moderately useful; "
+            "4 = clean reusable mathematical/complexity theorem; 5 = landmark standalone pillar theorem.",
+            f"3. **Ease of Verification (`verifiability_score`, pass >= {bar.min_verifiability}/5)**: "
+            f"1 = bloated (> {bar.max_child_chars} chars), opaque encoding, or ambiguous semantics; "
+            "3 = understandable but quantifier-heavy; "
+            "4 = compact, self-contained, crisp frozen types, fast deterministic Lean 4 kernel check; "
+            "5 = textbook-clean statement with instant unambiguous Lean 4 verification.",
+            f"4. **Solving / Proving Hardness (`hardness_score`, pass >= {bar.min_hardness}/5)**: "
+            "1 = 1-line tactic (`simp`/`omega`/`rfl`/`decide`) or already in Defs; "
+            "2 = routine warmup (<30 lines); 3 = solid standard lemma; "
+            "4 = genuinely hard multi-stage proof / compiler / lower-bound theorem (strong verification-to-solving asymmetry); "
+            "5 = frontier research bottleneck or open problem.",
+            "5. **Anti-smuggling & Balance**: Reject degenerate splits where one child secretly carries almost all the hardness "
+            "while another child scores < " + str(bar.min_hardness) + " on hardness.",
+            "6. **CheckLemma Compliance**: Only one theorem `theorem " + draft.module + "`, 2..4 non-dependent arrows, "
             "no `S` as subterm of any `Ti`, no `sorry`/comments/strings.",
             "",
             "## Required Output Format",
-            "Reply with ONLY a single valid JSON object:",
+            "Reply with ONLY a single valid JSON object (score EVERY child 1..k with integer scores 1..5):",
             "```json",
             "{",
             '  "decision": "APPROVE" | "REVISE" | "REJECT",',
-            '  "summary": "2-4 sentence verdict.",',
-            '  "blocking_issues": ["specific mathematical or structural defect (empty ONLY if APPROVE)"],',
+            '  "summary": "2-4 sentence verdict covering soundness, value, verifiability, and hardness.",',
+            '  "blocking_issues": ["specific defect (must be empty ONLY if APPROVE)"],',
             '  "child_risks": [',
-            '    {"index": 1, "verdict": "sound" | "questionable" | "false_or_trivial", "note": "edge-case check"}',
+            '    {',
+            '      "index": 1,',
+            '      "verdict": "sound" | "questionable" | "false_or_trivial",',
+            '      "value_score": 4,',
+            '      "verifiability_score": 4,',
+            '      "hardness_score": 4,',
+            '      "note": "edge-case + value/verifiability/hardness justification"',
+            '    }',
             "  ]",
             "}",
             "```",
