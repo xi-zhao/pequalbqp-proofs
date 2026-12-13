@@ -20,9 +20,11 @@ fi
 ARGS=(
   --output-format text
   --disable-slash-commands
-  --effort "${AGY_EFFORT:-low}"
   --print-timeout "${AGY_TIMEOUT:-90s}"
 )
+if [ -n "${AGY_EFFORT:-}" ]; then
+  ARGS+=(--effort "${AGY_EFFORT}")
+fi
 if [ -n "${AGY_MODEL:-}" ]; then
   ARGS+=(--model "${AGY_MODEL}")
 fi
