@@ -8,9 +8,10 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import subprocess
 from typing import Callable
 
-from fleet.budget import BudgetLedger
+from fleet.budget import BudgetExceededError, BudgetLedger
 
 from .catalog import get_unit_candidate, next_free_slot, reduction_paths
 from .models import (
@@ -270,7 +271,19 @@ def run_cut_pipeline(
                 red_team_feedback=last_red_team,
                 kernel_error=kernel_error,
             )
-            reply = invoke_role(coder, prompt, ledger=ledger, repo_root=repo_root)
+            try:
+                reply = invoke_role(coder, prompt, ledger=ledger, repo_root=repo_root)
+            except (subprocess.SubprocessError, BudgetExceededError) as exc:
+                state = transition_state(state, PackState.FAILED)
+                return PipelineResult(
+                    state=state,
+                    package=None,
+                    pack_dir=None,
+                    last_draft=last_draft,
+                    last_kernel=last_kernel,
+                    last_red_team=last_red_team,
+                    error=f"coder dispatch failed ({type(exc).__name__}): {exc}",
+                )
             try:
                 draft = parse_cut_draft(
                     reply["text"],
@@ -334,7 +347,19 @@ def run_cut_pipeline(
             canonical_children=canonical_children,
             thresholds=bar,
         )
-        review_reply = invoke_role(reviewer, review_prompt, ledger=ledger, repo_root=repo_root)
+        try:
+            review_reply = invoke_role(reviewer, review_prompt, ledger=ledger, repo_root=repo_root)
+        except (subprocess.SubprocessError, BudgetExceededError) as exc:
+            state = transition_state(state, PackState.FAILED)
+            return PipelineResult(
+                state=state,
+                package=None,
+                pack_dir=None,
+                last_draft=verified_draft,
+                last_kernel=verified_kernel,
+                last_red_team=last_red_team,
+                error=f"reviewer dispatch failed ({type(exc).__name__}): {exc}",
+            )
         try:
             rt_verdict = parse_red_team_verdict(
                 review_reply["text"],

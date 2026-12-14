@@ -19,9 +19,9 @@
     "command": ["bash", "fleet/codex-provider.sh"],
     "model": "gpt-6.3-astra",
     "max_tokens": 12000,
-    "timeout_s": 300,
+    "timeout_s": 600,
     "env": {
-      "CODEX_REASONING_EFFORT": "high"
+      "CODEX_REASONING_EFFORT": "medium"
     }
   },
   "reviewer": {

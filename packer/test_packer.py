@@ -862,6 +862,28 @@ class PipelineAndPublisherTests(unittest.TestCase):
         self.assertTrue(ran, f"expected local Lean 4 probe to run: {diag}")
         self.assertEqual(trivial_idxs, [1, 2, 3], f"unexpected trivial indices: {trivial_idxs} ({diag})")
 
+    def test_pipeline_returns_failed_state_on_provider_timeout(self):
+        import subprocess
+
+        unit = get_unit_candidate(REPO_ROOT, "L-end-7", offline=True)
+        def raise_timeout(_prompt: str) -> str:
+            raise subprocess.TimeoutExpired(["codex"], 600.0)
+
+        coder = RoleEndpoint(role="coder", provider="mock", model="gpt-6.3-astra", mock_fn=raise_timeout)
+        reviewer = RoleEndpoint(role="reviewer", provider="mock", model="claude-opus-4-6", mock_fn=lambda _: "{}")
+        with tempfile.TemporaryDirectory() as tmp:
+            res = run_cut_pipeline(
+                REPO_ROOT,
+                unit,
+                coder=coder,
+                reviewer=reviewer,
+                out_dir=Path(tmp),
+                slot=1,
+            )
+            self.assertEqual(res.state, PackState.FAILED)
+            self.assertIn("TimeoutExpired", res.error)
+            self.assertIsNone(res.pack_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
