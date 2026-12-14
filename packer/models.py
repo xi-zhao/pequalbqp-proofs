@@ -45,11 +45,13 @@ class RubricThresholds:
     def from_dict(cls, data: dict[str, Any] | None) -> RubricThresholds:
         if not data:
             return cls()
+        if not isinstance(data, dict):
+            raise ValueError("rubric config must be a JSON object")
         return cls(
-            min_value=int(data.get("min_value", 4)),
-            min_verifiability=int(data.get("min_verifiability", 4)),
-            min_hardness=int(data.get("min_hardness", 4)),
-            max_child_chars=int(data.get("max_child_chars", DEFAULT_MAX_CHILD_CHARS)),
+            min_value=data["min_value"] if "min_value" in data else 4,
+            min_verifiability=data["min_verifiability"] if "min_verifiability" in data else 4,
+            min_hardness=data["min_hardness"] if "min_hardness" in data else 4,
+            max_child_chars=data["max_child_chars"] if "max_child_chars" in data else DEFAULT_MAX_CHILD_CHARS,
         )
 
 

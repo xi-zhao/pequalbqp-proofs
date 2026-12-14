@@ -28,7 +28,7 @@ from .models import (
     transition_state,
 )
 from .prompts import build_proposer_prompt, build_red_team_prompt
-from .providers import RoleEndpoint, invoke_role, validate_heterogeneous_roles
+from .providers import PreDispatchError, RoleEndpoint, invoke_role, validate_heterogeneous_roles
 from .verifier import verify_reduction_source
 
 PACKAGE_SCHEMA = "pequalbqp-cut-pack/1"
@@ -273,7 +273,7 @@ def run_cut_pipeline(
             )
             try:
                 reply = invoke_role(coder, prompt, ledger=ledger, repo_root=repo_root)
-            except (subprocess.SubprocessError, BudgetExceededError) as exc:
+            except (subprocess.SubprocessError, OSError, BudgetExceededError, PreDispatchError) as exc:
                 state = transition_state(state, PackState.FAILED)
                 return PipelineResult(
                     state=state,
@@ -349,7 +349,7 @@ def run_cut_pipeline(
         )
         try:
             review_reply = invoke_role(reviewer, review_prompt, ledger=ledger, repo_root=repo_root)
-        except (subprocess.SubprocessError, BudgetExceededError) as exc:
+        except (subprocess.SubprocessError, OSError, BudgetExceededError, PreDispatchError) as exc:
             state = transition_state(state, PackState.FAILED)
             return PipelineResult(
                 state=state,

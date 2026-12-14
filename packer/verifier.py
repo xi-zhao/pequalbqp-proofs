@@ -84,16 +84,19 @@ def probe_trivial_children(
     header = [*(f"import {imp}" for imp in imports), "set_option linter.unusedTactic false", "set_option linter.unreachableTactic false"]
     header_end = len(header)
     lines = list(header)
-    decl_lines: dict[int, int] = {}
+    decl_spans: dict[int, tuple[int, int]] = {}
     tactic = (
-        "first | trivial | rfl | decide | (intros; first | trivial | rfl | assumption | decide | simp | omega) "
-        "| simp | omega | exact PEqualBQP.UniformLanguages.uniformNand_subset_BQP"
+        "first | trivial | rfl | decide | (simp; done) | omega "
+        "| (intros; first | trivial | rfl | assumption | decide | (simp; done) | omega) "
+        "| exact PEqualBQP.UniformLanguages.uniformNand_subset_BQP"
     )
     for idx, stmt in enumerate(child_statements, 1):
         lines.append("set_option maxHeartbeats 20000 in")
-        decl_line = len(lines) + 1
-        decl_lines[idx] = decl_line
-        lines.append(f"theorem _pbqp_trivial_probe_{idx} : ({stmt}) := by {tactic}")
+        decl_start = len(lines) + 1
+        stmt_joined = (stmt or "").replace("\r\n", "\n").replace("\r", "\n")
+        decl_lines = f"theorem _pbqp_trivial_probe_{idx} : ({stmt_joined}) := by {tactic}".split("\n")
+        lines.extend(decl_lines)
+        decl_spans[idx] = (decl_start, len(lines))
     src = "\n".join(lines) + "\n"
 
     env = _tool_env()
@@ -118,7 +121,11 @@ def probe_trivial_children(
     if proc.returncode != 0 and not err_lines:
         return False, [], f"triviality probe exited {proc.returncode} without line diagnostics: {combined.strip()[:400]}"
 
-    trivial = [idx for idx, decl_line in sorted(decl_lines.items()) if decl_line not in err_lines]
+    trivial = [
+        idx
+        for idx, (lo, hi) in sorted(decl_spans.items())
+        if not any(lo <= ln <= hi for ln in err_lines)
+    ]
     diag = (
         f"mechanically proved trivial by one-line Lean tactic: child indices {trivial}"
         if trivial

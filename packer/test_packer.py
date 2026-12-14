@@ -851,6 +851,8 @@ class PipelineAndPublisherTests(unittest.TestCase):
             "(1 : ℕ) + 1 = 2",
             "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, L ∈ PEqualBQP.UniformLanguages.P → L ∈ PEqualBQP.UniformLanguages.P",
             "PEqualBQP.UniformLanguages.UniformNand ⊆ PEqualBQP.UniformLanguages.BQP",
+            "∀ n m : ℕ, n + 0 = n → 2 * (n + m) + 1 ≤ 2 * n + 2 * m + 2",
+            "True\n∧ False",
             (
                 "∀ (x1 : Type) (x2 x3 x4 : x1 → PEqualBQP.UniformLanguages.Word), "
                 "PEqualBQP.UniformLanguages.PolyTransduces x2 x3 → "
@@ -860,7 +862,12 @@ class PipelineAndPublisherTests(unittest.TestCase):
         ]
         ran, trivial_idxs, diag = probe_trivial_children(REPO_ROOT, stmts, timeout_s=60.0)
         self.assertTrue(ran, f"expected local Lean 4 probe to run: {diag}")
-        self.assertEqual(trivial_idxs, [1, 2, 3], f"unexpected trivial indices: {trivial_idxs} ({diag})")
+        self.assertEqual(trivial_idxs, [1, 2, 3, 4], f"unexpected trivial indices: {trivial_idxs} ({diag})")
+
+        # RubricThresholds.from_dict must reject booleans/floats/nulls strictly
+        for bad in ({"min_hardness": True}, {"min_value": 4.5}, {"max_child_chars": None}):
+            with self.assertRaises(ValueError):
+                RubricThresholds.from_dict(bad)
 
     def test_pipeline_returns_failed_state_on_provider_timeout(self):
         import subprocess
