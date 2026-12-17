@@ -24,9 +24,14 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: judge-handin
+  cancel-in-progress: false
+
 env:
   PBQP_DESK_URL: ${{ vars.PBQP_DESK_URL }}
-  PBQP_CHECKER_IMAGE: ${{ vars.PBQP_CHECKER_IMAGE || 'ghcr.io/xi-zhao/pequalbqp-checker:latest' }}
+  PBQP_CHECKER_IMAGE: ${{ vars.PBQP_CHECKER_IMAGE }}
+  PBQP_ALLOW_MUTABLE_CHECKER_IMAGE: ${{ vars.PBQP_ALLOW_MUTABLE_CHECKER_IMAGE || 'false' }}
 
 jobs:
   judge:
@@ -55,6 +60,34 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
+      - name: Require pinned OCI checker image
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="${PBQP_CHECKER_IMAGE:-}"
+          allow="${PBQP_ALLOW_MUTABLE_CHECKER_IMAGE:-false}"
+          if [ -z "$img" ]; then
+            if [ "$allow" = "true" ]; then
+              echo "::warning::PBQP_CHECKER_IMAGE is unset; using mutable ghcr.io/xi-zhao/pequalbqp-checker:latest because PBQP_ALLOW_MUTABLE_CHECKER_IMAGE=true"
+              echo "PBQP_CHECKER_IMAGE=ghcr.io/xi-zhao/pequalbqp-checker:latest" >> "$GITHUB_ENV"
+            else
+              echo "::error::REFUSED: PBQP_CHECKER_IMAGE is unset; set vars.PBQP_CHECKER_IMAGE to a digest-pinned image (@sha256:...) or set PBQP_ALLOW_MUTABLE_CHECKER_IMAGE=true"
+              exit 1
+            fi
+          elif [[ "$img" != *@sha256:* ]]; then
+            leaf="${img##*/}"
+            if [[ "$leaf" == *:latest ]] || [[ "$leaf" != *:* ]]; then
+              if [ "$allow" = "true" ]; then
+                echo "::warning::PBQP_CHECKER_IMAGE ($img) uses mutable :latest; proceeding because PBQP_ALLOW_MUTABLE_CHECKER_IMAGE=true"
+              else
+                echo "::error::REFUSED: PBQP_CHECKER_IMAGE ($img) uses mutable :latest; pin @sha256:... or set PBQP_ALLOW_MUTABLE_CHECKER_IMAGE=true"
+                exit 1
+              fi
+            else
+              echo "::warning::PBQP_CHECKER_IMAGE ($img) is tag-pinned without an @sha256: digest"
+            fi
+          fi
+
       - name: Claim oldest queued hand-in
         id: claim
         env:
@@ -64,6 +97,7 @@ jobs:
           set -euo pipefail
           mkdir -m 700 "$RUNNER_TEMP/handin"
           python3 -I .github/scripts/judge_worker.py claim \
+            --lease-s 4200 \
             --out-dir "$RUNNER_TEMP/handin" \
             --github-output "$GITHUB_OUTPUT"
 

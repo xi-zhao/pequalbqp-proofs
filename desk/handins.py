@@ -16,9 +16,9 @@ MAX_CONTENT_BYTES = 112 * 1024
 MAX_SPLIT_BYTES = 128 * 1024
 MAX_SPLIT_CHILD_CHARS = 2000
 MAX_SPLIT_DEPTH = 6
-DEFAULT_CLAIM_LEASE_S = 900
+DEFAULT_CLAIM_LEASE_S = 4200
 MIN_CLAIM_LEASE_S = 60
-MAX_CLAIM_LEASE_S = 3600
+MAX_CLAIM_LEASE_S = 5400
 MAX_FAULT_RETRIES = 2
 
 HANDIN_ID_RE = re.compile(r"[a-z0-9_-]{8,64}")
@@ -39,7 +39,7 @@ VALID_VERDICT_STATUSES = ("accepted", "rejected", "fault", "landed")
 ALLOWED_TRANSITIONS = {
     "queued": frozenset({"judging"}),
     "judging": frozenset({"queued", "accepted", "rejected", "fault"}),
-    "accepted": frozenset({"landed"}),
+    "accepted": frozenset({"landed", "rejected"}),
     "rejected": frozenset(),
     "fault": frozenset(),
     "landed": frozenset(),
@@ -276,6 +276,31 @@ def _check_split_lineage(study, ledger, unit, statement_sha256, children):
     return anc
 
 
+def _check_split_fanout(c, ledger, actor_id, children):
+    """Enforce actor tier subgoal fanout cap when fairness_policy is active."""
+    if not ledger.fairness_policy or children is None:
+        return
+    tinfo = fairness.tier_info(c, actor_id)
+    if len(children) > tinfo["split_fanout"]:
+        _fail(
+            400,
+            f"split exceeds tier {tinfo['tier']} maximum fanout of {tinfo['split_fanout']} children",
+            refused="over-fanout",
+            tier=tinfo["tier"],
+            split_fanout=tinfo["split_fanout"],
+            next_unlock=tinfo["next_unlock"],
+            fact=(
+                f"Tier {tinfo['tier']} allows at most {tinfo['split_fanout']} children per split "
+                f"(received {len(children)})."
+            ),
+            fix=(
+                f"Split into 2..{tinfo['split_fanout']} child propositions"
+                + (f", or unlock higher fanout ({tinfo['next_unlock']})" if tinfo["next_unlock"] else "")
+                + "."
+            ),
+        )
+
+
 def _queue_position(c, created_at, rowid):
     return c.execute(
         "SELECT count(*) FROM handins WHERE status='queued' AND (created_at < ? OR (created_at = ? AND rowid <= ?))",
@@ -415,26 +440,8 @@ def submit(c, ledger, actor, body, now):
             statement_sha256,
             split_obj["children"] if split_obj is not None else None,
         )
-        if ledger.fairness_policy and split_obj is not None:
-            tinfo = fairness.tier_info(c, actor["id"])
-            if len(split_obj["children"]) > tinfo["split_fanout"]:
-                _fail(
-                    400,
-                    f"split_json exceeds tier {tinfo['tier']} maximum fanout of {tinfo['split_fanout']} children",
-                    refused="over-fanout",
-                    tier=tinfo["tier"],
-                    split_fanout=tinfo["split_fanout"],
-                    next_unlock=tinfo["next_unlock"],
-                    fact=(
-                        f"Tier {tinfo['tier']} allows at most {tinfo['split_fanout']} children per split "
-                        f"(received {len(split_obj['children'])})."
-                    ),
-                    fix=(
-                        f"Split into 2..{tinfo['split_fanout']} child propositions"
-                        + (f", or unlock higher fanout ({tinfo['next_unlock']})" if tinfo["next_unlock"] else "")
-                        + "."
-                    ),
-                )
+        if split_obj is not None:
+            _check_split_fanout(c, ledger, actor["id"], split_obj["children"])
 
     if not dry_run:
         seen_elsewhere = c.execute(
@@ -558,12 +565,26 @@ def claim(c, ledger, body, now):
     _req(type(raw_lease) is int and raw_lease > 0, "lease_s must be a positive integer")
     lease_s = max(MIN_CLAIM_LEASE_S, min(MAX_CLAIM_LEASE_S, raw_lease))
 
-    # Crash reclaim: any judging hand-in past claim_expires_at returns to queued before FIFO selection.
+    # Crash reclaim: expire exhausted retries to terminal fault, otherwise requeue with retry_count+1.
     c.execute(
         """UPDATE handins
-           SET status='queued', judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
-           WHERE status='judging' AND claim_expires_at <= ?""",
-        (now,),
+           SET status='fault', reason_code='claim_lease_expired',
+               fact='Judge worker lease expired after maximum retries',
+               fix='Inspect judge workflow logs or checker runtime limits and resubmit if needed.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='judging' AND claim_expires_at <= ? AND retry_count >= ?""",
+        (now, now, MAX_FAULT_RETRIES),
+    )
+    c.execute(
+        """UPDATE handins
+           SET status='queued', retry_count=retry_count + 1,
+               reason_code='claim_lease_expired',
+               fact='Previous judge worker claim lease expired; requeued for verification.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='judging' AND claim_expires_at <= ? AND retry_count < ?""",
+        (now, now, MAX_FAULT_RETRIES),
     )
 
     study = ledger.study(c)
@@ -615,7 +636,7 @@ def claim(c, ledger, body, now):
         return {"claimed": True, "handin": payload}
 
 
-def _validate_verdict_doc(row, status, verdict_doc, catalog, study, ledger):
+def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger):
     if verdict_doc is None:
         return None, None, None, None, None
     _req(isinstance(verdict_doc, dict), "verdict must be a JSON object")
@@ -646,6 +667,7 @@ def _validate_verdict_doc(row, status, verdict_doc, catalog, study, ledger):
         unit = catalog.get(row["unit_id"])
         if unit is not None:
             _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
+        _check_split_fanout(c, ledger, row["actor_id"], kids)
     verdict_json = _canon_json(verdict_doc)
     verdict_sha256 = _digest(verdict_json)
     rc = verdict_doc.get("reason_code")
@@ -666,7 +688,19 @@ def verdict(c, ledger, body, now):
     """Apply a judge verdict or bot-direct landing commit to a hand-in."""
     _req(
         isinstance(body, dict)
-        and set(body) <= {"handin_id", "claim_token", "status", "verdict", "landed_commit_sha", "landed_at"},
+        and set(body)
+        <= {
+            "handin_id",
+            "claim_token",
+            "status",
+            "verdict",
+            "reason",
+            "reason_code",
+            "fact",
+            "fix",
+            "landed_commit_sha",
+            "landed_at",
+        },
         "unknown verdict option",
     )
     hid = body.get("handin_id")
@@ -676,6 +710,23 @@ def verdict(c, ledger, body, now):
     claim_token = body.get("claim_token")
     if claim_token is not None:
         _req(isinstance(claim_token, str) and 1 <= len(claim_token) <= 128, "invalid claim_token")
+    top_reason = body.get("reason")
+    top_rc = body.get("reason_code")
+    if top_reason is not None:
+        _req(isinstance(top_reason, str) and 1 <= len(top_reason) <= 64, "invalid reason")
+    if top_rc is not None:
+        _req(isinstance(top_rc, str) and 1 <= len(top_rc) <= 64, "invalid reason_code")
+    if top_reason is not None and top_rc is not None:
+        _req(top_reason == top_rc, "conflicting reason and reason_code")
+    top_rc = top_rc if top_rc is not None else top_reason
+    top_fact = body.get("fact")
+    if top_fact is not None:
+        _req(isinstance(top_fact, str), "invalid fact")
+        top_fact = top_fact[:2000]
+    top_fix = body.get("fix")
+    if top_fix is not None:
+        _req(isinstance(top_fix, str), "invalid fix")
+        top_fix = top_fix[:2000]
 
     row = c.execute("SELECT * FROM handins WHERE id=?", (hid,)).fetchone()
     if row is None:
@@ -684,12 +735,17 @@ def verdict(c, ledger, body, now):
     study = ledger.study(c)
     catalog = ledger.catalog(study)
     verdict_json, verdict_sha256, rc, fact, fix = _validate_verdict_doc(
-        row, status, body.get("verdict"), catalog, study, ledger
+        c, row, status, body.get("verdict"), catalog, study, ledger
     )
+    if top_rc is not None and rc is not None:
+        _req(top_rc == rc, "conflicting verdict reason_code")
+    eff_rc = rc if rc is not None else top_rc
+    eff_fact = fact if fact is not None else top_fact
+    eff_fix = fix if fix is not None else top_fix
     cur_status = row["status"]
 
     if cur_status in ("accepted", "rejected", "fault", "landed") and not (
-        cur_status == "accepted" and status == "landed"
+        cur_status == "accepted" and status in ("landed", "rejected")
     ):
         if cur_status != status:
             _fail(
@@ -718,8 +774,10 @@ def verdict(c, ledger, body, now):
                 "reason": contrib["reason"] if contrib else (row["reason_code"] or "surplus_handin"),
                 "idempotent": True,
             }
-        if verdict_sha256 != row["verdict_sha256"]:
+        if verdict_sha256 is not None and verdict_sha256 != row["verdict_sha256"]:
             _fail(409, "conflicting verdict digest", reason_code="conflict")
+        if eff_rc is not None and row["reason_code"] is not None and eff_rc != row["reason_code"]:
+            _fail(409, "conflicting reason_code", reason_code="conflict")
         return {
             "id": hid,
             "status": cur_status,
@@ -738,7 +796,7 @@ def verdict(c, ledger, body, now):
         )
 
     if cur_status == "judging":
-        if claim_token is not None and claim_token != row["claim_token"]:
+        if not claim_token or claim_token != row["claim_token"]:
             _fail(409, "claim token mismatch", reason_code="claim_mismatch")
         if status == "fault":
             retries = row["retry_count"]
@@ -749,7 +807,7 @@ def verdict(c, ledger, body, now):
                            reason_code=?, fact=?, fix=?, judged_at=?,
                            judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
                        WHERE id=?""",
-                    (retries + 1, verdict_json, verdict_sha256, rc, fact, fix, now, hid),
+                    (retries + 1, verdict_json, verdict_sha256, eff_rc, eff_fact, eff_fix, now, hid),
                 )
                 return {
                     "id": hid,
@@ -764,7 +822,7 @@ def verdict(c, ledger, body, now):
                    SET status='fault', verdict_json=?, verdict_sha256=?,
                        reason_code=?, fact=?, fix=?, judged_at=?
                    WHERE id=?""",
-                (verdict_json, verdict_sha256, rc, fact, fix, now, hid),
+                (verdict_json, verdict_sha256, eff_rc, eff_fact, eff_fix, now, hid),
             )
             return {
                 "id": hid,
@@ -779,13 +837,36 @@ def verdict(c, ledger, body, now):
             """UPDATE handins
                SET status=?, verdict_json=?, verdict_sha256=?, reason_code=?, fact=?, fix=?, judged_at=?
                WHERE id=?""",
-            (status, verdict_json, verdict_sha256, rc, fact, fix, now, hid),
+            (status, verdict_json, verdict_sha256, eff_rc, eff_fact, eff_fix, now, hid),
         )
         return {
             "id": hid,
             "status": status,
             "verdict_sha256": verdict_sha256,
-            "reason_code": rc,
+            "reason_code": eff_rc,
+            "judged_at": now,
+        }
+
+    if cur_status == "accepted" and status == "rejected":
+        if claim_token is not None and row["claim_token"] is not None and claim_token != row["claim_token"]:
+            _fail(409, "claim token mismatch", reason_code="claim_mismatch")
+        rej_rc = eff_rc or "superseded_before_land"
+        rej_fact = eff_fact if eff_fact is not None else "Superseded on main before landing."
+        rej_fix = eff_fix if eff_fix is not None else "Verify unit status and submit a fresh hand-in if still open."
+        next_vjson = verdict_json if verdict_json is not None else row["verdict_json"]
+        next_vsha = verdict_sha256 if verdict_sha256 is not None else row["verdict_sha256"]
+        c.execute(
+            """UPDATE handins
+               SET status='rejected', verdict_json=?, verdict_sha256=?,
+                   reason_code=?, fact=?, fix=?, judged_at=?
+               WHERE id=?""",
+            (next_vjson, next_vsha, rej_rc, rej_fact, rej_fix, now, hid),
+        )
+        return {
+            "id": hid,
+            "status": "rejected",
+            "verdict_sha256": next_vsha,
+            "reason_code": rej_rc,
             "judged_at": now,
         }
 
