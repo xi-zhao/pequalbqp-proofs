@@ -656,6 +656,351 @@ class SiteV2ParityTests(unittest.TestCase):
         self.assertLess(p95_home, 20.0 if in_ci else 2.5)
         self.assertLess(p95_desk, 20.0 if in_ci else 2.5)
 
+    def test_v2_visual_copy_svg_and_data_honesty_regressions(self):
+        # 1) short_unit_id & points_badge_text helpers
+        long_child = "L-child-" + "a1b2c3d4" * 8
+        self.assertEqual(len(long_child), 72)
+        self.assertEqual(pages.short_unit_id(long_child), "L-child-a1b2c3d4a1…")
+        self.assertEqual(pages.short_unit_id("L-fnd-1"), "L-fnd-1")
+        self.assertEqual(pages.points_badge_text({"points": 15, "reason": "leased"}, "zh"), "+15 pts")
+        self.assertEqual(
+            pages.points_badge_text({"points": 0, "reason": "awaiting_composition"}, "zh"),
+            "归约待组合",
+        )
+        self.assertEqual(
+            pages.points_badge_text({"points": 0, "reason": "awaiting_composition"}, "en"),
+            "cut · awaiting composition",
+        )
+        self.assertEqual(
+            pages.points_badge_text({"points": 0, "reason": "surplus_handin"}, "en"),
+            "runner-up credit",
+        )
+        self.assertEqual(
+            pages.points_badge_text({"points": 0, "reason": "unleased"}, "zh"),
+            "未租约落地",
+        )
+
+        # 2) Explainer SVGs 01..04: viewBox 320x84, SVG 02 non-overlap, SVG 03 box width >= 150
+        for lang in ("zh", "en"):
+            expl_html = site_views.render_p_vs_bqp_explainer(lang=lang)
+            svgs = re.findall(r"<svg\b.*?</svg>", expl_html, flags=re.S)
+            self.assertEqual(len(svgs), 4)
+            for idx, s in enumerate(svgs):
+                root = ET.fromstring(s)
+                self.assertEqual(root.attrib.get("viewBox"), "0 0 320 84", f"svg {idx + 1}")
+            # SVG 02: P (TM0) inner rect y strictly below UniformNand text y
+            svg02 = ET.fromstring(svgs[1])
+            rects02 = svg02.findall(".//rect")
+            texts02 = svg02.findall(".//text")
+            uniform_text = next(t for t in texts02 if "UniformNand" in (t.text or ""))
+            p_rect = next(r for r in rects02 if r.attrib.get("fill") == "#FFFFFF")
+            p_text = next(t for t in texts02 if "P (TM0)" in (t.text or ""))
+            self.assertGreater(float(p_rect.attrib["y"]), float(uniform_text.attrib["y"]))
+            self.assertGreater(float(p_text.attrib["y"]), float(p_rect.attrib["y"]))
+            self.assertLess(
+                float(p_text.attrib["y"]),
+                float(p_rect.attrib["y"]) + float(p_rect.attrib["height"]),
+            )
+            # SVG 03: boxes wide enough (>= 150) and text centered well inside box bounds
+            svg03 = ET.fromstring(svgs[2])
+            rects03 = svg03.findall(".//rect")
+            self.assertEqual(len(rects03), 2)
+            for r in rects03:
+                self.assertGreaterEqual(float(r.attrib["width"]), 150.0)
+            for t in svg03.findall(".//text"):
+                self.assertEqual(t.attrib.get("text-anchor"), "middle")
+                self.assertLessEqual(float(t.attrib["font-size"]), 11.0)
+
+        # 3) Forecast SVG pad_top >= 20, compact height (172), max-height:210px
+        s1 = pages.forecast_history_series(
+            {"forecasts": [{"actor_id": 1, "login": "xi-zhao", "at": START - 10, "percent": 65, "points": 2}]},
+            rng="all",
+            now=START,
+        )
+        fc_svg_raw = pages.render_forecast_history_svg(s1, lang="zh")
+        fc_root = ET.fromstring(fc_svg_raw)
+        self.assertEqual(fc_root.attrib.get("viewBox"), "0 0 760 172")
+        self.assertIn("max-height:210px", fc_root.attrib.get("style", ""))
+        plot_rect = fc_root.find("rect")
+        self.assertGreaterEqual(float(plot_rect.attrib["y"]), 20.0)
+        lbl_100 = next(t for t in fc_root.findall("text") if (t.text or "") == "100%")
+        self.assertGreaterEqual(float(lbl_100.attrib["y"]), float(plot_rect.attrib["y"]) + 4.0)
+
+        # 4) Seed landed L-end-4 + awaiting_composition cut on L-end-9 (with L-child-*) + 1 forecast + handles
+        xi = {"id": 101, "login": "xi-zhao", "agent_name": "codex-1"}
+        sunk = {"id": 102, "login": "sunkhx", "agent_name": "claude-2"}
+        with self.ledger.tx() as c:
+            auth.mint(c, xi, START - 5000)
+            auth.mint(c, sunk, START - 5000)
+            # Land L-end-4 directly
+            l_end4 = self.ledger.next(c, xi, START - 4000, unit="L-end-4", model="gpt-5")["lease"]
+            sub_e4, _ = handins.submit(
+                c, self.ledger, xi, {"lease": l_end4["id"], "unit": "L-end-4", "content": _proof_src("L-end-4")}, START - 3990
+            )
+            cl_e4 = handins.claim(c, self.ledger, {"worker_id": "judge-e4"}, START - 3985)["handin"]
+            handins.verdict(
+                c,
+                self.ledger,
+                {
+                    "handin_id": sub_e4["id"],
+                    "claim_token": cl_e4["claim_token"],
+                    "status": "accepted",
+                    "verdict": {
+                        "schema": "pbqp-verdict/1",
+                        "verdict": "accepted",
+                        "kind": "check",
+                        "proof_sha256": cl_e4["proof_sha256"],
+                        "statement_sha256": cl_e4["statement_sha256"],
+                    },
+                },
+                START - 3980,
+            )
+            handins.verdict(
+                c,
+                self.ledger,
+                {"handin_id": sub_e4["id"], "status": "landed", "landed_commit_sha": "e4" * 20, "landed_at": START - 3970},
+                START - 3970,
+            )
+            # Land a PR-based reduction cut on L-end-9 (spawns L-child-*), then land one L-child-* proof,
+            # then land L-bar-1, and finally a newest awaiting_composition cut on L-end-7 (for ticker & plain words card)
+            l_end9 = self.ledger.next(c, xi, START - 300, unit="L-end-9", mode="reduce", model="gpt-5")["lease"]
+            stmt_e9 = self.ledger.units["L-end-9"]["statement"]
+            common_e9 = dict(
+                repo=test_ledger.REPO,
+                pr=91,
+                head="91" * 20,
+                base="b" * 40,
+                actor_id=xi["id"],
+                login=xi["login"],
+                path="lean/PEqualBQP/Outside/R_end_9_1.lean",
+                sha256="f" * 64,
+            )
+            acc_e9 = dict(
+                common_e9,
+                kind="accepted",
+                environment=self.ledger.environment,
+                unit="L-end-9",
+                run_id=9101,
+                head_seen_at=START - 290,
+                statement_sha256=digest(stmt_e9),
+                verdict_mode="reduce",
+                reduction={
+                    "environment": self.ledger.environment,
+                    "imports": ["PEqualBQP.Defs"],
+                    "statement": stmt_e9,
+                    "practice_only": False,
+                    "children": ["False → False", "2 + 2 = 4"],
+                },
+            )
+            mrg_e9 = dict(
+                common_e9,
+                kind="merged",
+                merge_sha="e9" * 20,
+                opened_at=START - 290,
+                merged_at=START - 250,
+                lease_id=l_end9["id"],
+                run_id=9201,
+            )
+            self.ledger.receipt(c, acc_e9)
+            self.ledger.receipt(c, mrg_e9)
+
+            # Land one of the spawned L-child-* units so it appears in / recent proofs AND /desk
+            study_mid = self.ledger.study(c)
+            child_list = sorted(study_mid.children.keys())
+            self.assertGreaterEqual(len(child_list), 2)
+            landed_child = child_list[0]
+            l_ch = self.ledger.next(c, sunk, START - 230, unit=landed_child, model="claude-4")["lease"]
+            sub_ch, _ = handins.submit(
+                c, self.ledger, sunk, {"lease": l_ch["id"], "unit": landed_child, "content": _proof_src(landed_child)}, START - 220
+            )
+            cl_ch = handins.claim(c, self.ledger, {"worker_id": "judge-ch"}, START - 215)["handin"]
+            handins.verdict(
+                c,
+                self.ledger,
+                {
+                    "handin_id": sub_ch["id"],
+                    "claim_token": cl_ch["claim_token"],
+                    "status": "accepted",
+                    "verdict": {
+                        "schema": "pbqp-verdict/1",
+                        "verdict": "accepted",
+                        "kind": "check",
+                        "proof_sha256": cl_ch["proof_sha256"],
+                        "statement_sha256": cl_ch["statement_sha256"],
+                    },
+                },
+                START - 210,
+            )
+            handins.verdict(
+                c,
+                self.ledger,
+                {"handin_id": sub_ch["id"], "status": "landed", "landed_commit_sha": "c1" * 20, "landed_at": START - 200},
+                START - 200,
+            )
+
+            # Land L-bar-1 by sunkhx (so @sunkhx and L-bar-1 appear in recent proofs)
+            l_bar1 = self.ledger.next(c, sunk, START - 180, unit="L-bar-1", mode="refute", model="claude-4")["lease"]
+            sub_b1, _ = handins.submit(
+                c, self.ledger, sunk, {"lease": l_bar1["id"], "unit": "L-bar-1", "kind": "refute", "content": _proof_src("L-bar-1")}, START - 170
+            )
+            cl_b1 = handins.claim(c, self.ledger, {"worker_id": "judge-b1"}, START - 165)["handin"]
+            handins.verdict(
+                c,
+                self.ledger,
+                {
+                    "handin_id": sub_b1["id"],
+                    "claim_token": cl_b1["claim_token"],
+                    "status": "accepted",
+                    "verdict": {
+                        "schema": "pbqp-verdict/1",
+                        "verdict": "accepted",
+                        "kind": "refute",
+                        "proof_sha256": cl_b1["proof_sha256"],
+                        "statement_sha256": cl_b1["statement_sha256"],
+                    },
+                },
+                START - 160,
+            )
+            handins.verdict(
+                c,
+                self.ledger,
+                {"handin_id": sub_b1["id"], "status": "landed", "landed_commit_sha": "b1" * 20, "landed_at": START - 150},
+                START - 150,
+            )
+
+            # Newest contribution: awaiting_composition cut on L-end-7 (for ticker + plain words card)
+            l_end7 = self.ledger.next(c, xi, START - 100, unit="L-end-7", mode="reduce", another=True, model="gpt-5")["lease"]
+            stmt_e7 = self.ledger.units["L-end-7"]["statement"]
+            common_e7 = dict(
+                repo=test_ledger.REPO,
+                pr=71,
+                head="71" * 20,
+                base="b" * 40,
+                actor_id=xi["id"],
+                login=xi["login"],
+                path="lean/PEqualBQP/Outside/R_end_7_1.lean",
+                sha256="e" * 64,
+            )
+            self.ledger.receipt(
+                c,
+                dict(
+                    common_e7,
+                    kind="accepted",
+                    environment=self.ledger.environment,
+                    unit="L-end-7",
+                    run_id=7101,
+                    head_seen_at=START - 90,
+                    statement_sha256=digest(stmt_e7),
+                    verdict_mode="reduce",
+                    reduction={
+                        "environment": self.ledger.environment,
+                        "imports": ["PEqualBQP.Defs"],
+                        "statement": stmt_e7,
+                        "practice_only": False,
+                        "children": ["True ∧ True", "3 = 3"],
+                    },
+                ),
+            )
+            self.ledger.receipt(
+                c,
+                dict(
+                    common_e7,
+                    kind="merged",
+                    merge_sha="e7" * 20,
+                    opened_at=START - 90,
+                    merged_at=START - 50,
+                    lease_id=l_end7["id"],
+                    run_id=7201,
+                ),
+            )
+            c.execute("INSERT INTO forecasts(actor_id, login, at, percent) VALUES (?,?,?,?)", (101, "xi-zhao", START - 60, 15))
+
+        with closing(self.ledger.connect()) as c:
+            c.execute("BEGIN")
+            study = self.ledger.study(c)
+            units = public._catalog_units(self.ledger, c, study, self.now)
+            board = self.ledger.leaderboard(c)
+            report = public._models_report(self.ledger, board)
+            head = public._head_snapshot(self.ledger, c, board, units, study, report, self.now)
+            sample_child = landed_child
+            open_child = child_list[1]
+            short_child = pages.short_unit_id(sample_child)
+            short_open_child = pages.short_unit_id(open_child)
+            self.assertNotEqual(short_child, sample_child)
+            plain_zh = str(site_views.render_plain_words_card(board, units, head, self.now, lang="zh"))
+            plain_en = str(site_views.render_plain_words_card(board, units, head, self.now, lang="en"))
+            for plain_html in (plain_zh, plain_en):
+                self.assertNotIn("install.sh | sh", plain_html)
+                self.assertNotIn("L-end-4", plain_html)
+                self.assertNotIn("(+0 pts)", plain_html)
+
+        routes = ("/", "/live", "/desk", "/how", "/reproduce", "/units/L-end-9", "/graveyard", "/programs", "/feed")
+        for lang in ("zh", "en"):
+            for route in routes:
+                with self.subTest(lang=lang, route=route):
+                    code, hdrs, html = self.request(f"{route}?lang={lang}")
+                    self.assertEqual(code, 200)
+                    self._assert_csp_and_svgs(html, hdrs)
+                    self.assertIn("PEqualBQP Desk</title>", html)
+                    self.assertNotIn("tools/pbqp.sh", html)
+                    self.assertNotIn("--allow-sorry", html)
+                    self.assertNotIn("L-end-4/5/6", html)
+                    self.assertNotIn("(+0 pts)", html)
+
+            # Check homepage specifics: dynamic focus without L-end-4, no duplicate install bar, 7-track span, honest cut badge, nowrap
+            _, _, home = self.request(f"/?lang={lang}")
+            self.assertEqual(home.count("install.sh | sh"), 2)  # once in Hero data-copy, once in Hero <pre>
+            self.assertIn("L-end-5", home)
+            self.assertIn("L-end-6", home)
+            self.assertIn("归约待组合" if lang == "zh" else "cut · awaiting composition", home)
+            self.assertIn('style="grid-column:1/-1;border-inline-end:0"', home)
+            self.assertNotIn("六大攻防战线" if lang == "zh" else "Six research tracks", home)
+            self.assertIn(f'href="/units/{sample_child}"', home)
+            self.assertIn(f">{short_child}<", home)
+            self.assertIn('class="nowrap"', home)
+
+            # Check /feed also replaces +0 with honest cut badge
+            _, _, feed_html = self.request(f"/feed?lang={lang}")
+            self.assertIn("归约待组合" if lang == "zh" else "cut · awaiting composition", feed_html)
+            self.assertNotIn(">+0<", feed_html)
+
+            # Check /desk compacts L-child-* visible text while preserving full href/title/data-unit & bounded .stmt-preview
+            _, _, desk_html = self.request(f"/desk?lang={lang}")
+            self.assertIn(f'data-unit="{sample_child}"', desk_html)
+            self.assertIn(f'href="/units/{sample_child}"', desk_html)
+            self.assertIn(f'title="{sample_child}"', desk_html)
+            self.assertIn(f">{short_child}<", desk_html)
+            self.assertIn(f">{short_open_child}<", desk_html)
+            self.assertIn(f"pbqp take {open_child}", desk_html)
+            self.assertIn("max-width:460px", desk_html)
+            self.assertIn("overflow-wrap:anywhere", desk_html)
+
+            # Check full child ID preserved in <h1> on /units/<full-child-id>
+            c_code, _, child_html = self.request(f"/units/{sample_child}?lang={lang}")
+            self.assertEqual(c_code, 200)
+            self.assertIn(f"<h1>{sample_child}</h1>", child_html)
+
+            # Check /leaderboard forecast histogram bar max-width
+            _, _, lb_html = self.request(f"/leaderboard?lang={lang}")
+            self.assertIn("max-width:36px", lb_html)
+
+            # Check /live KPI clarifications
+            _, _, live_html = self.request(f"/live?lang={lang}")
+            self.assertIn("已落地命题" if lang == "zh" else "Landed units", live_html)
+            self.assertIn("待审队列" if lang == "zh" else "Queue pending", live_html)
+
+            # Check /reproduce includes pbqp setup and pinned container digest
+            _, _, rep_html = self.request(f"/reproduce?lang={lang}")
+            self.assertIn("pbqp setup", rep_html)
+            self.assertIn("--network=none --read-only", rep_html)
+            self.assertIn("sha256:878157b2ef095f0ffcd139a0e352c145ca301e0f6e06f34a4f949625cf88253e", rep_html)
+
+            # Check /how v2 steps
+            _, _, how_html = self.request(f"/how?lang={lang}")
+            self.assertIn("pbqp submit", how_html)
+            self.assertIn("pbqp wait", how_html)
+            self.assertIn("judge-handin.yml", how_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

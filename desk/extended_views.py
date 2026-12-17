@@ -25,10 +25,12 @@ from .pages import (
     number,
     page,
     panel,
+    points_badge_text,
     profile_links,
     program_desc,
     program_name,
     ranked,
+    short_unit_id,
     status_badge,
     status_label,
     surplus_panel,
@@ -36,6 +38,7 @@ from .pages import (
     tier_badge,
     timestamp,
     tr,
+    unit_link,
     windowed_contributors,
 )
 from .site_views import render_attack_dag_svg
@@ -66,7 +69,7 @@ def map_page(board, units, head, query, now, *, lang="zh"):
         '<div class="map-toolbar">'
         f'<div class="map-legend">'
         f'<span class="legend-item"><span class="legend-swatch sw-landed"></span>{escape(tr(lang, "已合入", "Landed"))}</span>'
-        f'<span class="legend-item"><span class="legend-swatch sw-pending"></span>{escape(tr(lang, "待审 PR", "PR pending"))}</span>'
+        f'<span class="legend-item"><span class="legend-swatch sw-pending"></span>{escape(tr(lang, "待审队列", "Queue pending"))}</span>'
         f'<span class="legend-item"><span class="legend-swatch sw-leased"></span>{escape(tr(lang, "攻关中", "Leased"))}</span>'
         f'<span class="legend-item"><span class="legend-swatch sw-open"></span>{escape(tr(lang, "开放可领", "Open"))}</span>'
         "</div>"
@@ -84,7 +87,7 @@ def map_page(board, units, head, query, now, *, lang="zh"):
         if not deps:
             continue
         dep_links = " · ".join(
-            f'<a href="/units/{quote(d, safe="")}">{escape(d)}</a>'
+            unit_link(d)
             + (
                 ' <span style="color:var(--pass)">✓</span>'
                 if by_id.get(d, {}).get("status") == "landed"
@@ -94,7 +97,7 @@ def map_page(board, units, head, query, now, *, lang="zh"):
         )
         edge_rows.append(
             (
-                f'<a class="font-mono-data" style="font-weight:700" href="/units/{quote(u["id"], safe="")}">{escape(u["id"])}</a>',
+                unit_link(u["id"], cls="font-mono-data", style="font-weight:700"),
                 f'<span class="badge">{escape(u["program"])}</span>',
                 status_badge(u["status"], lang),
                 number(u["price"]),
@@ -164,15 +167,15 @@ def plan_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
         pct = round((p["landed"] / p["total"]) * 100) if p["total"] else 0
         title = p["title_en"] if lang == "en" else p["title_zh"]
         chips = "".join(
-            f'<a class="unit-chip" href="/units/{quote(uid, safe="")}">'
-            f'<span>{escape(uid)}</span>'
+            f'<a class="unit-chip" href="/units/{quote(uid, safe="")}" title="{escape(uid, quote=True)}">'
+            f'<span>{escape(short_unit_id(uid))}</span>'
             f'<span class="unit-chip-st st-{escape(by_id[uid]["status"], quote=True)}">'
             f'{escape(status_label(by_id[uid]["status"], lang))}</span></a>'
             for uid in p["units"]
             if uid in by_id
         )
         blocker = (
-            f'<a href="/units/{quote(p["next_blocker"], safe="")}">{escape(p["next_blocker"])}</a>'
+            unit_link(p["next_blocker"])
             if p["next_blocker"]
             else f'<span style="color:var(--pass)">{escape(tr(lang, "已通关", "Complete"))}</span>'
         )
@@ -231,7 +234,7 @@ def plan_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
             tr(lang, "战线战略备忘（strategy_notes）", "Strategy notes"),
             strat_tbl,
             "/programs",
-            tr(lang, "六大战线", "All programs"),
+            tr(lang, "全部攻防战线", "All programs"),
         ),
         lang=lang,
         board=board,
@@ -330,7 +333,7 @@ def atlas_page(board, units, head, now, *, lang="zh"):
         "/atlas",
         tr(
             lang,
-            "PEqualBQP 冻结内核中 P、UniformNand、BQP 与 Clifford 片段的严格包含关系及六大战线映射。",
+            "PEqualBQP 冻结内核中 P、UniformNand、BQP 与 Clifford 片段的严格包含关系及各攻防战线映射。",
             "Exact inclusion geometry linking P, UniformNand, BQP, and Clifford fragments inside the frozen Lean 4 kernel.",
         ),
         panel(
@@ -469,6 +472,10 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
 
     base = "https://github.com/" + quote(board["repo"], safe="/")
     accounts = profile_links(board, lang=lang)
+    contrib_reasons = {
+        (f"pr-{r['pr']}" if r.get("pr") is not None else f"handin-{r.get('handin_id')}"): r.get("reason", "")
+        for r in board.get("contributions", ())
+    }
     kind_labels = {
         "all": tr(lang, "全部", "All"),
         "merged": tr(lang, "证明合入", "Merged proofs"),
@@ -485,7 +492,7 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
     for e in chunk:
         author_html = accounts.get(
             e["actor_id"],
-            link(f"https://github.com/{quote(e['login'], safe='')}", "@" + e["login"]),
+            link(f"https://github.com/{quote(e['login'], safe='')}", "@" + e["login"], cls="nowrap"),
         )
         if e.get("agent_name"):
             author_html += f' <span class="badge">{escape(e["agent_name"])}</span>'
@@ -493,7 +500,7 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
             badge_cls = "badge-cut" if e["kind"] == "reduction" else "badge-pass"
             lbl = tr(lang, "归约合入" if e["kind"] == "reduction" else "LEAN 通过", "CUT MERGED" if e["kind"] == "reduction" else "LEAN PASS")
             detail = (
-                f'<a class="font-mono-data" style="font-weight:700" href="/units/{quote(e["unit_id"], safe="")}">{escape(e["unit_id"])}</a> · '
+                f'{unit_link(e["unit_id"], cls="font-mono-data", style="font-weight:700")} · '
                 f'<span class="font-mono-data">{escape(e["filename"])}</span>'
                 + (f' · <span class="badge">{escape(e["model"])}</span>' if e.get("model") else "")
             )
@@ -509,12 +516,19 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
                 sha = str(e.get("merge_sha") or "")
                 hid = str(e.get("handin_id") or "")
                 ev_ref = f'<span class="font-mono-data">{escape(hid[:12] or "hand-in")} · {link(f"{base}/commit/{sha}", f"commit {sha[:8]}")}</span>'
-            pts = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{e["points"]}</span>'
+            pts_val = int(e.get("points") or 0)
+            if pts_val > 0:
+                pts = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{pts_val}</span>'
+            else:
+                reason = e.get("reason") or contrib_reasons.get(e.get("id"), "")
+                lbl_pts = points_badge_text({"points": pts_val, "reason": reason}, lang)
+                b_cls_pt = "badge-cut" if reason == "awaiting_composition" else ""
+                pts = f'<span class="badge {b_cls_pt}">{escape(lbl_pts)}</span>'
         elif e["kind"] == "surplus":
             badge_cls = ""
             lbl = tr(lang, "竞争署名", "SURPLUS")
             pr_no, run_id = e["pr"], e["run_id"]
-            detail = f'<a class="font-mono-data" href="/units/{quote(e["unit_id"], safe="")}">{escape(e["unit_id"])}</a> · {escape(tr(lang, "胜出 PR #", "winner PR #"))}{e["winning_pr"]}'
+            detail = f'{unit_link(e["unit_id"], cls="font-mono-data")} · {escape(tr(lang, "胜出 PR #", "winner PR #"))}{e["winning_pr"]}'
             ev_ref = f'<span class="font-mono-data">{link(f"{base}/pull/{pr_no}", f"PR #{pr_no}")} · {link(f"{base}/actions/runs/{run_id}", tr(lang, "内核", "run"))}</span>'
             pts = '<span class="font-mono-data" style="color:var(--muted)">0</span>'
         else:
@@ -744,7 +758,7 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
                         timestamp(e["at"]),
                         f'<span class="badge">{escape(e["kind"])}</span>',
                         accounts.get(e["actor_id"], f'<span class="font-mono-data">{escape(_safe_author_name(e["login"]))}</span>'),
-                        f'<a class="font-mono-data" href="/units/{quote(e["unit_id"], safe="")}">{escape(e["unit_id"])}</a>'
+                        unit_link(e["unit_id"], cls="font-mono-data")
                         if e.get("unit_id")
                         else f'{e.get("percent", "—")}%',
                         number(e["points"]),
@@ -771,7 +785,7 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
             number(r["surplus"]),
             number(r["forecasts"]),
             number(r["points"]),
-            escape(", ".join(_safe_author_name(a) for a in r["authors"][:5])),
+            ", ".join(f'<span class="nowrap">{escape(_safe_author_name(a))}</span>' for a in r["authors"][:5]),
         )
         for r in ordered[:60]
     ]
@@ -896,7 +910,7 @@ def contributors_page(board, surplus, now, *, c=None, lang="zh"):
         ),
         f'<section class="panel">{strip}</section>'
         + panel(
-            tr(lang, "贡献者头像墙（contributors_ring）", "Contributor ring"),
+            tr(lang, "贡献者头像墙", "Contributor ring"),
             ring_html,
             "/desk/data/head.json",
             "ring JSON",
@@ -1082,20 +1096,20 @@ def note_detail_page(board, units, surplus, slug, now, *, lang="zh"):
     title = note["title_en"] if lang == "en" else note["title_zh"]
     summary = note["summary_en"] if lang == "en" else note["summary_zh"]
     chips = "".join(
-        f'<a class="unit-chip" href="/units/{quote(uid, safe="")}">'
-        f'<span>{escape(uid)}</span>'
+        f'<a class="unit-chip" href="/units/{quote(uid, safe="")}" title="{escape(uid, quote=True)}">'
+        f'<span>{escape(short_unit_id(uid))}</span>'
         f'<span class="unit-chip-st st-{escape(by_id.get(uid, {}).get("status", "open"), quote=True)}">'
         f'{escape(status_label(by_id.get(uid, {}).get("status", "open"), lang))}</span></a>'
         for uid in note["units"]
     )
     author_rows = [
         (
-            accounts.get(a["actor_id"], link(f"https://github.com/{quote(a['login'], safe='')}", "@" + a["login"])),
+            accounts.get(a["actor_id"], link(f"https://github.com/{quote(a['login'], safe='')}", "@" + a["login"], cls="nowrap")),
             number(a["points"]),
             number(a["settled_proofs"]),
             number(a["surplus_proofs"]),
             ", ".join(link(f"{base}/pull/{pr}", f"#{pr}") for pr in a["prs"] if pr is not None) or "hand-in",
-            ", ".join(link(f"/units/{quote(u, safe='')}", u) for u in a["units"]),
+            ", ".join(unit_link(u) for u in a["units"]),
         )
         for a in cr["authors"]
     ]
@@ -1490,7 +1504,7 @@ def seats_page(board, fleet_snap, public_accounts, active_leases, now, *, lang="
     for s in seats:
         st_cls = "badge-pass" if (s["live"] and s["status"] in ("active", "working")) else ""
         unit_html = (
-            link("/units/" + quote(s["current_unit"], safe=""), s["current_unit"])
+            unit_link(s["current_unit"])
             if s.get("current_unit")
             else "—"
         )
@@ -1511,7 +1525,7 @@ def seats_page(board, fleet_snap, public_accounts, active_leases, now, *, lang="
         (
             f'<span class="font-mono-data" style="font-weight:700">{escape(p["seat_id"])}</span>',
             escape(p["role"]),
-            link("/units/" + quote(p["unit_id"], safe=""), p["unit_id"]) if p.get("unit_id") else "—",
+            unit_link(p["unit_id"]) if p.get("unit_id") else "—",
             escape(p["plan"]),
             timestamp(p["updated_at"]),
         )
@@ -1523,7 +1537,7 @@ def seats_page(board, fleet_snap, public_accounts, active_leases, now, *, lang="
             timestamp(m["at"]),
             f'<span class="font-mono-data" style="font-weight:700">{escape(m["from"])} → {escape(m["to"])}</span>',
             f'<span class="badge">{escape(m["kind"])}</span>',
-            link("/units/" + quote(m["unit_id"], safe=""), m["unit_id"]) if m.get("unit_id") else "—",
+            unit_link(m["unit_id"]) if m.get("unit_id") else "—",
             escape(m["text"]),
         )
         for m in msgs[:40]
