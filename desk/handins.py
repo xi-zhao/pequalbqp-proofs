@@ -7,13 +7,15 @@ from pathlib import Path
 import re
 import secrets
 
-from . import frozen
+from . import frozen, untrusted
 from .lease_time import REASSIGNMENT, covered
 from .quantum_claim import TYPED, proof_goal
 
 PREFIX = "lean/PEqualBQP/Outside/"
 MAX_CONTENT_BYTES = 112 * 1024
-MAX_SPLIT_BYTES = 16 * 1024
+MAX_SPLIT_BYTES = 128 * 1024
+MAX_SPLIT_CHILD_CHARS = 2000
+MAX_SPLIT_DEPTH = 6
 DEFAULT_CLAIM_LEASE_S = 900
 MIN_CLAIM_LEASE_S = 60
 MAX_CLAIM_LEASE_S = 3600
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS handins (
 CREATE INDEX IF NOT EXISTS handins_status_created ON handins(status, created_at);
 CREATE INDEX IF NOT EXISTS handins_unit_created ON handins(unit_id, created_at);
 CREATE INDEX IF NOT EXISTS handins_landed_path ON handins(path) WHERE status='landed';
+CREATE INDEX IF NOT EXISTS handins_landed_reduce ON handins(created_at, landed_at, id) WHERE kind='reduce' AND status='landed';
 CREATE UNIQUE INDEX IF NOT EXISTS handins_idempotent ON handins(lease_id, unit_id, kind, proof_sha256);
 """
 
@@ -172,23 +175,105 @@ def _resolve_path(c, ledger, unit_id, kind, content, raw_path):
     _fail(409, "no available reduction path slots for this unit")
 
 
-def _normalize_split_json(raw):
+def _parse_split_json(raw, unit_id):
+    """Parse and validate structured pbqp_split=1 metadata when provided on kind=reduce."""
     if raw is None:
-        return None
-    if isinstance(raw, (dict, list)):
-        encoded = _canon_json(raw)
+        return None, None
+    if isinstance(raw, dict):
+        parsed = raw
     elif isinstance(raw, str):
         try:
             parsed = json.loads(raw)
         except (ValueError, RecursionError):
             _fail(400, "invalid split_json")
-        if not isinstance(parsed, (dict, list)):
-            _fail(400, "split_json must be a JSON object or array")
-        encoded = _canon_json(parsed)
+        if not isinstance(parsed, dict):
+            _fail(400, "split_json must be a JSON object")
     else:
-        _fail(400, "split_json must be a JSON object, array, or JSON string")
+        _fail(400, "split_json must be a JSON object or JSON string")
+
+    _req(
+        set(parsed) <= {"pbqp_split", "parent", "children", "lean"},
+        "unknown split_json field",
+    )
+    _req(
+        type(parsed.get("pbqp_split")) is int and parsed["pbqp_split"] == 1,
+        "split_json requires pbqp_split=1",
+    )
+    _req(parsed.get("parent") == unit_id, "split_json parent does not match unit")
+
+    children = parsed.get("children")
+    _req(isinstance(children, list), "split_json children must be a list")
+    if len(children) < 2:
+        _fail(400, "split_json requires 2..4 children")
+    if len(children) > 4:
+        _fail(
+            400,
+            "split_json exceeds maximum fanout of 4 children",
+            refused="over-fanout",
+            fact=f"Received {len(children)} children; maximum fanout is 4.",
+            fix="Split into 2 to 4 child propositions.",
+        )
+    for ch in children:
+        _req(isinstance(ch, str), "split child must be a string")
+        if len(ch) > MAX_SPLIT_CHILD_CHARS:
+            _fail(
+                400,
+                f"split child exceeds {MAX_SPLIT_CHILD_CHARS} chars",
+                refused="too-long",
+                fact=f"Split child length {len(ch)} exceeds {MAX_SPLIT_CHILD_CHARS} chars.",
+                fix=f"Shorten each split child proposition to at most {MAX_SPLIT_CHILD_CHARS} characters.",
+            )
+        ok, code = untrusted.screen_text(ch)
+        if not ok:
+            _fail(400, code, refused="held-by-screen")
+        _req(frozen.valid_text(ch), "split child must be a non-empty single-line trimmed proposition")
+    _req(len(set(children)) == len(children), "split children must be distinct")
+
+    if "lean" in parsed and parsed["lean"] is not None:
+        _req(isinstance(parsed["lean"], str), "split_json lean must be a string")
+
+    encoded = _canon_json(parsed)
     _req(len(encoded.encode("utf-8")) <= MAX_SPLIT_BYTES, "split_json too large")
-    return encoded
+    return encoded, parsed
+
+
+def _check_split_lineage(study, ledger, unit, statement_sha256, children):
+    """Enforce max reduction depth (6) and reject any child matching parent or ancestor statements."""
+    uid = unit["id"]
+    anc = study.ancestors(uid)
+    if anc["depth"] >= MAX_SPLIT_DEPTH:
+        _fail(
+            400,
+            f"reduction depth exceeds maximum ({MAX_SPLIT_DEPTH})",
+            refused="over-depth",
+            fact=f"Unit {uid} is at reduction depth {anc['depth']} (max {MAX_SPLIT_DEPTH}).",
+            fix="Prove this subgoal directly instead of splitting deeper.",
+        )
+    if children is None:
+        return anc
+    forbidden_hashes = anc["statement_hashes"] | {statement_sha256}
+    forbidden_ids = anc["unit_ids"] | {uid}
+    imports = unit.get("imports") or ("PEqualBQP.Defs",)
+    practice = bool(unit.get("practice_only"))
+    for ch in children:
+        if ch == unit["statement"] or _digest(ch) in forbidden_hashes:
+            _fail(
+                400,
+                "split child matches parent or ancestor statement",
+                refused="split-cycle",
+                fact="A split child proposition cannot repeat the parent or any ancestor statement.",
+                fix="Decompose into strictly simpler distinct subgoals that do not cycle.",
+            )
+        cand_id = frozen.child(ch, imports, ledger.environment, practice)["id"]
+        if cand_id in forbidden_ids:
+            _fail(
+                400,
+                "split child matches parent or ancestor unit",
+                refused="split-cycle",
+                fact="A split child unit cannot repeat the parent or any ancestor unit.",
+                fix="Decompose into strictly simpler distinct subgoals that do not cycle.",
+            )
+    return anc
 
 
 def _queue_position(c, created_at, rowid):
@@ -239,10 +324,10 @@ def _submit_summary(c, row):
 
 
 def submit(c, ledger, actor, body, now):
-    """Validate, file-guard, and enqueue a direct Lean proof hand-in."""
+    """Validate, file-guard, and enqueue a direct Lean proof hand-in (or run dry_run preflight)."""
     _req(
         isinstance(body, dict)
-        and set(body) <= {"lease", "unit", "kind", "content", "path", "split_json", "forecast"},
+        and set(body) <= {"lease", "unit", "kind", "content", "path", "split_json", "forecast", "dry_run"},
         "unknown handin option",
     )
     lease_id = body.get("lease")
@@ -251,9 +336,24 @@ def submit(c, ledger, actor, body, now):
     _req(isinstance(unit_id, str) and bool(unit_id), "unit is required")
     kind = body.get("kind", "check")
     _req(isinstance(kind, str) and kind in VALID_KINDS, "kind must be check, refute, or reduce")
-    content = body.get("content")
+    dry_run = body.get("dry_run", False)
+    _req(type(dry_run) is bool, "dry_run must be a boolean")
+
+    raw_split = body.get("split_json")
+    split_json = None
+    split_obj = None
+    if raw_split is not None:
+        _req(kind == "reduce", "split_json is only allowed when kind=reduce")
+        split_json, split_obj = _parse_split_json(raw_split, unit_id)
+
+    raw_content = body.get("content")
+    if raw_content is None and split_obj is not None:
+        content = split_obj.get("lean")
+    else:
+        content = raw_content
+        if split_obj is not None and split_obj.get("lean") is not None:
+            _req(raw_content == split_obj["lean"], "content does not match split_json lean source")
     _req(isinstance(content, str) and bool(content.strip()), "content must be a non-empty string")
-    split_json = _normalize_split_json(body.get("split_json"))
 
     study = ledger.study(c)
     catalog = ledger.catalog(study)
@@ -267,15 +367,16 @@ def submit(c, ledger, actor, body, now):
     proof_sha256 = sha256(proof_bytes).hexdigest()
     statement_sha256 = _digest(unit["statement"])
 
-    existing = c.execute(
-        """SELECT rowid, * FROM handins
-           WHERE lease_id=? AND unit_id=? AND kind=? AND proof_sha256=?""",
-        (lease_id, unit_id, kind, proof_sha256),
-    ).fetchone()
-    if existing is not None:
-        if existing["actor_id"] != actor["id"]:
-            _fail(409, "no live lease for this unit", refused="no-live-lease")
-        return _submit_summary(c, existing), False
+    if not dry_run:
+        existing = c.execute(
+            """SELECT rowid, * FROM handins
+               WHERE lease_id=? AND unit_id=? AND kind=? AND proof_sha256=?""",
+            (lease_id, unit_id, kind, proof_sha256),
+        ).fetchone()
+        if existing is not None:
+            if existing["actor_id"] != actor["id"]:
+                _fail(409, "no live lease for this unit", refused="no-live-lease")
+            return _submit_summary(c, existing), False
 
     if ledger.closed(c, unit_id, study):
         _fail(409, "unit already settled", refused="task-settled")
@@ -288,15 +389,26 @@ def submit(c, ledger, actor, body, now):
 
     lease = _validate_live_lease(c, ledger, actor, unit_id, statement_sha256, lease_id, now, study)
 
-    seen_elsewhere = c.execute(
-        """SELECT 1 FROM handins
-           WHERE unit_id=? AND kind=? AND proof_sha256=? AND lease_id<>?
-             AND status IN ('queued','judging','accepted','rejected','landed')
-           LIMIT 1""",
-        (unit_id, kind, proof_sha256, lease_id),
-    ).fetchone()
-    if seen_elsewhere is not None:
-        _fail(409, "identical proof bytes already submitted for this unit", refused="seen-before")
+    anc = None
+    if kind == "reduce":
+        anc = _check_split_lineage(
+            study,
+            ledger,
+            unit,
+            statement_sha256,
+            split_obj["children"] if split_obj is not None else None,
+        )
+
+    if not dry_run:
+        seen_elsewhere = c.execute(
+            """SELECT 1 FROM handins
+               WHERE unit_id=? AND kind=? AND proof_sha256=? AND lease_id<>?
+                 AND status IN ('queued','judging','accepted','rejected','landed')
+               LIMIT 1""",
+            (unit_id, kind, proof_sha256, lease_id),
+        ).fetchone()
+        if seen_elsewhere is not None:
+            _fail(409, "identical proof bytes already submitted for this unit", refused="seen-before")
 
     if len(proof_bytes) > MAX_CONTENT_BYTES:
         reason = f"file size {len(proof_bytes)} bytes exceeds {MAX_CONTENT_BYTES} bytes limit"
@@ -346,6 +458,22 @@ def submit(c, ledger, actor, body, now):
                 fact=msg,
                 fix="Include a valid '-- PBQP ...' claim header on line 1 matching the unit.",
             )
+
+    if dry_run:
+        out = {
+            "dry_run": True,
+            "valid_preflight": True,
+            "unit_id": unit_id,
+            "kind": kind,
+            "path": path,
+            "proof_sha256": proof_sha256,
+            "statement_sha256": statement_sha256,
+        }
+        if anc is not None:
+            out["depth"] = anc["depth"]
+        if split_obj is not None:
+            out["children_count"] = len(split_obj["children"])
+        return out, False
 
     hid = "hi_" + secrets.token_hex(12)
     cur = c.execute(
@@ -450,7 +578,7 @@ def claim(c, ledger, body, now):
         return {"claimed": True, "handin": payload}
 
 
-def _validate_verdict_doc(row, status, verdict_doc, catalog):
+def _validate_verdict_doc(row, status, verdict_doc, catalog, study, ledger):
     if verdict_doc is None:
         return None, None, None, None, None
     _req(isinstance(verdict_doc, dict), "verdict must be a JSON object")
@@ -478,6 +606,9 @@ def _validate_verdict_doc(row, status, verdict_doc, catalog):
             and len(set(kids)) == len(kids),
             "accepted reduce verdict requires 2..4 distinct valid child propositions",
         )
+        unit = catalog.get(row["unit_id"])
+        if unit is not None:
+            _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
     verdict_json = _canon_json(verdict_doc)
     verdict_sha256 = _digest(verdict_json)
     rc = verdict_doc.get("reason_code")
@@ -516,7 +647,7 @@ def verdict(c, ledger, body, now):
     study = ledger.study(c)
     catalog = ledger.catalog(study)
     verdict_json, verdict_sha256, rc, fact, fix = _validate_verdict_doc(
-        row, status, body.get("verdict"), catalog
+        row, status, body.get("verdict"), catalog, study, ledger
     )
     cur_status = row["status"]
 

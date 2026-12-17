@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fleet, forecasts, handins, papercuts, public, reports
+from . import attribution, auth, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -41,11 +41,13 @@ def post_body(env):
     if not re.fullmatch(r"[0-9]{1,10}", length):
         raise DeskError(411, "Content-Length required")
     # Four 2000-character children can expand to 96 kB of JSON surrogate escapes.
-    limit = (
-        128 * 1024
-        if env.get("PATH_INFO") in ("/desk/receipts", "/desk/handin", "/desk/judge/verdict")
-        else MAX_BODY
-    )
+    path_info = env.get("PATH_INFO")
+    if path_info in ("/desk/receipts", "/desk/handin", "/desk/judge/verdict"):
+        limit = 128 * 1024
+    elif path_info in ("/desk/milestone", "/desk/say"):
+        limit = 16 * 1024
+    else:
+        limit = MAX_BODY
     if int(length) > limit:
         raise DeskError(413, "body too large")
     data = env["wsgi.input"].read(int(length))
@@ -154,6 +156,9 @@ class Application:
             "/desk/lease": "GET",
             "/desk/receipts": "POST",
             "/desk/handin": "POST",
+            "/desk/milestone": "POST",
+            "/desk/say": "POST",
+            "/desk/forecast": "POST",
             "/desk/judge/claim": "POST",
             "/desk/judge/verdict": "POST",
             "/desk/fleet/heartbeat": "POST",
@@ -333,6 +338,12 @@ class Application:
                 return reports.create_appeal(c, actor, args, now)
             if path == "/desk/papercut":
                 return papercuts.create_papercut(c, actor, args, now)
+            if path == "/desk/milestone":
+                return milestones.handle(c, self.ledger, actor, args, now)
+            if path == "/desk/say":
+                return witnesses.create_note(c, self.ledger, actor, args, now)
+            if path == "/desk/forecast":
+                return forecasts.cast(c, actor, args, now)
             if path == "/desk/handin":
                 forecast_val = args.get("forecast")
                 if "forecast" in args:
@@ -341,7 +352,7 @@ class Application:
                         "handin forecast must be an integer between 0 and 100",
                     )
                 result, created = handins.submit(c, self.ledger, actor, args, now)
-                if "forecast" in args:
+                if "forecast" in args and not result.get("dry_run"):
                     result.update(forecasts.record(c, actor, now, forecast_val))
                 if created:
                     env["_pbqp_status"] = 201
@@ -406,18 +417,35 @@ class Application:
                              and all(re.fullmatch('[0-9a-f]{40}', args[k]) for k in ('head', 'base')), 'invalid refresh query')
                     view['refresh_eligible'] = self.ledger.refresh_eligible(c, lid, actor['id'], int(args['pr']), args['head'], args['base'])
                 return view
-            reason = args.get("reason") if path == "/desk/release" else None
-            if path == "/desk/release":
-                required(isinstance(reason, str), "release reason is required")
+            if path == "/desk/beat":
+                required(set(args) <= {"lease"}, "unknown beat option")
+                return self.ledger.update(c, actor, now, lid)
+            required(
+                set(args) <= {"lease", "reason", "program_sha256", "forecast", "line"},
+                "unknown release option",
+            )
+            reason = args.get("reason")
+            required(isinstance(reason, str), "release reason is required")
             if 'forecast' in args:
-                required(reason is not None and type(args['forecast']) is int and 0 <= args['forecast'] <= 100,
+                required(type(args['forecast']) is int and 0 <= args['forecast'] <= 100,
                          'release forecast must be an integer between 0 and 100')
             if reason == 'exhausted':
-                required(args.keys() <= {'lease', 'reason', 'program_sha256', 'forecast'},
+                required(args.keys() <= {'lease', 'reason', 'program_sha256', 'forecast', 'line'},
                          'exhausted takes its range from the assigned unit')
             if 'program_sha256' in args:
                 required(reason == 'exhausted', 'program_sha256 requires an exhausted release')
-            result = self.ledger.update(c, actor, now, lid, reason, program_sha256=args.get('program_sha256'))
+            line = args.get("line")
+            if line is not None:
+                required(isinstance(line, str), "release line must be a string")
+            result = self.ledger.update(
+                c,
+                actor,
+                now,
+                lid,
+                reason,
+                program_sha256=args.get('program_sha256'),
+                line=line,
+            )
             if 'forecast' in args:
                 result.update(forecasts.record(c, actor, now, args['forecast']))
             return result

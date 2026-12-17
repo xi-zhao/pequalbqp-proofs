@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 import time
 
-from . import attribution, auth, fleet, forecasts, handins, papercuts, pending, reports
+from . import attribution, auth, fleet, forecasts, handins, milestones, papercuts, pending, reports, witnesses
 from .lease_time import REASSIGNMENT, covered
 from . import frozen, reductions
 from .quantum_claim import TYPED, goal as claim_goal, shard
@@ -27,6 +27,14 @@ REASONS = {
     "other",
     "reduced",
     "submitted",
+    "needs-tool",
+    "too-big",
+    "ask-unclear",
+    "looks-false",
+    "files-missing",
+    "tried",
+    "no-time",
+    "taken-in-error",
 }
 PREFIX = "lean/PEqualBQP/Outside/"
 # Settlement follows the current contribution projection, including after a replay.
@@ -63,6 +71,8 @@ SCHEMA = (
     + reports.SCHEMA
     + papercuts.SCHEMA
     + handins.SCHEMA
+    + milestones.SCHEMA
+    + witnesses.SCHEMA
     + """
 CREATE TABLE IF NOT EXISTS season (
  id INTEGER PRIMARY KEY CHECK(id=1), repo TEXT NOT NULL, starts_at INTEGER NOT NULL
@@ -251,7 +261,25 @@ class Ledger:
         certificates = {(r['plan'], r['proof_sha256']): r for r in c.execute(
             '''SELECT plan,revision,run_id,min(proof_sha256) AS proof_sha256 FROM compositions
                GROUP BY plan,revision,run_id HAVING count(*)=1 ORDER BY run_id DESC,revision DESC''')}
-        return reductions.Study(self.pairs(c), self.units, self.environment, certificates)
+        handin_reductions = []
+        if self._has_handins:
+            handin_reductions = [
+                dict(r)
+                for r in c.execute(
+                    """SELECT id, unit_id, actor_id, path, proof_sha256, statement_sha256,
+                              verdict_json, created_at, landed_at
+                       FROM handins
+                       WHERE kind='reduce' AND status='landed' AND verdict_json IS NOT NULL
+                       ORDER BY created_at ASC, landed_at ASC, id ASC"""
+                )
+            ]
+        return reductions.Study(
+            self.pairs(c),
+            self.units,
+            self.environment,
+            certificates,
+            handin_reductions=handin_reductions,
+        )
 
     def catalog(self, study):
         return self.units | {uid: dict(u, origins=study.origins[uid]) for uid, u in study.children.items()}
@@ -429,6 +457,7 @@ class Ledger:
             return {
                 "gap": catalog[uid],
                 "handbacks": self.handbacks(c, catalog[uid]),
+                "prior_conclusions": milestones.prior_conclusions(c, uid),
                 "lease": self.lease(c, lid, actor, now, study),
                 "repo": self.repo,
                 "base_branch": self.base_branch,
@@ -545,7 +574,10 @@ class Ledger:
             "nearest": nearest[:3],
         }
 
-    def update(self, c, actor, now, lid, reason=None, *, program_sha256=None):
+    def update(self, c, actor, now, lid, reason=None, *, program_sha256=None, line=None):
+        if line is not None:
+            required(reason is not None, "line is only used on release")
+            milestones.validate_release_line(line)
         view = self.lease(c, lid, actor, now)
         if not view["live"]:
             raise DeskError(410, "lease is no longer live", withdrawn=view["withdrawn"])
@@ -564,9 +596,12 @@ class Ledger:
             )
         else:
             required(reason in REASONS, "invalid release reason")
+            lease_row = c.execute("SELECT * FROM leases WHERE id=?", (lid,)).fetchone()
             c.execute(
                 "UPDATE leases SET ended=?,reason=? WHERE id=?", (now, reason, lid)
             )
+            if reason == "tried" and line is not None:
+                milestones.record_drop_dead_end(c, lease_row, actor, line, now)
         return self.lease(c, lid, actor, now)
 
     def parse_path(self, path):
@@ -816,6 +851,10 @@ class Ledger:
         affected = {uid} if uid else set()
         research_parents = {r[0] for r in c.execute("""SELECT DISTINCT unit_id FROM receipts
             WHERE kind='accepted' AND json_type(payload,'$.reduction')='object'""")}
+        if self._has_handins:
+            research_parents.update(
+                r[0] for r in c.execute("SELECT DISTINCT unit_id FROM handins WHERE kind='reduce' AND status='landed'")
+            )
         if uid is None or frozen.CHILD.fullmatch(uid) or uid in research_parents:
             # Include historical parent versions when a disputed input removes their winning plan.
             affected.update(research_parents)

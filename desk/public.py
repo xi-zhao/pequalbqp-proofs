@@ -9,7 +9,7 @@ from statistics import median
 import sys
 import threading
 
-from . import export_static, extended_views, fleet, handins, pages, site_views
+from . import export_static, extended_views, fleet, handins, milestones, pages, site_views, witnesses
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
@@ -235,6 +235,7 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/leaderboard",
         "/desk/surplus",
         "/desk/handins",
+        "/desk/notes",
         "/desk/models",
         "/desk/doctrine.json",
     }
@@ -962,6 +963,20 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             return handins.public_queue_view(
                 c, now, unit_id=target_unit, status=target_status, limit=limit
             )
+
+        if path == "/desk/notes":
+            required(set(query) == {"unit"}, "supply exactly one unit ID")
+            unit_id = query["unit"]
+            study = ledger.study(c)
+            catalog = ledger.catalog(study)
+            if unit_id not in catalog:
+                raise DeskError(404, "unknown unit")
+            return {
+                "schema": "pbqp-notes/1",
+                "unit_id": unit_id,
+                "milestones": milestones.list_public(c, unit_id),
+                "notes": witnesses.list_public(c, unit_id),
+            }
 
         if path == "/desk/surplus":
             required(set(query) <= {"unit"}, "unknown surplus filter")
