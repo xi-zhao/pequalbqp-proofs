@@ -696,15 +696,17 @@ class DeskClient:
                 code = "take-limit"
             elif status == 401:
                 code = "not-signed-in"
+            elif status == 413:
+                code = "too-long"
             elif status == 429:
                 code = "rate"
-            elif status == 503 and "paused" in raw_err.lower():
+            elif status == 503:
                 code = "paused"
             elif status >= 500:
                 code = "internal"
             else:
                 code = "bad-request"
-        fact = payload.get("fact") or raw_err or raw_text[:240] or f"HTTP {status}"
+        fact = payload.get("fact") or raw_err or raw_text.strip()[:240] or f"HTTP {status}"
         if "retry_after_s" in payload and "retry_after" not in str(fact) and not payload.get("fact"):
             fact = f"{fact} (retry_after_s={payload['retry_after_s']})"
         fix = payload.get("fix")
@@ -794,15 +796,24 @@ class DeskClient:
             auth=auth,
             accept="application/json",
         )
+        if not (200 <= status < 300):
+            raw_text = raw.decode("utf-8", errors="replace")
+            err_data = None
+            if raw_text.lstrip().startswith("{"):
+                try:
+                    parsed = json.loads(raw_text)
+                    if isinstance(parsed, dict):
+                        err_data = parsed
+                except (ValueError, RecursionError):
+                    err_data = None
+            raise self._map_http_error(status, err_data, raw_text)
         try:
             data = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, RecursionError):
             raise Refusal(
-                "network-error" if status < 500 else "internal",
+                "network-error",
                 fact=f"Invalid JSON from {path} (HTTP {status}).",
             ) from None
-        if not (200 <= status < 300):
-            raise self._map_http_error(status, data if isinstance(data, dict) else None, raw.decode("utf-8", errors="replace"))
         if isinstance(data, dict) and data.get("error"):
             raise self._map_http_error(status, data, "")
         if not isinstance(data, dict):
