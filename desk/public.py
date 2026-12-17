@@ -743,7 +743,7 @@ def _head_snapshot(
                 (now,),
             ).fetchone()[0]
         )
-    prefs = export_static.identity_prefs(board=board, c=c)
+    prefs = export_static.identity_prefs(board=board)
     return {
         "schema": "pbqp-head/1",
         "season": 1,
@@ -828,7 +828,7 @@ def _live_snapshot(ledger, c, board, units, now, *, fleet_enabled=False):
     active_leases, active_accounts = _active_agent_counts(ledger, c, now)
     fs = fleet.snapshot(c, now, fleet_enabled=fleet_enabled)
     fleet_active = fs["agents_now_fleet"]
-    prefs = export_static.identity_prefs(board=board, c=c)
+    prefs = export_static.identity_prefs(board=board)
     contribs = board["contributions"]
     events = []
     for row in contribs[:40]:
