@@ -9,6 +9,7 @@ MAX_TITLE_CHARS = 200
 MAX_BODY_CHARS = 2000
 MAX_LINE_CHARS = 500
 MAX_PRIOR_CONCLUSIONS = 10
+MAX_MILESTONES_PER_HOUR = 30
 
 _LEASE_ID_RE = re.compile(r"[a-f0-9]{32}")
 
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS milestones (
 );
 CREATE INDEX IF NOT EXISTS milestones_unit_created ON milestones(unit_id, created_at);
 CREATE INDEX IF NOT EXISTS milestones_unit_concluded ON milestones(unit_id, conclude, concluded_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS milestones_actor_created ON milestones(actor_id, created_at DESC);
 """
 
 
@@ -188,6 +190,12 @@ def handle(c, ledger, actor, body, now):
             _req(bool(clean_line), "line must not be empty when provided")
 
     lease_row = _active_lease_for_milestone(c, ledger, actor, lid, now)
+    recent = c.execute(
+        "SELECT count(*) FROM milestones WHERE actor_id=? AND (created_at>? OR (concluded_at IS NOT NULL AND concluded_at>?))",
+        (actor["id"], now - 3600, now - 3600),
+    ).fetchone()[0]
+    if recent >= MAX_MILESTONES_PER_HOUR:
+        _fail(429, "rate limit exceeded", refused="rate", limit=MAX_MILESTONES_PER_HOUR)
     new_expires = min(max(lease_row["expires_at"], now + WINDOW), lease_row["issued_at"] + MAX_AGE)
     c.execute("UPDATE leases SET expires_at=? WHERE id=?", (new_expires, lid))
 

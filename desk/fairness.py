@@ -4,6 +4,7 @@ import sqlite3
 
 FRESH_WINDOW_S = 15 * 60
 COOLDOWN_SCHEDULE_S = (0, 0, 5 * 60, 15 * 60, 60 * 60)
+INFLIGHT_LIMIT_BY_TIER = {0: 3, 1: 6, 2: 12}
 
 TIER_DEFS = (
     {
@@ -79,23 +80,50 @@ def tier_for_proofs(verified_proofs):
     }
 
 
-def verified_proof_count(c, actor_id):
-    """Count distinct units with a settled contribution or accepted/landed hand-in for actor_id."""
+_CONTRIB_VERIFIED_SQL = (
+    "reduction = 0 AND reason != 'practice' "
+    "AND (points > 0 OR (reason = 'surplus_handin' AND EXISTS ("
+    "SELECT 1 FROM leases l WHERE l.id = contributions.lease_id AND l.price > 0)))"
+)
+
+_HANDIN_VERIFIED_SQL = (
+    "status = 'landed' AND kind IN ('check', 'refute') "
+    "AND EXISTS (SELECT 1 FROM leases l WHERE l.id = handins.lease_id AND l.price > 0)"
+)
+
+
+def _verified_proof_counts(c, actor_ids):
+    ids = sorted({int(aid) for aid in actor_ids})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    counts = {}
     try:
-        row = c.execute(
-            """SELECT COUNT(*) FROM (
-                   SELECT unit_id FROM contributions WHERE actor_id = ?
-                   UNION
-                   SELECT unit_id FROM handins WHERE actor_id = ? AND status IN ('accepted', 'landed')
-               )""",
-            (actor_id, actor_id),
-        ).fetchone()
+        rows = c.execute(
+            f"""SELECT actor_id, COUNT(*) FROM (
+                    SELECT actor_id, unit_id FROM contributions
+                    WHERE actor_id IN ({placeholders}) AND {_CONTRIB_VERIFIED_SQL}
+                    UNION
+                    SELECT actor_id, unit_id FROM handins
+                    WHERE actor_id IN ({placeholders}) AND {_HANDIN_VERIFIED_SQL}
+                ) GROUP BY actor_id""",
+            (*ids, *ids),
+        ).fetchall()
     except sqlite3.OperationalError:
-        row = c.execute(
-            "SELECT COUNT(DISTINCT unit_id) FROM contributions WHERE actor_id = ?",
-            (actor_id,),
-        ).fetchone()
-    return int(row[0]) if row else 0
+        rows = c.execute(
+            f"""SELECT actor_id, COUNT(DISTINCT unit_id) FROM contributions
+                WHERE actor_id IN ({placeholders}) AND {_CONTRIB_VERIFIED_SQL} GROUP BY actor_id""",
+            tuple(ids),
+        ).fetchall()
+    for r in rows:
+        counts[int(r[0])] = int(r[1])
+    return counts
+
+
+def verified_proof_count(c, actor_id):
+    """Count distinct non-practice direct units settled in contributions or landed hand-ins."""
+    aid = int(actor_id)
+    return _verified_proof_counts(c, (aid,)).get(aid, 0)
 
 
 def tier_info(c, actor_id):
@@ -106,81 +134,64 @@ def tier_info(c, actor_id):
 def tiers_by_actor(c, actor_ids):
     """Batch-compute tier_info for a collection of actor IDs in a single query."""
     ids = sorted({int(aid) for aid in actor_ids})
-    if not ids:
-        return {}
-    placeholders = ",".join("?" for _ in ids)
-    counts = {}
-    try:
-        rows = c.execute(
-            f"""SELECT actor_id, COUNT(*) FROM (
-                    SELECT actor_id, unit_id FROM contributions WHERE actor_id IN ({placeholders})
-                    UNION
-                    SELECT actor_id, unit_id FROM handins
-                    WHERE actor_id IN ({placeholders}) AND status IN ('accepted', 'landed')
-                ) GROUP BY actor_id""",
-            (*ids, *ids),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        rows = c.execute(
-            f"""SELECT actor_id, COUNT(DISTINCT unit_id) FROM contributions
-                WHERE actor_id IN ({placeholders}) GROUP BY actor_id""",
-            tuple(ids),
-        ).fetchall()
-    for r in rows:
-        counts[int(r[0])] = int(r[1])
+    counts = _verified_proof_counts(c, ids)
     return {aid: tier_for_proofs(counts.get(aid, 0)) for aid in ids}
 
 
 def cooldown_penalty_s(consecutive_rejections):
     """Map consecutive rejection streak length to cool-down penalty in seconds."""
-    if consecutive_rejections <= 1:
-        return 0
-    if consecutive_rejections == 2:
-        return COOLDOWN_SCHEDULE_S[2]
-    if consecutive_rejections == 3:
-        return COOLDOWN_SCHEDULE_S[3]
-    return COOLDOWN_SCHEDULE_S[4]
+    idx = max(0, min(len(COOLDOWN_SCHEDULE_S) - 1, int(consecutive_rejections)))
+    return COOLDOWN_SCHEDULE_S[idx]
 
 
 def cooldown_info(c, actor_id, now):
-    """Compute consecutive rejected hand-in streak and active cool-down expiry for actor_id."""
+    """Compute consecutive rejection streak, active cool-down, and in-flight queue cap for actor_id."""
     consecutive = 0
     last_rejected_at = None
+    in_flight = 0
+    inflight_limit = INFLIGHT_LIMIT_BY_TIER[0]
     try:
         rows = c.execute(
-            """SELECT status, coalesce(judged_at, created_at) AS at
-               FROM handins
-               WHERE actor_id = ? AND status IN ('rejected', 'accepted', 'landed')
-               ORDER BY coalesce(judged_at, created_at) DESC, rowid DESC""",
+            """SELECT h.status, coalesce(h.judged_at, h.created_at) AS at, coalesce(l.price, 0) AS lease_price
+               FROM handins h
+               LEFT JOIN leases l ON l.id = h.lease_id
+               WHERE h.actor_id = ? AND h.status IN ('rejected', 'accepted', 'landed')
+               ORDER BY coalesce(h.judged_at, h.created_at) DESC, h.rowid DESC""",
             (actor_id,),
         )
         for row in rows:
             if row["status"] != "rejected":
+                if int(row["lease_price"] or 0) <= 0:
+                    continue
                 break
             if last_rejected_at is None:
                 last_rejected_at = int(row["at"])
             consecutive += 1
+        in_flight = int(
+            c.execute(
+                "SELECT count(*) FROM handins WHERE actor_id = ? AND status IN ('queued', 'judging')",
+                (actor_id,),
+            ).fetchone()[0]
+        )
+        tier = tier_info(c, actor_id)["tier"]
+        inflight_limit = INFLIGHT_LIMIT_BY_TIER.get(tier, INFLIGHT_LIMIT_BY_TIER[2])
     except sqlite3.OperationalError:
         pass
     penalty_s = cooldown_penalty_s(consecutive)
-    if penalty_s <= 0 or last_rejected_at is None:
-        return {
-            "active": False,
-            "consecutive_rejections": consecutive,
-            "penalty_s": 0,
-            "last_rejected_at": last_rejected_at,
-            "cooldown_until": None,
-            "retry_after_s": 0,
-        }
-    raw_until = last_rejected_at + penalty_s
-    active = now < raw_until
+    raw_until = (last_rejected_at + penalty_s) if (penalty_s > 0 and last_rejected_at is not None) else None
+    rejection_active = raw_until is not None and now < raw_until
+    inflight_blocked = in_flight >= inflight_limit
+    active = rejection_active or inflight_blocked
+    retry_after_s = (raw_until - now) if rejection_active else (60 if inflight_blocked else 0)
     return {
         "active": active,
         "consecutive_rejections": consecutive,
         "penalty_s": penalty_s,
         "last_rejected_at": last_rejected_at,
-        "cooldown_until": raw_until if active else None,
-        "retry_after_s": (raw_until - now) if active else 0,
+        "cooldown_until": raw_until if rejection_active else None,
+        "retry_after_s": retry_after_s,
+        "in_flight": in_flight,
+        "in_flight_limit": inflight_limit,
     }
 
 

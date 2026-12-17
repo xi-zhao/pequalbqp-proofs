@@ -200,11 +200,11 @@ class HandinProtocolTests(unittest.TestCase):
                 self.assertTrue(res["fact"])
                 self.assertTrue(res["fix"])
 
-        # Body > 128 KiB hits 413 at HTTP envelope gate
+        # Body > 256 KiB hits 413 at HTTP envelope gate
         st413, _, _ = self._call(
             "POST",
             "/desk/handin",
-            {"lease": lease["id"], "unit": "L-fnd-1", "content": "a" * (129 * 1024)},
+            {"lease": lease["id"], "unit": "L-fnd-1", "content": "a" * (257 * 1024)},
             token=tok,
         )
         self.assertEqual(st413, 413)
@@ -981,8 +981,10 @@ class HandinProtocolTests(unittest.TestCase):
         # Warm up file-guard cache & SQLite page cache
         for i in range(5):
             src = VALID_L_FND_1 + f"-- warmup {i}\n"
-            st, _, _ = self._call("POST", "/desk/handin", {"lease": lease["id"], "unit": "L-fnd-1", "content": src}, token=tok)
+            st, _, sub_w = self._call("POST", "/desk/handin", {"lease": lease["id"], "unit": "L-fnd-1", "content": src}, token=tok)
             self.assertEqual(st, 201)
+            with self.ledger.tx() as c:
+                c.execute("UPDATE handins SET status='fault' WHERE id=?", (sub_w["id"],))
             self._call("GET", "/desk/handins")
             self._call("GET", "/desk/head")
 
@@ -992,9 +994,11 @@ class HandinProtocolTests(unittest.TestCase):
         for i in range(50):
             src = VALID_L_FND_1 + f"-- bench {i}\n"
             t0 = time.perf_counter()
-            st, _, _ = self._call("POST", "/desk/handin", {"lease": lease["id"], "unit": "L-fnd-1", "content": src}, token=tok)
+            st, _, sub_b = self._call("POST", "/desk/handin", {"lease": lease["id"], "unit": "L-fnd-1", "content": src}, token=tok)
             t_post.append((time.perf_counter() - t0) * 1000.0)
             self.assertEqual(st, 201)
+            with self.ledger.tx() as c:
+                c.execute("UPDATE handins SET status='fault' WHERE id=?", (sub_b["id"],))
 
             t0 = time.perf_counter()
             st_l, _, _ = self._call("GET", "/desk/handins")
