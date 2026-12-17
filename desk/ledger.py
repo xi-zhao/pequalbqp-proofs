@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 import time
 
-from . import attribution, fleet, forecasts, pending
+from . import attribution, auth, fleet, forecasts, papercuts, pending, reports
 from .lease_time import REASSIGNMENT, covered
 from . import frozen, reductions
 from .quantum_claim import TYPED, goal as claim_goal, shard
@@ -54,7 +54,14 @@ def digest(statement):
 
 
 SCHEMA = (
-    pending.SCHEMA + forecasts.SCHEMA + reductions.SCHEMA + attribution.SCHEMA + fleet.SCHEMA
+    pending.SCHEMA
+    + forecasts.SCHEMA
+    + reductions.SCHEMA
+    + attribution.SCHEMA
+    + fleet.SCHEMA
+    + auth.SCHEMA
+    + reports.SCHEMA
+    + papercuts.SCHEMA
     + """
 CREATE TABLE IF NOT EXISTS season (
  id INTEGER PRIMARY KEY CHECK(id=1), repo TEXT NOT NULL, starts_at INTEGER NOT NULL

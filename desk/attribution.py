@@ -1,16 +1,24 @@
-"""Opt-in attribution by authenticated GitHub ID; never a source of contributors."""
+"""Opt-in attribution and pseudonym preferences by authenticated GitHub ID."""
 
 import re
+import time
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS public_attribution (
  actor_id INTEGER NOT NULL, service TEXT NOT NULL CHECK(service IN ('x','linkedin')),
  slug TEXT NOT NULL, PRIMARY KEY(actor_id,service)
+);
+CREATE TABLE IF NOT EXISTS identity_prefs (
+ actor_id INTEGER PRIMARY KEY,
+ display_name TEXT,
+ hide_login INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL
 );"""
 BASE = {"x": "https://x.com/", "linkedin": "https://www.linkedin.com/in/"}
 SLUG = {
     "x": r"[a-zA-Z0-9_]{1,15}",
     "linkedin": r"[a-zA-Z0-9][a-zA-Z0-9-]{1,98}[a-zA-Z0-9]",
 }
+DISPLAY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,31}")
 X_ROUTES = {
     "about",
     "account",
@@ -36,6 +44,17 @@ X_ROUTES = {
 }
 
 
+def _ensure_prefs(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS identity_prefs (
+            actor_id INTEGER PRIMARY KEY,
+            display_name TEXT,
+            hide_login INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        )"""
+    )
+
+
 def slug(service, value):
     if not isinstance(value, str):
         raise ValueError("expected a profile handle or HTTPS profile URL")
@@ -50,10 +69,48 @@ def slug(service, value):
     return value.lower()
 
 
-def update(conn, actor_id, fields):
-    if not fields or not fields.keys() <= BASE.keys():
-        raise ValueError("supply x or linkedin; use null to clear a link")
-    values = {k: None if v is None else slug(k, v) for k, v in fields.items()}
+def display_name(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not DISPLAY_NAME_RE.fullmatch(value):
+        raise ValueError("invalid display_name: expected 2-32 chars matching ^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$ or null")
+    return value
+
+
+def profile_of(conn, actor_id):
+    links = {
+        k: BASE[k] + v
+        for k, v in conn.execute(
+            "SELECT service,slug FROM public_attribution WHERE actor_id=? ORDER BY service",
+            (actor_id,),
+        )
+    }
+    row = None
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+    ).fetchone():
+        row = conn.execute(
+            "SELECT display_name, hide_login FROM identity_prefs WHERE actor_id=?",
+            (actor_id,),
+        ).fetchone()
+    return {
+        "links": links,
+        "display_name": row[0] if row else None,
+        "hide_login": bool(row[1]) if row else False,
+    }
+
+
+def update(conn, actor_id, fields, *, now=None):
+    allowed = BASE.keys() | {"display_name", "hide_login"}
+    if not fields or not fields.keys() <= allowed:
+        raise ValueError("supply x, linkedin, display_name, or hide_login; use null to clear")
+    values = {k: None if fields[k] is None else slug(k, fields[k]) for k in fields.keys() & BASE.keys()}
+    has_dn = "display_name" in fields
+    has_hl = "hide_login" in fields
+    new_dn = display_name(fields["display_name"]) if has_dn else None
+    if has_hl and type(fields["hide_login"]) is not bool:
+        raise ValueError("hide_login must be a boolean")
+
     for service, value in values.items():
         if value is None:
             conn.execute(
@@ -66,15 +123,26 @@ def update(conn, actor_id, fields):
                 "DO UPDATE SET slug=excluded.slug",
                 (actor_id, service, value),
             )
-    return {
-        "links": {
-            k: BASE[k] + v
-            for k, v in conn.execute(
-                "SELECT service,slug FROM public_attribution WHERE actor_id=? ORDER BY service",
-                (actor_id,),
-            )
-        }
-    }
+
+    if has_dn or has_hl:
+        _ensure_prefs(conn)
+        cur = conn.execute(
+            "SELECT display_name, hide_login FROM identity_prefs WHERE actor_id=?",
+            (actor_id,),
+        ).fetchone()
+        dn = new_dn if has_dn else (cur[0] if cur else None)
+        hl = int(fields["hide_login"]) if has_hl else (cur[1] if cur else 0)
+        ts = int(time.time()) if now is None else int(now)
+        conn.execute(
+            """INSERT INTO identity_prefs(actor_id, display_name, hide_login, updated_at)
+               VALUES(?,?,?,?)
+               ON CONFLICT(actor_id) DO UPDATE SET
+                 display_name=excluded.display_name,
+                 hide_login=excluded.hide_login,
+                 updated_at=excluded.updated_at""",
+            (actor_id, dn, hl, ts),
+        )
+    return profile_of(conn, actor_id)
 
 
 def attach(conn, contributors):
@@ -90,3 +158,14 @@ def attach(conn, contributors):
             contributors[actor].setdefault("links", {})[service] = BASE[service] + slug(
                 service, value
             )
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+    ).fetchone():
+        for actor, dn, hl in conn.execute("""SELECT actor_id, display_name, hide_login FROM identity_prefs
+                WHERE actor_id IN (SELECT actor_id FROM contributions UNION SELECT actor_id FROM forecasts)
+                ORDER BY actor_id"""):
+            if actor in contributors:
+                if dn is not None:
+                    contributors[actor]["display_name"] = dn
+                if hl:
+                    contributors[actor]["hide_login"] = True

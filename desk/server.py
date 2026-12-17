@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fleet, forecasts, public
+from . import attribution, auth, fleet, forecasts, papercuts, public, reports
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -102,7 +102,7 @@ def _is_html_path(path):
 
 
 class Application:
-    def __init__(self, ledger, client_id, key, clock=time.time, *, fleet_key=None, open_intake=True):
+    def __init__(self, ledger, client_id, key, clock=time.time, *, fleet_key=None, open_intake=True, gist_fetcher=None):
         if not client_id or len(key) < 32:
             raise ValueError(
                 "configure a GitHub OAuth client ID and a receipt secret of at least 32 bytes"
@@ -117,6 +117,7 @@ class Application:
         )
         self.fleet_key = fleet_key
         self.open_intake = bool(open_intake)
+        self.gist_fetcher = gist_fetcher
 
     def route(self, env):
         path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
@@ -132,6 +133,14 @@ class Application:
             **public.ROUTES,
             "/desk/login/start": "POST",
             "/desk/login/finish": "POST",
+            "/desk/auth/gist/start": "POST",
+            "/desk/auth/gist/finish": "POST",
+            "/desk/agents": "POST",
+            "/desk/agents/me": "GET",
+            "/desk/report": "POST",
+            "/desk/reports/mine": "GET",
+            "/desk/appeal": "POST",
+            "/desk/papercut": "POST",
         }
         profile = public.pages.agent_handle(path)
         if profile:
@@ -221,6 +230,31 @@ class Application:
                     "token": auth.mint(c, identity, int(self.clock())),
                     "login": identity["login"],
                 }
+        if path == "/desk/auth/gist/start":
+            required(set(args) <= {"agent_name", "model"}, "unknown gist start option")
+            if "agent_name" in args and args["agent_name"] is not None:
+                auth.validate_agent_name(args["agent_name"])
+            if "model" in args and args["model"] is not None:
+                auth.validate_model(args["model"])
+            with self.ledger.tx() as c:
+                return auth.gist_start(c, int(self.clock()))
+        if path == "/desk/auth/gist/finish":
+            required(set(args) <= {"gist_id", "agent_name", "model"}, "unknown gist finish option")
+            now = int(self.clock())
+            fetched = auth.gist_fetch(
+                args.get("gist_id"),
+                agent_name=args.get("agent_name"),
+                model=args.get("model"),
+                fetcher=self.gist_fetcher,
+            )
+            with self.ledger.tx() as c:
+                return auth.gist_complete(
+                    c,
+                    fetched,
+                    now,
+                    agent_name=args.get("agent_name"),
+                    model=args.get("model"),
+                )
         header = env.get("HTTP_AUTHORIZATION", "")
         if not header.startswith("Bearer ") or len(header) > 512:
             raise DeskError(401, "a desk session is required")
@@ -230,11 +264,37 @@ class Application:
             actor = auth.identify(c, header[7:], now)
             if not actor:
                 raise DeskError(401, "unknown or expired desk session")
+            raw_agent = env.get("HTTP_X_PBQP_AGENT", "").strip()
+            if raw_agent:
+                actor["agent_name"] = auth.validate_agent_name(raw_agent)
+                auth.touch_agent(c, actor["id"], actor["agent_name"], now)
             if path == "/desk/profile":
                 try:
-                    return attribution.update(c, actor["id"], args)
+                    return attribution.update(c, actor["id"], args, now=now)
                 except ValueError as exc:
                     raise DeskError(400, str(exc)) from None
+            if path == "/desk/agents":
+                required(set(args) <= {"agent_name", "model"}, "unknown agent option")
+                return auth.register_agent(
+                    c,
+                    actor,
+                    args.get("agent_name"),
+                    model=args.get("model"),
+                    has_model="model" in args,
+                    now=now,
+                )
+            if path == "/desk/agents/me":
+                required(not args, "unexpected agents/me option")
+                return auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
+            if path == "/desk/report":
+                return reports.create_report(c, actor, args, now)
+            if path == "/desk/reports/mine":
+                required(not args, "unexpected reports/mine option")
+                return reports.list_my_reports(c, actor["id"])
+            if path == "/desk/appeal":
+                return reports.create_appeal(c, actor, args, now)
+            if path == "/desk/papercut":
+                return papercuts.create_papercut(c, actor, args, now)
             if path == "/desk/next":
                 required(
                     set(args)
@@ -368,7 +428,10 @@ class Application:
         elif isinstance(result, public.pages.JsonAsset):
             out = bytes(result)
             content_type = "application/json; charset=utf-8"
-            cache = "public, max-age=31536000, immutable" if result.immutable else "no-store"
+            if path == "/desk/doctrine.json":
+                cache = "public, max-age=3600"
+            else:
+                cache = "public, max-age=31536000, immutable" if result.immutable else "no-store"
         elif isinstance(result, public.pages.Xml):
             out, content_type = (
                 result.encode("utf-8"),

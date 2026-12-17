@@ -4,13 +4,41 @@ from collections import OrderedDict
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from statistics import median
+import sys
 import threading
 
 from . import export_static, extended_views, fleet, pages, site_views
+from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, DeskError, digest, required
 from .pending import WAIT as PENDING_WAIT, wait_until
+
+
+def _load_verified_doctrine():
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from tools import ed25519_verify
+    except ImportError:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "ed25519_verify", root / "tools" / "ed25519_verify.py"
+        )
+        ed25519_verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ed25519_verify)
+    raw = Path(__file__).with_name("doctrine.json").read_bytes()
+    doc = json.loads(raw.decode("utf-8"))
+    ok, reason = ed25519_verify.verify_doctrine_reason(doc, DOCTRINE_KEYS)
+    if not ok:
+        raise RuntimeError(f"desk/doctrine.json failed Ed25519 verification: {reason}")
+    return raw, doc
+
+
+_DOCTRINE_BYTES, _DOCTRINE_DOC = _load_verified_doctrine()
 
 _SHARD_CACHE_LIMIT = 512
 _BUNDLE_CACHE_LIMIT = 8
@@ -75,6 +103,14 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         "SELECT coalesce(group_concat(actor_id || ':' || service || ':' || slug, ','), '') "
         "FROM (SELECT actor_id, service, slug FROM public_attribution ORDER BY actor_id, service)"
     ).fetchone()[0]
+    ip_sig = ""
+    if c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+    ).fetchone():
+        ip_sig = c.execute(
+            "SELECT coalesce(group_concat(actor_id || ':' || coalesce(display_name, '') || ':' || hide_login || ':' || updated_at, ','), '') "
+            "FROM (SELECT actor_id, display_name, hide_login, updated_at FROM identity_prefs ORDER BY actor_id)"
+        ).fetchone()[0]
     l_cnt, l_sum_exp, l_active, l_ended = c.execute(
         "SELECT count(*), coalesce(sum(expires_at), 0), "
         "coalesce(sum(CASE WHEN ended IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0), "
@@ -129,6 +165,7 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         fs_cnt, fs_max_upd, fs_live, fs_rest, fs_sig,
         fm_cnt, fm_max, fm_win, fm_day,
         fd_win,
+        ip_sig,
     )
 
 
@@ -182,6 +219,7 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/leaderboard",
         "/desk/surplus",
         "/desk/models",
+        "/desk/doctrine.json",
     }
 )
 
@@ -749,6 +787,9 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         return pages.install_script(ledger.repo)
     if path == "/join.txt":
         return join_text(ledger, open_intake=open_intake)
+    if path == "/desk/doctrine.json":
+        required(not query, "unexpected doctrine option")
+        return pages.JsonAsset(_DOCTRINE_BYTES, immutable=False)
     shard_early = pages.data_shard(path)
     if shard_early is not None and shard_early != "head.json":
         required(not query, "unexpected data shard option")
