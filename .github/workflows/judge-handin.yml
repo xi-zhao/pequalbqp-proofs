@@ -1,0 +1,196 @@
+# Decoupled Direct Hand-In Queue judge and bot-direct landing workflow (PR-04).
+# Split-privilege architecture:
+#   1. `judge` runs read-only with ZERO write tokens, claims 1 queued hand-in via HMAC
+#      PBQP_JUDGE_KEY, runs the pinned OCI checker image with --network=none --read-only,
+#      and reports accepted/rejected/fault back to the Desk.
+#   2. `land` runs only inside `environment: land-by-push` when verdict == 'accepted' and
+#      vars.PBQP_AUTO_LAND == 'true', mints a short-lived GitHub App token scoped to
+#      contents:write on this one repo, commits the single verified file via Contents API
+#      (zero untrusted checkout), reports status=landed, and revokes the token on exit.
+name: Judge direct hand-ins
+
+on:
+  schedule:
+    - cron: '*/3 * * * *'
+  repository_dispatch:
+    types: [pbqp-handin]
+  workflow_dispatch:
+    inputs:
+      dry_run_land:
+        description: 'Run judge and dry-run landing without committing to main'
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  PBQP_DESK_URL: ${{ vars.PBQP_DESK_URL }}
+  PBQP_CHECKER_IMAGE: ${{ vars.PBQP_CHECKER_IMAGE || 'ghcr.io/xi-zhao/pequalbqp-checker:latest' }}
+
+jobs:
+  judge:
+    if: vars.PBQP_DESK_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      claimed: ${{ steps.claim.outputs.claimed }}
+      handin_id: ${{ steps.claim.outputs.handin_id }}
+      verdict: ${{ steps.report.outputs.status }}
+    steps:
+      - name: Refuse a run from another branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "REFUSED: run from $DEFAULT_BRANCH only"; exit 1; }
+          [ "$DEFAULT_BRANCH" = "main" ] || { echo "REFUSED: default branch must be main"; exit 1; }
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Claim oldest queued hand-in
+        id: claim
+        env:
+          PBQP_JUDGE_KEY: ${{ secrets.PBQP_JUDGE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/handin"
+          python3 -I .github/scripts/judge_worker.py claim \
+            --out-dir "$RUNNER_TEMP/handin" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Pull pinned OCI checker image
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin >/dev/null 2>&1 || true
+          docker pull "$PBQP_CHECKER_IMAGE"
+
+      - name: Verify claimed proof in isolated checker container
+        id: check
+        if: steps.claim.outputs.claimed == 'true'
+        timeout-minutes: 62
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/judge_worker.py run-checker \
+            --handin-json "$RUNNER_TEMP/handin/handin.json" \
+            --out-verdict "$RUNNER_TEMP/handin/verdict.json" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Report kernel verdict to Desk
+        id: report
+        if: always() && steps.claim.outputs.claimed == 'true'
+        env:
+          PBQP_JUDGE_KEY: ${{ secrets.PBQP_JUDGE_KEY }}
+          HANDIN_ID: ${{ steps.claim.outputs.handin_id }}
+          CLAIM_TOKEN: ${{ steps.claim.outputs.claim_token }}
+          CHECK_VERDICT: ${{ steps.check.outputs.verdict }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$CHECK_VERDICT" ] && [ -f "$RUNNER_TEMP/handin/verdict.json" ]; then
+            python3 -I .github/scripts/judge_worker.py report-verdict \
+              --handin-id "$HANDIN_ID" \
+              --claim-token "$CLAIM_TOKEN" \
+              --verdict-file "$RUNNER_TEMP/handin/verdict.json" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            python3 -I .github/scripts/judge_worker.py report-verdict \
+              --handin-id "$HANDIN_ID" \
+              --claim-token "$CLAIM_TOKEN" \
+              --status fault \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload verified hand-in artifact for landing
+        if: steps.report.outputs.status == 'accepted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/handin/handin.json
+            ${{ runner.temp }}/handin/proof.lean
+            ${{ runner.temp }}/handin/verdict.json
+          retention-days: 1
+          if-no-files-found: error
+
+  land:
+    needs: judge
+    if: needs.judge.outputs.verdict == 'accepted' && vars.PBQP_AUTO_LAND == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: land-by-push
+    permissions:
+      contents: read
+    concurrency:
+      group: land-proof
+      cancel-in-progress: false
+    steps:
+      - name: Refuse a run from another branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "REFUSED: run from $DEFAULT_BRANCH only"; exit 1; }
+          [ "$DEFAULT_BRANCH" = "main" ] || { echo "REFUSED: default branch must be main"; exit 1; }
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Download verified hand-in artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/accepted-handin
+
+      - name: Mint scoped Landing App token, land verified proof, and revoke token
+        env:
+          LAND_APP_ID: ${{ secrets.LAND_APP_ID }}
+          LAND_APP_KEY: ${{ secrets.LAND_APP_KEY }}
+          LAND_TOKEN_SCOPE: push
+          PBQP_JUDGE_KEY: ${{ secrets.PBQP_JUDGE_KEY }}
+          DRY_RUN_LAND: ${{ inputs.dry_run_land }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN_LAND:-false}" = "true" ]; then
+            unset LAND_APP_ID LAND_APP_KEY
+            python3 -I .github/scripts/judge_worker.py land \
+              --handin-json "$RUNNER_TEMP/accepted-handin/handin.json" \
+              --proof-file "$RUNNER_TEMP/accepted-handin/proof.lean" \
+              --verdict-file "$RUNNER_TEMP/accepted-handin/verdict.json" \
+              --branch "$TARGET_BRANCH" \
+              --dry-run-land
+            exit 0
+          fi
+          TOKEN="$(node .github/scripts/land-app-token.mjs)"
+          printf '::add-mask::%s\n' "$TOKEN"
+          cleanup() {
+            if [ -n "${TOKEN:-}" ]; then
+              printf '%s' "$TOKEN" | node .github/scripts/land-app-token.mjs --revoke || true
+              unset TOKEN
+            fi
+          }
+          trap cleanup EXIT
+          unset LAND_APP_ID LAND_APP_KEY
+          GH_TOKEN="$TOKEN" python3 -I .github/scripts/judge_worker.py land \
+            --handin-json "$RUNNER_TEMP/accepted-handin/handin.json" \
+            --proof-file "$RUNNER_TEMP/accepted-handin/proof.lean" \
+            --verdict-file "$RUNNER_TEMP/accepted-handin/verdict.json" \
+            --branch "$TARGET_BRANCH"

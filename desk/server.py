@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fleet, forecasts, papercuts, public, reports
+from . import attribution, auth, fleet, forecasts, handins, papercuts, public, reports
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -41,7 +41,11 @@ def post_body(env):
     if not re.fullmatch(r"[0-9]{1,10}", length):
         raise DeskError(411, "Content-Length required")
     # Four 2000-character children can expand to 96 kB of JSON surrogate escapes.
-    limit = 128 * 1024 if env.get('PATH_INFO') == '/desk/receipts' else MAX_BODY
+    limit = (
+        128 * 1024
+        if env.get("PATH_INFO") in ("/desk/receipts", "/desk/handin", "/desk/judge/verdict")
+        else MAX_BODY
+    )
     if int(length) > limit:
         raise DeskError(413, "body too large")
     data = env["wsgi.input"].read(int(length))
@@ -102,13 +106,33 @@ def _is_html_path(path):
 
 
 class Application:
-    def __init__(self, ledger, client_id, key, clock=time.time, *, fleet_key=None, open_intake=True, gist_fetcher=None):
+    def __init__(
+        self,
+        ledger,
+        client_id,
+        key,
+        clock=time.time,
+        *,
+        fleet_key=None,
+        judge_key=None,
+        open_intake=True,
+        gist_fetcher=None,
+    ):
         if not client_id or len(key) < 32:
             raise ValueError(
                 "configure a GitHub OAuth client ID and a receipt secret of at least 32 bytes"
             )
         if fleet_key is not None and len(fleet_key) < 32:
             raise ValueError("PBQP_FLEET_KEY must be at least 32 bytes when configured")
+        if isinstance(judge_key, str):
+            judge_key = judge_key.encode("utf-8")
+        if judge_key is not None:
+            if len(judge_key) < 32:
+                raise ValueError("PBQP_JUDGE_KEY must be at least 32 bytes when configured")
+            if hmac.compare_digest(judge_key, key):
+                raise ValueError("PBQP_JUDGE_KEY must be distinct from PBQP_DESK_RECEIPT_KEY")
+            if fleet_key is not None and hmac.compare_digest(judge_key, fleet_key):
+                raise ValueError("PBQP_JUDGE_KEY must be distinct from PBQP_FLEET_KEY")
         self.ledger, self.client_id, self.key, self.clock = (
             ledger,
             client_id,
@@ -116,6 +140,7 @@ class Application:
             clock,
         )
         self.fleet_key = fleet_key
+        self.judge_key = judge_key
         self.open_intake = bool(open_intake)
         self.gist_fetcher = gist_fetcher
 
@@ -128,6 +153,9 @@ class Application:
             "/desk/profile": "POST",
             "/desk/lease": "GET",
             "/desk/receipts": "POST",
+            "/desk/handin": "POST",
+            "/desk/judge/claim": "POST",
+            "/desk/judge/verdict": "POST",
             "/desk/fleet/heartbeat": "POST",
             "/desk/fleet/message": "POST",
             **public.ROUTES,
@@ -205,6 +233,16 @@ class Application:
             if not res.get("ok", True):
                 raise DeskError(res["status"], res["error"])
             return res
+        if path in ("/desk/judge/claim", "/desk/judge/verdict"):
+            if self.judge_key is None:
+                raise DeskError(503, "judge queue is not enabled on this desk")
+            now = int(self.clock())
+            signed(raw, env, self.judge_key, now)
+            payload = fields(raw)
+            with self.ledger.tx() as c:
+                if path == "/desk/judge/claim":
+                    return handins.claim(c, self.ledger, payload, now)
+                return handins.verdict(c, self.ledger, payload, now)
         if path == "/desk/receipts":
             signed(raw, env, self.key, int(self.clock()))
             event = fields(raw)
@@ -295,6 +333,19 @@ class Application:
                 return reports.create_appeal(c, actor, args, now)
             if path == "/desk/papercut":
                 return papercuts.create_papercut(c, actor, args, now)
+            if path == "/desk/handin":
+                forecast_val = args.get("forecast")
+                if "forecast" in args:
+                    required(
+                        type(forecast_val) is int and 0 <= forecast_val <= 100,
+                        "handin forecast must be an integer between 0 and 100",
+                    )
+                result, created = handins.submit(c, self.ledger, actor, args, now)
+                if "forecast" in args:
+                    result.update(forecasts.record(c, actor, now, forecast_val))
+                if created:
+                    env["_pbqp_status"] = 201
+                return result
             if path == "/desk/next":
                 required(
                     set(args)
@@ -373,7 +424,8 @@ class Application:
 
     def __call__(self, env, start_response):
         try:
-            status, result = 200, self.route(env)
+            result = self.route(env)
+            status = env.pop("_pbqp_status", 200)
         except DeskError as exc:
             status, result = exc.status, {"error": str(exc), **exc.details}
         except auth.AuthError as exc:
@@ -500,6 +552,8 @@ def configured():
         if raw_fleet
         else None
     )
+    raw_judge = os.environ.get("PBQP_JUDGE_KEY", "").strip()
+    judge_key = raw_judge.encode("utf-8") if raw_judge else None
     open_intake = os.environ.get("PBQP_OPEN_INTAKE", "1").strip() == "1"
     return Application(
         # The advertised PR target is metadata. Actions verifies the repository's default branch.
@@ -514,6 +568,7 @@ def configured():
         os.environ["PBQP_GITHUB_CLIENT_ID"],
         os.environ["PBQP_DESK_RECEIPT_KEY"].encode(),
         fleet_key=fleet_key,
+        judge_key=judge_key,
         open_intake=open_intake,
     )
 

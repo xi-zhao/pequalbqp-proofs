@@ -1,0 +1,651 @@
+#!/usr/bin/env python3
+"""Decoupled judge worker and bot-direct landing CLI for Direct Hand-In Queue (PR-04).
+
+Standard library only. Supports:
+  - claim:          POST /desk/judge/claim (HMAC with PBQP_JUDGE_KEY)
+  - run-checker:    Execute pinned OCI checker image (or --local checker_entry.py)
+  - report-verdict: POST /desk/judge/verdict (HMAC with PBQP_JUDGE_KEY)
+  - land:           Create single-file commit on main via GitHub Contents API (or --dry-run-land)
+                    and post status=landed to POST /desk/judge/verdict
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+GITHUB_API_ORIGIN = "https://api.github.com"
+USER_AGENT = "PEqualBQP-JudgeWorker/1"
+MAX_RESP_BYTES = 2 * 1024 * 1024
+RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+HANDIN_ID_RE = re.compile(r"[a-z0-9_-]{8,64}")
+PROOF_PATH_RE = re.compile(
+    r"lean/PEqualBQP/Outside/(?:L_[a-z0-9_]+|R_[a-z0-9_]+_[1-9][0-9]{0,2})\.lean"
+)
+SHA40_RE = re.compile(r"[0-9a-f]{40}")
+SHA64_RE = re.compile(r"[0-9a-f]{64}")
+REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,128}")
+IMPORT_MOD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*")
+
+_SECRET_ENV_VARS = frozenset(
+    {
+        "PBQP_JUDGE_KEY",
+        "PBQP_DESK_RECEIPT_KEY",
+        "PBQP_FLEET_KEY",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "LAND_APP_ID",
+        "LAND_APP_KEY",
+    }
+)
+
+
+class WorkerError(RuntimeError):
+    """Fail-closed operational error in judge_worker.py."""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def normalize_desk_url(raw_url: str) -> str:
+    if not raw_url or not re.fullmatch(r"[!-~]+", raw_url) or any(c in raw_url for c in "@?#\\%"):
+        raise WorkerError("PBQP_DESK_URL is missing or malformed")
+    parts = urlsplit(raw_url)
+    host = parts.hostname or ""
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?", parts.netloc):
+        raise WorkerError("PBQP_DESK_URL has invalid host")
+    if parts.scheme != "https" and not (parts.scheme == "http" and _is_loopback_host(host)):
+        raise WorkerError("PBQP_DESK_URL must use HTTPS (or loopback HTTP for local testing)")
+    path = parts.path.rstrip("/")
+    if path and any(s in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._~-]+", s) for s in path[1:].split("/")):
+        raise WorkerError("PBQP_DESK_URL has invalid path")
+    authority = f"[{host}]" if ":" in host else host
+    if parts.port is not None and parts.port != (443 if parts.scheme == "https" else 80):
+        authority += f":{parts.port}"
+    return f"{parts.scheme}://{authority}{path}" + ("" if path.endswith("/desk") else "/desk")
+
+
+def _build_desk_opener(base_url: str):
+    handlers = [_NoRedirect()]
+    if base_url.startswith("http:"):
+        handlers.append(ProxyHandler({}))
+    return build_opener(*handlers)
+
+
+def signed_desk_post(
+    desk_url: str,
+    endpoint: str,
+    judge_key: str,
+    payload: dict,
+    *,
+    timeout_s: float = 15.0,
+    retries: int = 3,
+    backoff_s: float = 0.5,
+) -> dict:
+    if not judge_key or len(judge_key.encode("utf-8")) < 32:
+        raise WorkerError("PBQP_JUDGE_KEY is missing or shorter than 32 bytes")
+    base = normalize_desk_url(desk_url)
+    url = f"{base}/{endpoint.lstrip('/')}"
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    opener = _build_desk_opener(base)
+    key_bytes = judge_key.encode("utf-8")
+
+    last_err: Exception | None = None
+    for attempt in range(max(1, retries)):
+        stamp = str(int(time.time()))
+        sig = hmac.digest(key_bytes, stamp.encode("ascii") + b"." + body, "sha256").hex()
+        req = Request(
+            url,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
+                "X-PBQP-Timestamp": stamp,
+                "X-PBQP-Signature": f"sha256={sig}",
+            },
+        )
+        try:
+            with opener.open(req, timeout=timeout_s) as resp:
+                raw = resp.read(MAX_RESP_BYTES + 1)
+                if len(raw) > MAX_RESP_BYTES:
+                    raise WorkerError("Desk response exceeded size limit")
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise WorkerError("Desk returned non-object JSON")
+                return data
+        except HTTPError as exc:
+            last_err = exc
+            err_body = exc.read(4096).decode("utf-8", errors="replace")
+            if exc.code not in RETRYABLE_HTTP_CODES or attempt + 1 >= retries:
+                raise WorkerError(f"Desk {endpoint} failed with HTTP {exc.code}: {err_body}") from exc
+        except (OSError, URLError, http.client.HTTPException, ValueError) as exc:
+            last_err = exc
+            if attempt + 1 >= retries:
+                raise WorkerError(f"Desk {endpoint} request failed: {type(exc).__name__}: {exc}") from exc
+        time.sleep(backoff_s * (2 ** attempt))
+    raise WorkerError(f"Desk {endpoint} failed: {last_err}")
+
+
+def _write_github_output(path_str: str | None, fields: dict[str, object]) -> None:
+    if not path_str:
+        return
+    lines = []
+    for k, v in fields.items():
+        val = "" if v is None else str(v)
+        if "\n" in val or "\r" in val:
+            raise WorkerError(f"unsafe newline in GitHub output field {k}")
+        lines.append(f"{k}={val}\n")
+    with open(path_str, "a", encoding="utf-8") as handle:
+        handle.writelines(lines)
+
+
+def _sanitized_checker_env(imports: list[str]) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _SECRET_ENV_VARS}
+    clean_imports = [m for m in imports if IMPORT_MOD_RE.fullmatch(m)]
+    if clean_imports:
+        env["PEQUALBQP_ALLOWED_IMPORTS"] = " ".join(clean_imports)
+    return env
+
+
+def _compute_verdict_fingerprint(
+    *,
+    verdict: str,
+    kind: str,
+    proof_sha256: str,
+    statement_sha256: str,
+    reason_code: str | None,
+    manifest: dict | None,
+    children: list[str],
+) -> str:
+    canonical = {
+        "schema": "pbqp-verdict/1",
+        "verdict": verdict,
+        "kind": kind,
+        "proof_sha256": proof_sha256,
+        "statement_sha256": statement_sha256,
+        "reason_code": reason_code,
+        "manifest": manifest,
+        "children": children,
+    }
+    return hashlib.sha256(
+        json.dumps(canonical, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _fallback_fault_verdict(kind: str, proof_sha256: str, statement_sha256: str, fact: str) -> dict:
+    return {
+        "schema": "pbqp-verdict/1",
+        "verdict": "fault",
+        "kind": kind,
+        "proof_sha256": proof_sha256,
+        "statement_sha256": statement_sha256,
+        "fingerprint": _compute_verdict_fingerprint(
+            verdict="fault",
+            kind=kind,
+            proof_sha256=proof_sha256,
+            statement_sha256=statement_sha256,
+            reason_code=None,
+            manifest=None,
+            children=[],
+        ),
+        "reason_code": None,
+        "manifest": None,
+        "children": [],
+        "fact": fact[:1000],
+        "fix": "Inspect checker container/runtime logs and retry.",
+    }
+
+
+def _parse_verdict_stdout(stdout_text: str) -> dict | None:
+    for line in reversed(stdout_text.splitlines()):
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            obj = json.loads(stripped)
+        except ValueError:
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("schema") == "pbqp-verdict/1"
+            and obj.get("verdict") in ("accepted", "rejected", "fault")
+        ):
+            return obj
+    return None
+
+
+def cmd_claim(args: argparse.Namespace) -> int:
+    judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
+    desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+    worker_id = args.worker_id or (
+        f"gha-{os.environ.get('GITHUB_RUN_ID', 'local')}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+    )
+    res = signed_desk_post(
+        desk_url,
+        "/judge/claim",
+        judge_key,
+        {"worker_id": worker_id, "lease_s": int(args.lease_s)},
+    )
+    if not res.get("claimed"):
+        _write_github_output(args.github_output, {"claimed": "false"})
+        print(json.dumps({"claimed": False}, sort_keys=True))
+        return 0
+
+    handin = res.get("handin")
+    if not isinstance(handin, dict) or not HANDIN_ID_RE.fullmatch(handin.get("id", "")):
+        raise WorkerError("invalid handin payload in claim response")
+    if not PROOF_PATH_RE.fullmatch(handin.get("path", "")):
+        raise WorkerError("claimed handin has invalid proof path")
+    blob = handin.get("content_blob")
+    if not isinstance(blob, str):
+        raise WorkerError("claimed handin missing content_blob")
+    blob_bytes = blob.encode("utf-8")
+    if hashlib.sha256(blob_bytes).hexdigest() != handin.get("proof_sha256"):
+        raise WorkerError("claimed handin proof_sha256 mismatch")
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proof_file = out_dir / "proof.lean"
+    stmt_file = out_dir / "statement.txt"
+    meta_file = out_dir / "handin.json"
+
+    proof_file.write_bytes(blob_bytes)
+    stmt_text = handin.get("kernel_statement") or handin["statement"]
+    stmt_file.write_text(stmt_text, encoding="utf-8")
+    meta = {k: v for k, v in handin.items() if k != "content_blob"}
+    meta_file.write_text(json.dumps(meta, indent=2, sort_keys=True), encoding="utf-8")
+
+    _write_github_output(
+        args.github_output,
+        {
+            "claimed": "true",
+            "handin_id": handin["id"],
+            "unit_id": handin["unit_id"],
+            "kind": handin["kind"],
+            "path": handin["path"],
+            "proof_sha256": handin["proof_sha256"],
+            "statement_sha256": handin["statement_sha256"],
+            "claim_token": handin["claim_token"],
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "claimed": True,
+                "handin": meta,
+                "proof_file": str(proof_file),
+                "statement_file": str(stmt_file),
+                "handin_json": str(meta_file),
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def cmd_run_checker(args: argparse.Namespace) -> int:
+    meta: dict = {}
+    if args.handin_json:
+        meta = json.loads(Path(args.handin_json).read_text(encoding="utf-8"))
+
+    proof_file = Path(args.proof_file or (Path(args.handin_json).parent / "proof.lean"))
+    stmt_file = Path(args.statement_file or (Path(args.handin_json).parent / "statement.txt"))
+    kind = args.kind or meta.get("kind") or "check"
+    if kind not in ("check", "refute", "reduce"):
+        raise WorkerError(f"invalid kind: {kind!r}")
+
+    imports: list[str] = []
+    if args.imports:
+        for item in args.imports:
+            imports.extend(p for p in re.split(r"[\s,]+", item.strip()) if p)
+    elif isinstance(meta.get("imports"), list):
+        imports = [str(m) for m in meta["imports"]]
+
+    proof_sha256 = hashlib.sha256(proof_file.read_bytes()).hexdigest()
+    statement_sha256 = hashlib.sha256(stmt_file.read_bytes()).hexdigest()
+    env = _sanitized_checker_env(imports)
+
+    if args.local:
+        repo_root = Path(args.repo_root).resolve() if args.repo_root else Path(__file__).resolve().parents[2]
+        entry = repo_root / "tools" / "checker_entry.py"
+        if not entry.is_file():
+            raise WorkerError(f"missing checker_entry.py at {entry}")
+        cmd = [sys.executable, "-I", str(entry), str(proof_file), str(stmt_file), kind, "--repo-root", str(repo_root)]
+    else:
+        image = args.image or os.environ.get("PBQP_CHECKER_IMAGE", "").strip()
+        if not image:
+            raise WorkerError("PBQP_CHECKER_IMAGE (or --image) is required in container mode")
+        runtime = args.runtime or shutil.which("docker") or shutil.which("podman")
+        if not runtime:
+            raise WorkerError("docker or podman runtime not found on PATH")
+        cmd = [
+            runtime,
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "--memory=12g",
+            "--cpus=2",
+            "--pids-limit=512",
+            "--tmpfs",
+            "/tmp:rw,nosuid,nodev,size=1g",
+        ]
+        if "PEQUALBQP_ALLOWED_IMPORTS" in env:
+            cmd.extend(["-e", f"PEQUALBQP_ALLOWED_IMPORTS={env['PEQUALBQP_ALLOWED_IMPORTS']}"])
+        cmd.extend(
+            [
+                "--volume",
+                f"{proof_file.resolve()}:/work/proof.lean:ro",
+                "--volume",
+                f"{stmt_file.resolve()}:/work/statement.txt:ro",
+                image,
+                "/work/proof.lean",
+                "/work/statement.txt",
+                kind,
+            ]
+        )
+
+    timeout_s = args.timeout_s if args.timeout_s is not None else (3660.0 if kind == "reduce" else 1860.0)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout_s)
+        verdict = _parse_verdict_stdout(proc.stdout)
+        if verdict is None:
+            detail = (proc.stderr or proc.stdout or f"checker exited {proc.returncode}").strip()
+            verdict = _fallback_fault_verdict(kind, proof_sha256, statement_sha256, detail)
+        elif (
+            (proc.returncode == 0 and verdict["verdict"] != "accepted")
+            or (proc.returncode == 1 and verdict["verdict"] != "rejected")
+            or (proc.returncode not in (0, 1, 3))
+        ):
+            verdict = _fallback_fault_verdict(
+                kind,
+                proof_sha256,
+                statement_sha256,
+                f"Checker exit code {proc.returncode} disagreed with verdict {verdict['verdict']}.",
+            )
+    except subprocess.TimeoutExpired:
+        verdict = _fallback_fault_verdict(
+            kind, proof_sha256, statement_sha256, f"Checker wrapper timed out after {int(timeout_s)}s."
+        )
+    except OSError as exc:
+        verdict = _fallback_fault_verdict(kind, proof_sha256, statement_sha256, f"Failed to invoke checker: {exc}")
+
+    line = json.dumps(verdict, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+    if args.out_verdict:
+        Path(args.out_verdict).write_text(line + "\n", encoding="utf-8")
+    _write_github_output(args.github_output, {"verdict": verdict["verdict"]})
+    print(line)
+    return 0
+
+
+def cmd_report_verdict(args: argparse.Namespace) -> int:
+    judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
+    desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+    verdict_doc = None
+    if args.verdict_file:
+        verdict_doc = json.loads(Path(args.verdict_file).read_text(encoding="utf-8"))
+    status = args.status or (verdict_doc.get("verdict") if verdict_doc else None)
+    if status not in ("accepted", "rejected", "fault", "landed"):
+        raise WorkerError(f"invalid status: {status!r}")
+
+    payload: dict[str, object] = {"handin_id": args.handin_id, "status": status}
+    if args.claim_token:
+        payload["claim_token"] = args.claim_token
+    if verdict_doc is not None:
+        payload["verdict"] = verdict_doc
+    if args.landed_commit_sha:
+        payload["landed_commit_sha"] = args.landed_commit_sha
+    if args.landed_at is not None:
+        payload["landed_at"] = int(args.landed_at)
+
+    res = signed_desk_post(desk_url, "/judge/verdict", judge_key, payload)
+    _write_github_output(
+        args.github_output,
+        {
+            "status": res.get("status", status),
+            "points": res.get("points", ""),
+            "reason": res.get("reason", res.get("reason_code", "")),
+        },
+    )
+    print(json.dumps(res, sort_keys=True))
+    return 0
+
+
+def _github_api_call(token: str, path: str, *, method: str = "GET", body: dict | None = None) -> tuple[int, dict | list | None]:
+    if not token or not re.fullmatch(r"[A-Za-z0-9_.-]{10,4096}", token):
+        raise WorkerError("GH_TOKEN is missing or malformed")
+    url = f"{GITHUB_API_ORIGIN}/{path.lstrip('/')}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": USER_AGENT,
+    }
+    data = None
+    if body is not None:
+        data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data=data, headers=headers, method=method)
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
+    opener = build_opener(_NoRedirect())
+    try:
+        try:
+            resp = opener.open(req, timeout=30)
+        except HTTPError as exc:
+            resp = exc
+        with resp:
+            status = resp.status
+            raw = resp.read(MAX_RESP_BYTES + 1)
+    except (OSError, URLError, http.client.HTTPException) as exc:
+        raise WorkerError(f"GitHub API {method} {path} failed: {exc}") from exc
+    if len(raw) > MAX_RESP_BYTES:
+        raise WorkerError(f"GitHub API response exceeded limit for {path}")
+    parsed = json.loads(raw.decode("utf-8")) if raw.strip() else None
+    return status, parsed
+
+
+def cmd_land(args: argparse.Namespace) -> int:
+    handin = json.loads(Path(args.handin_json).read_text(encoding="utf-8"))
+    verdict = json.loads(Path(args.verdict_file).read_text(encoding="utf-8"))
+    proof_bytes = Path(args.proof_file).read_bytes()
+
+    hid = handin.get("id", "")
+    path = handin.get("path", "")
+    unit_id = handin.get("unit_id", "")
+    if not HANDIN_ID_RE.fullmatch(hid):
+        raise WorkerError("invalid handin id")
+    if not PROOF_PATH_RE.fullmatch(path):
+        raise WorkerError("refusing to land non-Outside proof path")
+    proof_sha = hashlib.sha256(proof_bytes).hexdigest()
+    if proof_sha != handin.get("proof_sha256"):
+        raise WorkerError("proof file SHA-256 disagrees with handin metadata")
+    if verdict.get("schema") != "pbqp-verdict/1" or verdict.get("verdict") != "accepted":
+        raise WorkerError("refusing to land unaccepted verdict")
+    if verdict.get("proof_sha256") != proof_sha:
+        raise WorkerError("verdict proof_sha256 disagrees with proof file")
+
+    landed_at = int(time.time())
+    if args.dry_run_land:
+        if args.dry_run_sha:
+            if not SHA40_RE.fullmatch(args.dry_run_sha):
+                raise WorkerError("invalid --dry-run-sha")
+            commit_sha = args.dry_run_sha
+        else:
+            commit_sha = hashlib.sha1(f"dry-run-land:{hid}:{proof_sha}".encode("utf-8")).hexdigest()
+        mode = "dry_run"
+    else:
+        token = os.environ.pop("GH_TOKEN", "")
+        repo = args.repo or os.environ.get("GITHUB_REPOSITORY", "")
+        branch = args.branch or "main"
+        if not REPO_RE.fullmatch(repo):
+            raise WorkerError("GITHUB_REPOSITORY must be owner/name")
+        if not BRANCH_RE.fullmatch(branch) or ".." in branch:
+            raise WorkerError("invalid target branch")
+
+        quoted_path = quote(path, safe="/")
+        contents_path = f"repos/{repo}/contents/{quoted_path}"
+        get_status, existing = _github_api_call(token, f"{contents_path}?ref={quote(branch, safe='')}")
+        if get_status == 200 and isinstance(existing, dict):
+            raw_b64 = existing.get("content", "")
+            existing_bytes = base64.b64decode("".join(raw_b64.splitlines()), validate=True)
+            if hashlib.sha256(existing_bytes).hexdigest() != proof_sha:
+                out = {"landed": False, "reason": "path_already_exists", "handin_id": hid, "path": path}
+                _write_github_output(args.github_output, {"landed": "false", "commit_sha": ""})
+                print(json.dumps(out, sort_keys=True))
+                return 0
+            c_status, commits = _github_api_call(
+                token, f"repos/{repo}/commits?path={quote(path, safe='')}&sha={quote(branch, safe='')}&per_page=1"
+            )
+            if c_status != 200 or not isinstance(commits, list) or not commits:
+                raise WorkerError("unable to locate commit SHA for already-landed proof bytes")
+            commit_sha = commits[0].get("sha", "")
+            mode = "idempotent_existing"
+        elif get_status == 404:
+            put_body = {
+                "message": f"Land verified proof {unit_id} ({hid})",
+                "content": base64.b64encode(proof_bytes).decode("ascii"),
+                "branch": branch,
+            }
+            put_status, put_resp = _github_api_call(token, contents_path, method="PUT", body=put_body)
+            if put_status not in (200, 201) or not isinstance(put_resp, dict):
+                raise WorkerError(f"GitHub Contents API PUT returned HTTP {put_status}")
+            commit_sha = (put_resp.get("commit") or {}).get("sha", "")
+            mode = "contents_api"
+        else:
+            raise WorkerError(f"GitHub Contents API GET returned HTTP {get_status}")
+
+        if not SHA40_RE.fullmatch(commit_sha):
+            raise WorkerError(f"invalid landed commit SHA from GitHub: {commit_sha!r}")
+
+    desk_res = None
+    if not args.no_report_desk:
+        judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
+        desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+        desk_res = signed_desk_post(
+            desk_url,
+            "/judge/verdict",
+            judge_key,
+            {
+                "handin_id": hid,
+                "status": "landed",
+                "landed_commit_sha": commit_sha,
+                "landed_at": landed_at,
+            },
+        )
+
+    _write_github_output(args.github_output, {"landed": "true", "commit_sha": commit_sha})
+    print(
+        json.dumps(
+            {
+                "landed": True,
+                "mode": mode,
+                "handin_id": hid,
+                "unit_id": unit_id,
+                "path": path,
+                "commit_sha": commit_sha,
+                "desk": desk_res,
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_claim = sub.add_parser("claim", help="Claim at most one queued hand-in from Desk")
+    p_claim.add_argument("--desk-url", default="")
+    p_claim.add_argument("--worker-id", default="")
+    p_claim.add_argument("--lease-s", type=int, default=900)
+    p_claim.add_argument("--out-dir", required=True)
+    p_claim.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
+
+    p_chk = sub.add_parser("run-checker", help="Run pinned checker OCI image or local checker_entry.py")
+    p_chk.add_argument("--handin-json", default="")
+    p_chk.add_argument("--proof-file", default="")
+    p_chk.add_argument("--statement-file", default="")
+    p_chk.add_argument("--kind", default="")
+    p_chk.add_argument("--imports", action="append", default=[])
+    p_chk.add_argument("--image", default="")
+    p_chk.add_argument("--runtime", choices=["docker", "podman"], default=None)
+    p_chk.add_argument("--local", action="store_true")
+    p_chk.add_argument("--repo-root", default="")
+    p_chk.add_argument("--timeout-s", type=float, default=None)
+    p_chk.add_argument("--out-verdict", default="")
+    p_chk.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
+
+    p_rep = sub.add_parser("report-verdict", help="Post verdict to Desk /desk/judge/verdict")
+    p_rep.add_argument("--desk-url", default="")
+    p_rep.add_argument("--handin-id", required=True)
+    p_rep.add_argument("--claim-token", default="")
+    p_rep.add_argument("--verdict-file", default="")
+    p_rep.add_argument("--status", default="")
+    p_rep.add_argument("--landed-commit-sha", default="")
+    p_rep.add_argument("--landed-at", type=int, default=None)
+    p_rep.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
+
+    p_land = sub.add_parser("land", help="Land accepted proof directly on main and settle Desk")
+    p_land.add_argument("--handin-json", required=True)
+    p_land.add_argument("--proof-file", required=True)
+    p_land.add_argument("--verdict-file", required=True)
+    p_land.add_argument("--desk-url", default="")
+    p_land.add_argument("--repo", default="")
+    p_land.add_argument("--branch", default="main")
+    p_land.add_argument("--dry-run-land", action="store_true")
+    p_land.add_argument("--dry-run-sha", default="")
+    p_land.add_argument("--no-report-desk", action="store_true")
+    p_land.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.cmd == "claim":
+            return cmd_claim(args)
+        if args.cmd == "run-checker":
+            return cmd_run_checker(args)
+        if args.cmd == "report-verdict":
+            return cmd_report_verdict(args)
+        if args.cmd == "land":
+            return cmd_land(args)
+        raise WorkerError(f"unknown command: {args.cmd}")
+    except WorkerError as exc:
+        print(f"ERROR: judge_worker: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

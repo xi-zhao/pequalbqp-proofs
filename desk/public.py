@@ -9,10 +9,10 @@ from statistics import median
 import sys
 import threading
 
-from . import export_static, extended_views, fleet, pages, site_views
+from . import export_static, extended_views, fleet, handins, pages, site_views
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
-from .ledger import ACTIVE, CURRENT_ENV, DeskError, digest, required
+from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
 from .pending import WAIT as PENDING_WAIT, wait_until
 
 
@@ -146,6 +146,21 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         "SELECT count(*) FROM fleet_drops WHERE at > ?",
         (now - fleet.WINDOW_SECONDS,),
     ).fetchone()[0]
+    hi_sig = (0, 0, 0, 0, 0, 0, 0, 0)
+    if getattr(ledger, "_has_handins", False):
+        hi_sig = tuple(
+            c.execute(
+                "SELECT count(*), "
+                "coalesce(sum(CASE WHEN status='queued' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='judging' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='accepted' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='rejected' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='fault' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='landed' THEN 1 ELSE 0 END), 0), "
+                "coalesce(max(coalesce(landed_at, judged_at, created_at)), 0) "
+                "FROM handins"
+            ).fetchone()
+        )
     return (
         ledger.repo,
         ledger.environment,
@@ -166,6 +181,7 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         fm_cnt, fm_max, fm_win, fm_day,
         fd_win,
         ip_sig,
+        hi_sig,
     )
 
 
@@ -218,6 +234,7 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/data/head.json",
         "/desk/leaderboard",
         "/desk/surplus",
+        "/desk/handins",
         "/desk/models",
         "/desk/doctrine.json",
     }
@@ -340,6 +357,17 @@ def _catalog_units(ledger, c, study, now, query=None):
             (now, ledger.environment),
         )
     }
+    landed_paths = set(ledger.landed)
+    landed_paths.update(r[0] for r in c.execute("SELECT path FROM receipts WHERE kind='merged'"))
+    if getattr(ledger, "_has_handins", False):
+        landed_paths.update(r[0] for r in c.execute("SELECT path FROM handins WHERE status='landed'"))
+    pending_candidates = {
+        (r[0], r[1])
+        for r in c.execute(
+            "SELECT DISTINCT unit_id, goal FROM pr_activity WHERE kind='seen' AND at>? AND unit_id IS NOT NULL",
+            (now - PENDING_WAIT,),
+        )
+    }
     units = []
     for uid, u in catalog.items():
         if any(
@@ -350,9 +378,12 @@ def _catalog_units(ledger, c, study, now, query=None):
         goal = digest(u["statement"])
         if uid in study.retired:
             status = "withdrawn"
-        elif ledger.closed(c, uid, study):
+        elif (
+            uid in study.closed
+            or (PREFIX + uid.replace("-", "_") + ".lean") in landed_paths
+        ):
             status = "landed"
-        elif wait_until(c, uid, goal, now, ledger.environment):
+        elif (uid, goal) in pending_candidates and wait_until(c, uid, goal, now, ledger.environment):
             status = "pr_pending"
         elif (uid, goal) in busy:
             status = "leased"
@@ -423,7 +454,7 @@ def _forecast_summary(board):
 def _public_contribution_summary(row):
     path = row["path"]
     filename = path.rsplit("/", 1)[-1]
-    return {
+    out = {
         "pr": row["pr"],
         "unit_id": row["unit_id"],
         "kind": "reduction" if filename.startswith("R_") else "proof",
@@ -437,6 +468,11 @@ def _public_contribution_summary(row):
         "run_id": row["run_id"],
         "merge_sha": row["merge_sha"],
     }
+    if row.get("handin_id") is not None:
+        out["handin_id"] = row["handin_id"]
+    if row.get("agent_name") is not None:
+        out["agent_name"] = row["agent_name"]
+    return out
 
 
 def is_refuted_landed(unit, verdict_modes=None):
@@ -448,6 +484,15 @@ def is_refuted_landed(unit, verdict_modes=None):
     return bool(verdict_modes and verdict_modes.get(unit["id"]) == "refute")
 
 
+def _contrib_order_key(row):
+    return (
+        row["merged_at"],
+        0 if row.get("pr") is not None else 1,
+        row.get("pr") or 0,
+        row.get("handin_id") or "",
+    )
+
+
 def _landed_verdict_modes(units, board, c=None):
     """Map each landed unit_id to its verified direction: 'prove', 'refute', or 'unknown'.
 
@@ -457,27 +502,32 @@ def _landed_verdict_modes(units, board, c=None):
     rows stay strictly aligned with the pbqp-leaderboard/1 wire schema.
     """
     compositions = board.get("compositions") or {}
+    if not any(u["status"] == "landed" for u in units):
+        return {}
     db_modes = {}
+    handin_modes = {}
     if c is not None:
         for r in c.execute(
             """SELECT x.pr, json_extract(a.payload, '$.verdict_mode') AS verdict_mode
                FROM contributions x
                JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
                JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
-               WHERE x.reduction=0"""
+               WHERE x.reduction=0 AND x.pr IS NOT NULL"""
         ):
             if r["verdict_mode"] in ("prove", "refute"):
                 db_modes[r["pr"]] = r["verdict_mode"]
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'").fetchone():
+            for r in c.execute(
+                "SELECT id, kind FROM handins WHERE status='landed' AND kind IN ('check','refute')"
+            ):
+                handin_modes[r["id"]] = "refute" if r["kind"] == "refute" else "prove"
     direct_by_uid = {}
     for row in board.get("contributions") or ():
         is_reduction = bool(row.get("reduction")) or row["path"].rsplit("/", 1)[-1].startswith("R_")
         if is_reduction:
             continue
         uid = row["unit_id"]
-        if uid not in direct_by_uid or (row["merged_at"], row["pr"]) < (
-            direct_by_uid[uid]["merged_at"],
-            direct_by_uid[uid]["pr"],
-        ):
+        if uid not in direct_by_uid or _contrib_order_key(row) < _contrib_order_key(direct_by_uid[uid]):
             direct_by_uid[uid] = row
     modes = {}
     for u in units:
@@ -486,7 +536,10 @@ def _landed_verdict_modes(units, board, c=None):
         uid = u["id"]
         direct = direct_by_uid.get(uid)
         if direct is not None:
-            vm = db_modes.get(direct["pr"]) or direct.get("verdict_mode")
+            if direct.get("pr") is not None:
+                vm = db_modes.get(direct["pr"]) or direct.get("verdict_mode")
+            else:
+                vm = handin_modes.get(direct.get("handin_id")) or direct.get("verdict_mode")
             if vm in ("prove", "refute"):
                 modes[uid] = vm
             elif u.get("kind") == "refute":
@@ -518,7 +571,8 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
     winners = {}
     settled_prs = set()
     for row in board["contributions"]:
-        settled_prs.add(row["pr"])
+        if row.get("pr") is not None:
+            settled_prs.add(row["pr"])
         uid = row["unit_id"]
         is_reduction = bool(row.get("reduction")) or row["path"].rsplit("/", 1)[-1].startswith("R_")
         if is_reduction:
@@ -526,12 +580,9 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
             if not comp or row.get("reason") == "awaiting_composition":
                 continue
             comp_prs = {a["pr"] for a in comp.get("authors", ())}
-            if row["pr"] not in comp_prs:
+            if row.get("pr") not in comp_prs:
                 continue
-        if uid not in winners or (row["merged_at"], row["pr"]) < (
-            winners[uid]["merged_at"],
-            winners[uid]["pr"],
-        ):
+        if uid not in winners or _contrib_order_key(row) < _contrib_order_key(winners[uid]):
             winners[uid] = row
     if not winners:
         return []
@@ -648,6 +699,7 @@ def _head_snapshot(
             ),
             "points_settled": settled_pts,
         }
+    hq = handins.summary_counts(c, has_table=getattr(ledger, "_has_handins", None))
     return {
         "schema": "pbqp-head/1",
         "season": 1,
@@ -680,6 +732,17 @@ def _head_snapshot(
             "models": len(models_report["models"]),
             "open_points_pool": open_pool,
             "messages_today": fs["messages_today"],
+            "handins_queued": hq["queued"],
+            "handins_judging": hq["judging"],
+            "landed_via_handin": hq["landed"],
+        },
+        "handin_queue": {
+            "queued": hq["queued"],
+            "judging": hq["judging"],
+            "accepted": hq["accepted"],
+            "rejected": hq["rejected"],
+            "fault": hq["fault"],
+            "landed_via_handin": hq["landed"],
         },
         "agents_now": {
             "active_accounts": active_accounts,
@@ -879,6 +942,26 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             if path == "/desk/live.json":
                 return _live_snapshot(ledger, c, board, units, now, fleet_enabled=fleet_enabled)
             return site_views.atom_feed(board, now)
+
+        if path == "/desk/handins":
+            required(set(query) <= {"unit", "status", "limit"}, "unknown handins filter")
+            target_unit = query.get("unit")
+            target_status = query.get("status")
+            if target_status is not None:
+                required(
+                    target_status in ("queued", "judging", "accepted", "rejected", "fault", "landed"),
+                    "invalid handin status filter",
+                )
+            limit = 50
+            if "limit" in query:
+                required(
+                    query["limit"].isdigit() and 1 <= int(query["limit"]) <= 200,
+                    "invalid handins limit",
+                )
+                limit = int(query["limit"])
+            return handins.public_queue_view(
+                c, now, unit_id=target_unit, status=target_status, limit=limit
+            )
 
         if path == "/desk/surplus":
             required(set(query) <= {"unit"}, "unknown surplus filter")

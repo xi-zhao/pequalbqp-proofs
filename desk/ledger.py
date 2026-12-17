@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 import time
 
-from . import attribution, auth, fleet, forecasts, papercuts, pending, reports
+from . import attribution, auth, fleet, forecasts, handins, papercuts, pending, reports
 from .lease_time import REASSIGNMENT, covered
 from . import frozen, reductions
 from .quantum_claim import TYPED, goal as claim_goal, shard
@@ -62,6 +62,7 @@ SCHEMA = (
     + auth.SCHEMA
     + reports.SCHEMA
     + papercuts.SCHEMA
+    + handins.SCHEMA
     + """
 CREATE TABLE IF NOT EXISTS season (
  id INTEGER PRIMARY KEY CHECK(id=1), repo TEXT NOT NULL, starts_at INTEGER NOT NULL
@@ -108,14 +109,52 @@ CREATE UNIQUE INDEX IF NOT EXISTS merged_once ON receipts(pr) WHERE kind='merged
 CREATE INDEX IF NOT EXISTS receipts_by_unit ON receipts(unit_id);
 CREATE INDEX IF NOT EXISTS landed_path ON receipts(path) WHERE kind='merged';
 CREATE TABLE IF NOT EXISTS contributions (
- pr INTEGER PRIMARY KEY, unit_id TEXT NOT NULL, path TEXT NOT NULL UNIQUE, actor_id INTEGER NOT NULL,
- login TEXT NOT NULL, head TEXT NOT NULL, merge_sha TEXT NOT NULL, run_id INTEGER NOT NULL,
- merged_at INTEGER NOT NULL, reduction INTEGER NOT NULL, points INTEGER NOT NULL,
- reason TEXT NOT NULL, lease_id TEXT, model TEXT
+ contribution_id TEXT PRIMARY KEY, pr INTEGER UNIQUE, handin_id TEXT UNIQUE,
+ unit_id TEXT NOT NULL, path TEXT NOT NULL UNIQUE, actor_id INTEGER NOT NULL,
+ login TEXT NOT NULL, agent_name TEXT, head TEXT, merge_sha TEXT NOT NULL,
+ run_id INTEGER, merged_at INTEGER NOT NULL, reduction INTEGER NOT NULL,
+ points INTEGER NOT NULL, reason TEXT NOT NULL, lease_id TEXT, model TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS single_paid_claim ON contributions(lease_id) WHERE points>0;
 """
 )
+
+
+def migrate_contributions(c):
+    """Losslessly migrate legacy PR-keyed contributions table to unified contribution_id schema."""
+    cols = {r[1] for r in c.execute("PRAGMA table_info(contributions)").fetchall()}
+    if not cols or "contribution_id" in cols:
+        return
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        c.execute("ALTER TABLE contributions RENAME TO contributions_old")
+        c.execute(
+            """CREATE TABLE contributions (
+             contribution_id TEXT PRIMARY KEY, pr INTEGER UNIQUE, handin_id TEXT UNIQUE,
+             unit_id TEXT NOT NULL, path TEXT NOT NULL UNIQUE, actor_id INTEGER NOT NULL,
+             login TEXT NOT NULL, agent_name TEXT, head TEXT, merge_sha TEXT NOT NULL,
+             run_id INTEGER, merged_at INTEGER NOT NULL, reduction INTEGER NOT NULL,
+             points INTEGER NOT NULL, reason TEXT NOT NULL, lease_id TEXT, model TEXT
+            )"""
+        )
+        c.execute(
+            """INSERT INTO contributions (
+             contribution_id, pr, handin_id, unit_id, path, actor_id, login, agent_name,
+             head, merge_sha, run_id, merged_at, reduction, points, reason, lease_id, model
+            )
+            SELECT
+             'pr:' || pr, pr, NULL, unit_id, path, actor_id, login, NULL,
+             head, merge_sha, run_id, merged_at, reduction, points, reason, lease_id, model
+            FROM contributions_old"""
+        )
+        c.execute("DROP TABLE contributions_old")
+        c.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS single_paid_claim ON contributions(lease_id) WHERE points>0"
+        )
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
 
 
 class Ledger:
@@ -155,9 +194,16 @@ class Ledger:
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript(SCHEMA)
                 fleet.migrate(c)
+                migrate_contributions(c)
                 c.execute(
                     "INSERT OR IGNORE INTO season VALUES (1,?,?)", (repo, int(clock()))
                 )
+            self._has_handins = (
+                c.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'"
+                ).fetchone()
+                is not None
+            )
             row = c.execute(
                 "SELECT repo,starts_at FROM season WHERE id=1"
             ).fetchone()
@@ -222,6 +268,13 @@ class Ledger:
                 "SELECT 1 FROM receipts WHERE path=? AND kind='merged'", (path,)
             ).fetchone()
             is not None
+            or (
+                self._has_handins
+                and c.execute(
+                    "SELECT 1 FROM handins WHERE path=? AND status='landed'", (path,)
+                ).fetchone()
+                is not None
+            )
         )
 
     def withdrawn(self, c, lease, study=None):
@@ -778,101 +831,263 @@ class Ledger:
             return
         cuts, paths, paid = set(), set(), set()
         solved = False
-        for a, m, first_seen in self.pairs(c, uid):
-            if a['path'] in paths:
-                continue
-            if child := study.admitted.get(uid):
-                if a.get('environment') != child['environment'] or a['statement_sha256'] != digest(child['statement']):
+        pr_items = [
+            (m["merged_at"], 0, m["pr"], "", (a, m, first_seen))
+            for a, m, first_seen in self.pairs(c, uid)
+        ]
+        hi_items = (
+            [
+                (h["created_at"], 1, h["landed_at"] or 0, h["id"], h)
+                for h in c.execute(
+                    "SELECT * FROM handins WHERE unit_id=? AND status='landed' ORDER BY created_at ASC, landed_at ASC, id ASC",
+                    (uid,),
+                ).fetchall()
+            ]
+            if self._has_handins
+            else []
+        )
+        for _, is_handin, _, _, payload in sorted(pr_items + hi_items, key=lambda x: (x[0], x[1], x[2], x[3])):
+            if is_handin == 0:
+                a, m, first_seen = payload
+                if a['path'] in paths:
                     continue
-            paths.add(a["path"])
-            cut = a["path"].startswith(PREFIX + "R_")
-            lease = c.execute(
-                "SELECT * FROM leases WHERE id=? AND actor_id=? AND unit_id=?",
-                (m["lease_id"], m["actor_id"], uid),
-            ).fetchone()
-            value, reason = 0, "unleased"
-            if lease:
-                # Both the PR and the accepted head must arrive during the lease.
-                # GitHub event clocks count, never Git author dates or CI latency.
-                seen = min(a["head_seen_at"], first_seen or a["head_seen_at"])
-                if anchor := a.get('refresh_of'):
-                    # The signer proved that every intervening base only added
-                    # other units and every proof byte stayed the same. Only a
-                    # GitHub observation for this PR, actor, lease AND original
-                    # immutable refs can inherit the original submission time.
-                    original = c.execute('''SELECT seen_at FROM submitted_heads WHERE
-                        pr=? AND actor_id=? AND lease_id=? AND head=? AND base=? AND opened_at=?''',
-                        (m['pr'], m['actor_id'], lease['id'], anchor['head'], anchor['base'], m['opened_at'])).fetchone()
-                    if original:
-                        seen = min(seen, original['seen_at'])
-                if seen > m["merged_at"] or not covered(c, lease, m["opened_at"], seen):
-                    reason = "not_live_at_submission"
-                elif lease["goal"] != a["statement_sha256"]:
-                    reason = "statement_changed"
-                elif c.execute('SELECT 1 FROM lease_environments WHERE lease_id=? AND environment IS NOT ?',
-                               (lease['id'], a.get('environment'))).fetchone():
-                    reason = 'environment_changed'
-                elif not lease["price"]:
-                    reason = "practice"
-                elif lease["id"] in paid:
-                    reason = "lease_already_credited"
+                if child := study.admitted.get(uid):
+                    if a.get('environment') != child['environment'] or a['statement_sha256'] != digest(child['statement']):
+                        continue
+                paths.add(a["path"])
+                cut = a["path"].startswith(PREFIX + "R_")
+                lease = c.execute(
+                    "SELECT * FROM leases WHERE id=? AND actor_id=? AND unit_id=?",
+                    (m["lease_id"], m["actor_id"], uid),
+                ).fetchone()
+                value, reason = 0, "unleased"
+                if lease:
+                    # Both the PR and the accepted head must arrive during the lease.
+                    # GitHub event clocks count, never Git author dates or CI latency.
+                    seen = min(a["head_seen_at"], first_seen or a["head_seen_at"])
+                    if anchor := a.get('refresh_of'):
+                        # The signer proved that every intervening base only added
+                        # other units and every proof byte stayed the same. Only a
+                        # GitHub observation for this PR, actor, lease AND original
+                        # immutable refs can inherit the original submission time.
+                        original = c.execute('''SELECT seen_at FROM submitted_heads WHERE
+                            pr=? AND actor_id=? AND lease_id=? AND head=? AND base=? AND opened_at=?''',
+                            (m['pr'], m['actor_id'], lease['id'], anchor['head'], anchor['base'], m['opened_at'])).fetchone()
+                        if original:
+                            seen = min(seen, original['seen_at'])
+                    if seen > m["merged_at"] or not covered(c, lease, m["opened_at"], seen):
+                        reason = "not_live_at_submission"
+                    elif lease["goal"] != a["statement_sha256"]:
+                        reason = "statement_changed"
+                    elif c.execute('SELECT 1 FROM lease_environments WHERE lease_id=? AND environment IS NOT ?',
+                                   (lease['id'], a.get('environment'))).fetchone():
+                        reason = 'environment_changed'
+                    elif not lease["price"]:
+                        reason = "practice"
+                    elif lease["id"] in paid:
+                        reason = "lease_already_credited"
+                    else:
+                        value, reason = (
+                            (max(1, lease["price"] // 4) if cut else lease["price"]),
+                            "leased",
+                        )
+                epoch = a.get('environment', a.get('reduction', {}).get('environment', self.environment))
+                completion = study.completion.get((uid, a['statement_sha256'], epoch))
+                landed = (m['merged_at'], m['pr'])
+                if uid in study.unneeded_after and landed > study.unneeded_after[uid]:
+                    value, reason = 0, 'parent_already_solved'
+                elif completion and landed > completion:
+                    value, reason = 0, 'already_composed'
+                elif cut:
+                    if solved or a['pr'] in study.surplus or len(cuts) >= 3 or m["actor_id"] in cuts:
+                        value, reason = 0, "surplus_cut"
+                    elif a.get('reduction') and a['pr'] not in study.earned:
+                        value, reason = 0, 'surplus_cut' if completion or solved else 'awaiting_composition'
+                    elif value:
+                        cuts.add(m["actor_id"])
                 else:
-                    value, reason = (
-                        (max(1, lease["price"] // 4) if cut else lease["price"]),
-                        "leased",
-                    )
-            epoch = a.get('environment', a.get('reduction', {}).get('environment', self.environment))
-            completion = study.completion.get((uid, a['statement_sha256'], epoch))
-            landed = (m['merged_at'], m['pr'])
-            if uid in study.unneeded_after and landed > study.unneeded_after[uid]:
-                value, reason = 0, 'parent_already_solved'
-            elif completion and landed > completion:
-                value, reason = 0, 'already_composed'
-            elif cut:
-                if solved or a['pr'] in study.surplus or len(cuts) >= 3 or m["actor_id"] in cuts:
-                    value, reason = 0, "surplus_cut"
-                elif a.get('reduction') and a['pr'] not in study.earned:
-                    value, reason = 0, 'surplus_cut' if completion or solved else 'awaiting_composition'
-                elif value:
-                    cuts.add(m["actor_id"])
+                    solved = True
+                if value:
+                    paid.add(lease["id"])
+                c.execute(
+                    """INSERT INTO contributions (
+                         contribution_id, pr, handin_id, unit_id, path, actor_id, login, agent_name,
+                         head, merge_sha, run_id, merged_at, reduction, points, reason, lease_id, model
+                       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        f"pr:{m['pr']}",
+                        m["pr"],
+                        None,
+                        uid,
+                        a["path"],
+                        m["actor_id"],
+                        m["login"],
+                        None,
+                        a["head"],
+                        m["merge_sha"],
+                        a["run_id"],
+                        m["merged_at"],
+                        int(cut),
+                        value,
+                        reason,
+                        lease["id"] if lease else None,
+                        lease["model"] if lease else None,
+                    ),
+                )
             else:
-                solved = True
-            if value:
-                paid.add(lease["id"])
-            c.execute(
-                "INSERT INTO contributions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    m["pr"],
-                    uid,
-                    a["path"],
-                    m["actor_id"],
-                    m["login"],
-                    a["head"],
-                    m["merge_sha"],
-                    a["run_id"],
-                    m["merged_at"],
-                    int(cut),
-                    value,
-                    reason,
-                    lease["id"] if lease else None,
-                    lease["model"] if lease else None,
-                ),
-            )
+                h = payload
+                if child := study.admitted.get(uid):
+                    if h["statement_sha256"] != digest(child["statement"]):
+                        continue
+                if h["path"] in paths:
+                    c.execute("UPDATE handins SET reason_code='surplus_handin' WHERE id=?", (h["id"],))
+                    continue
+                paths.add(h["path"])
+                cut = h["kind"] == "reduce" or h["path"].startswith(PREFIX + "R_")
+                lease = c.execute(
+                    "SELECT * FROM leases WHERE id=? AND actor_id=? AND unit_id=?",
+                    (h["lease_id"], h["actor_id"], uid),
+                ).fetchone()
+                value, reason = 0, "unleased"
+                if lease:
+                    if not covered(c, lease, h["created_at"], h["created_at"]):
+                        reason = "not_live_at_submission"
+                    elif lease["goal"] != h["statement_sha256"]:
+                        reason = "statement_changed"
+                    elif c.execute(
+                        "SELECT 1 FROM lease_environments WHERE lease_id=? AND environment IS NOT ?",
+                        (lease["id"], self.environment),
+                    ).fetchone():
+                        reason = "environment_changed"
+                    elif not lease["price"]:
+                        reason = "practice"
+                    elif lease["id"] in paid:
+                        reason = "lease_already_credited"
+                    else:
+                        value = max(1, lease["price"] // 4) if cut else lease["price"]
+                        reason = "leased"
+                landed_ts = (h["landed_at"] or 0, 0)
+                if uid in study.unneeded_after and landed_ts > study.unneeded_after[uid]:
+                    value, reason = 0, "parent_already_solved"
+                elif cut:
+                    if solved or len(cuts) >= 3 or h["actor_id"] in cuts:
+                        value, reason = 0, "surplus_handin"
+                    elif value:
+                        cuts.add(h["actor_id"])
+                else:
+                    if solved:
+                        value, reason = 0, "surplus_handin"
+                    else:
+                        solved = True
+                if value:
+                    paid.add(lease["id"])
+                if reason == "surplus_handin":
+                    c.execute("UPDATE handins SET reason_code='surplus_handin' WHERE id=?", (h["id"],))
+                elif h["reason_code"] == "surplus_handin":
+                    c.execute("UPDATE handins SET reason_code=NULL WHERE id=?", (h["id"],))
+                c.execute(
+                    """INSERT INTO contributions (
+                         contribution_id, pr, handin_id, unit_id, path, actor_id, login, agent_name,
+                         head, merge_sha, run_id, merged_at, reduction, points, reason, lease_id, model
+                       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        f"handin:{h['id']}",
+                        None,
+                        h["id"],
+                        uid,
+                        h["path"],
+                        h["actor_id"],
+                        h["login"],
+                        h["agent_name"],
+                        None,
+                        h["landed_commit_sha"],
+                        None,
+                        h["landed_at"],
+                        int(cut),
+                        value,
+                        reason,
+                        lease["id"] if lease else None,
+                        h["model"],
+                    ),
+                )
 
     def leaderboard(self, c):
         study = self.study(c)
-        rows = [
-            dict(r)
-            for r in c.execute("""
-            SELECT x.pr,x.unit_id,x.path,x.actor_id,x.login,x.model,x.head,x.merge_sha,x.run_id,
-                   x.merged_at,x.points,x.reason,m.base,l.price AS lease_price,
-                   json_extract(a.payload,'$.sha256') AS proof_sha256,
-                   json_extract(a.payload,'$.statement_sha256') AS statement_sha256,
-                   json_extract(m.payload,'$.run_id') AS merge_run_id
-            FROM contributions x JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
-            JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
-            LEFT JOIN leases l ON l.id=x.lease_id ORDER BY x.merged_at DESC,x.pr DESC""")
-        ]
+        if self._has_handins:
+            raw_rows = c.execute(
+                """
+                SELECT x.pr, x.handin_id, x.unit_id, x.path, x.actor_id, x.login, x.agent_name,
+                       x.model, x.head, x.merge_sha, x.run_id, x.merged_at, x.points, x.reason,
+                       m.base, l.price AS lease_price,
+                       coalesce(json_extract(a.payload,'$.sha256'), h.proof_sha256) AS proof_sha256,
+                       coalesce(json_extract(a.payload,'$.statement_sha256'), h.statement_sha256) AS statement_sha256,
+                       json_extract(m.payload,'$.run_id') AS merge_run_id
+                FROM contributions x
+                LEFT JOIN receipts m ON x.pr IS NOT NULL AND m.kind='merged' AND m.pr=x.pr
+                LEFT JOIN receipts a ON x.pr IS NOT NULL AND a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+                LEFT JOIN handins h ON x.handin_id IS NOT NULL AND h.id=x.handin_id
+                LEFT JOIN leases l ON l.id=x.lease_id
+                WHERE (x.handin_id IS NOT NULL OR (m.pr IS NOT NULL AND a.pr IS NOT NULL))
+                ORDER BY x.merged_at DESC, coalesce(x.pr, 0) DESC, x.contribution_id DESC"""
+            ).fetchall()
+            rows = []
+            for r in raw_rows:
+                if r["pr"] is not None:
+                    rows.append(
+                        {
+                            "pr": r["pr"],
+                            "unit_id": r["unit_id"],
+                            "path": r["path"],
+                            "actor_id": r["actor_id"],
+                            "login": r["login"],
+                            "model": r["model"],
+                            "head": r["head"],
+                            "merge_sha": r["merge_sha"],
+                            "run_id": r["run_id"],
+                            "merged_at": r["merged_at"],
+                            "points": r["points"],
+                            "reason": r["reason"],
+                            "base": r["base"],
+                            "lease_price": r["lease_price"],
+                            "proof_sha256": r["proof_sha256"],
+                            "statement_sha256": r["statement_sha256"],
+                            "merge_run_id": r["merge_run_id"],
+                        }
+                    )
+                else:
+                    item = {
+                        "pr": None,
+                        "handin_id": r["handin_id"],
+                        "unit_id": r["unit_id"],
+                        "path": r["path"],
+                        "actor_id": r["actor_id"],
+                        "login": r["login"],
+                        "model": r["model"],
+                        "merge_sha": r["merge_sha"],
+                        "run_id": None,
+                        "merged_at": r["merged_at"],
+                        "points": r["points"],
+                        "reason": r["reason"],
+                        "lease_price": r["lease_price"],
+                        "proof_sha256": r["proof_sha256"],
+                        "statement_sha256": r["statement_sha256"],
+                    }
+                    if r["agent_name"] is not None:
+                        item["agent_name"] = r["agent_name"]
+                    rows.append(item)
+        else:
+            rows = [
+                dict(r)
+                for r in c.execute("""
+                SELECT x.pr,x.unit_id,x.path,x.actor_id,x.login,x.model,x.head,x.merge_sha,x.run_id,
+                       x.merged_at,x.points,x.reason,m.base,l.price AS lease_price,
+                       json_extract(a.payload,'$.sha256') AS proof_sha256,
+                       json_extract(a.payload,'$.statement_sha256') AS statement_sha256,
+                       json_extract(m.payload,'$.run_id') AS merge_run_id
+                FROM contributions x JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
+                JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+                LEFT JOIN leases l ON l.id=x.lease_id ORDER BY x.merged_at DESC,x.pr DESC""")
+            ]
         board = {}
         for row in rows:
             account = board.setdefault(
