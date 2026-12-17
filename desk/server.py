@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
+from . import attribution, auth, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -328,7 +328,12 @@ class Application:
                 )
             if path == "/desk/agents/me":
                 required(not args, "unexpected agents/me option")
-                return auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
+                me = auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
+                cd = fairness.cooldown_info(c, actor["id"], now)
+                me["tier_info"] = fairness.tier_info(c, actor["id"])
+                me["cooldown_until"] = cd["cooldown_until"]
+                me["cooldown"] = cd
+                return me
             if path == "/desk/report":
                 return reports.create_report(c, actor, args, now)
             if path == "/desk/reports/mine":
@@ -540,6 +545,8 @@ class Application:
                 )
         elif isinstance(result, str):
             out, content_type = result.encode(), "text/plain; charset=utf-8"
+        elif isinstance(result, public._PreencodedDict):
+            out, content_type = result.raw_bytes, "application/json; charset=utf-8"
         else:
             out = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
             content_type = "application/json; charset=utf-8"
@@ -583,6 +590,7 @@ def configured():
     raw_judge = os.environ.get("PBQP_JUDGE_KEY", "").strip()
     judge_key = raw_judge.encode("utf-8") if raw_judge else None
     open_intake = os.environ.get("PBQP_OPEN_INTAKE", "1").strip() == "1"
+    fairness_policy = os.environ.get("PBQP_FAIRNESS_POLICY", "1").strip() == "1"
     return Application(
         # The advertised PR target is metadata. Actions verifies the repository's default branch.
         Ledger(
@@ -592,6 +600,7 @@ def configured():
             landed,
             base_branch=os.environ.get("PBQP_DESK_BASE_BRANCH", "main"),
             environment=frozen.environment(ROOT, rev),
+            fairness_policy=fairness_policy,
         ),
         os.environ["PBQP_GITHUB_CLIENT_ID"],
         os.environ["PBQP_DESK_RECEIPT_KEY"].encode(),

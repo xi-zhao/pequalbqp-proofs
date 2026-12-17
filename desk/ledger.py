@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 import time
 
-from . import attribution, auth, fleet, forecasts, handins, milestones, papercuts, pending, reports, witnesses
+from . import attribution, auth, fairness, fleet, forecasts, handins, milestones, papercuts, pending, reports, witnesses
 from .lease_time import REASSIGNMENT, covered
 from . import frozen, reductions
 from .quantum_claim import TYPED, goal as claim_goal, shard
@@ -73,6 +73,7 @@ SCHEMA = (
     + handins.SCHEMA
     + milestones.SCHEMA
     + witnesses.SCHEMA
+    + fairness.SCHEMA
     + """
 CREATE TABLE IF NOT EXISTS season (
  id INTEGER PRIMARY KEY CHECK(id=1), repo TEXT NOT NULL, starts_at INTEGER NOT NULL
@@ -179,9 +180,11 @@ class Ledger:
         base_branch="main",
         environment=None,
         read_only=False,
+        fairness_policy=False,
     ):
         self.db, self.repo, self.base_branch = db, repo, base_branch
         self.read_only = bool(read_only)
+        self.fairness_policy = bool(fairness_policy)
         self.environment = environment or frozen.environment(frozen.ROOT)
         self.units = {u["id"]: u for u in units}
         if len(self.units) != len(units) or not units:
@@ -214,6 +217,12 @@ class Ledger:
                 ).fetchone()
                 is not None
             )
+            self._has_identity_prefs = (
+                c.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+                ).fetchone()
+                is not None
+            )
             row = c.execute(
                 "SELECT repo,starts_at FROM season WHERE id=1"
             ).fetchone()
@@ -229,6 +238,9 @@ class Ledger:
                     "legacy settled lease may hide a user release; preserve the database "
                     "and reconcile it offline; do not reset it"
                 )
+            if not self.read_only:
+                fairness.ensure_indexes(c)
+                fairness.seed_initial_units(c, self.units, self.starts_at)
 
     def connect(self):
         if self.read_only:
@@ -345,6 +357,8 @@ class Ledger:
             and r["ended"] is None
             and now < r["expires_at"],
             "withdrawn": withdrawn,
+            "tier_info": fairness.tier_info(c, actor["id"]),
+            "cooldown_until": fairness.cooldown_info(c, actor["id"], now)["cooldown_until"],
         } | report
 
     def refresh_eligible(self, c, lid, actor_id, pr, head, base):
@@ -484,13 +498,86 @@ class Ledger:
                 raise DeskError(404, "unknown unit")
             if self.closed(c, unit, study):
                 raise DeskError(410, "unit already settled", withdrawn=True)
-        capacity = self.capacity(c, actor, now, study)
-        if held >= capacity:
-            raise DeskError(409, "account at lease capacity", capacity=capacity)
+        tinfo = fairness.tier_info(c, actor["id"]) if self.fairness_policy else None
+        allowed_levels = set(tinfo["allowed_levels"]) if tinfo is not None else None
+        if self.fairness_policy:
+            if unit is not None and catalog[unit]["level"] not in allowed_levels:
+                lvl = catalog[unit]["level"]
+                req_tier = fairness.required_tier_for_level(lvl)
+                raise DeskError(
+                    403,
+                    f"unit {unit} ({lvl}) requires Tier {req_tier}",
+                    refused="tier",
+                    tier=tinfo["tier"],
+                    required_tier=req_tier,
+                    unit=unit,
+                    level=lvl,
+                    next_unlock=tinfo["next_unlock"],
+                    fact=(
+                        f"Account is Tier {tinfo['tier']} ({tinfo['verified_proofs']} verified proofs); "
+                        f"level '{lvl}' requires Tier {req_tier}."
+                    ),
+                    fix=tinfo["next_unlock"] or "Choose an allowed warmup or solid unit.",
+                )
+            if level is not None and level not in allowed_levels:
+                req_tier = fairness.required_tier_for_level(level)
+                raise DeskError(
+                    403,
+                    f"level '{level}' requires Tier {req_tier}",
+                    refused="tier",
+                    tier=tinfo["tier"],
+                    required_tier=req_tier,
+                    level=level,
+                    next_unlock=tinfo["next_unlock"],
+                    fact=(
+                        f"Account is Tier {tinfo['tier']} ({tinfo['verified_proofs']} verified proofs); "
+                        f"level '{level}' requires Tier {req_tier}."
+                    ),
+                    fix=tinfo["next_unlock"] or "Choose an allowed warmup or solid unit.",
+                )
+            if held >= tinfo["take_limit"]:
+                limit = tinfo["take_limit"]
+                raise DeskError(
+                    409,
+                    "account at tier take limit",
+                    refused="take-limit",
+                    tier=tinfo["tier"],
+                    take_limit=limit,
+                    capacity=limit,
+                    active_leases=held,
+                    next_unlock=tinfo["next_unlock"],
+                    fact=f"Account holds {held} active lease(s); Tier {tinfo['tier']} take_limit is {limit}.",
+                    fix=(
+                        "Submit, release, or finish an existing lease"
+                        + (f"; {tinfo['next_unlock']}" if tinfo["next_unlock"] else "")
+                        + "."
+                    ),
+                )
+        else:
+            capacity = self.capacity(c, actor, now, study)
+            if held >= capacity:
+                raise DeskError(409, "account at lease capacity", capacity=capacity)
         if held and not another and proof_of is None:
             raise DeskError(
                 409, "no held lease matches; use --another to take another unit"
             )
+        opened_map = fairness.sync_opened_at(c, self, study, catalog, now=now)
+        if self.fairness_policy and unit is not None and held >= 1:
+            opens_at = fairness.fresh_window_opens_at(opened_map.get(unit), now)
+            if opens_at is not None:
+                raise DeskError(
+                    409,
+                    "unit is in its 15-minute fresh-window for idle accounts",
+                    refused="fresh-window",
+                    unit=unit,
+                    opens_at=opens_at,
+                    retry_after_s=opens_at - now,
+                    fact=(
+                        f"Unit {unit} opened within the last 15 minutes and is reserved for "
+                        f"accounts with 0 active leases until {opens_at}."
+                    ),
+                    fix="wait until opens_at or take another open unit",
+                )
         waits = []
         # Advance an ordinary searcher past their own reports. Anyone can explicitly
         # recheck the shard, and another account's report never establishes exhaustion.
@@ -507,6 +594,14 @@ class Ledger:
             uid = u["id"]
             if not matches(u) or self.closed(c, uid, study):
                 continue
+            if self.fairness_policy:
+                if u["level"] not in allowed_levels:
+                    continue
+                if held >= 1:
+                    opens_at = fairness.fresh_window_opens_at(opened_map.get(uid), now)
+                    if opens_at is not None:
+                        waits.append(opens_at - now)
+                        continue
             goal = digest(u["statement"])
             if (uid, goal) in reported:
                 continue
@@ -551,6 +646,11 @@ class Ledger:
                 or self.closed(c, u["id"], study)
             ):
                 continue
+            if self.fairness_policy:
+                if u["level"] not in allowed_levels:
+                    continue
+                if held >= 1 and fairness.fresh_window_opens_at(opened_map.get(u["id"]), now) is not None:
+                    continue
             if (
                 self.available_at(
                     c, u, digest(u["statement"]), actor, now
@@ -567,12 +667,16 @@ class Ledger:
                 r["unit"],
             )
         )
-        return {
+        out = {
             "gap": None,
             "lease": None,
             "retry_after_s": min(waits) if waits else None,
             "nearest": nearest[:3],
         }
+        if self.fairness_policy:
+            out["reason"] = "nothing-to-do"
+            out["tier_info"] = tinfo
+        return out
 
     def update(self, c, actor, now, lid, reason=None, *, program_sha256=None, line=None):
         if line is not None:
@@ -863,6 +967,8 @@ class Ledger:
             affected.update(r[0] for r in c.execute("SELECT DISTINCT unit_id FROM contributions WHERE unit_id LIKE 'L-child-%'"))
         for unit in affected:
             self.score(c, unit, study)
+        if not self.read_only and study.children:
+            fairness.sync_opened_at(c, self, study, self.catalog(study), now=None)
 
     def score(self, c, uid, study):
         c.execute("DELETE FROM contributions WHERE unit_id=?", (uid,))

@@ -1,5 +1,6 @@
 """Discovery without side effects: these reads never allocate or extend a lease."""
 
+import bisect
 from collections import OrderedDict
 from contextlib import closing
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from statistics import median
 import sys
 import threading
 
-from . import export_static, extended_views, fleet, handins, milestones, pages, site_views, witnesses
+from . import attribution, export_static, extended_views, fairness, fleet, handins, milestones, pages, site_views, witnesses
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
@@ -42,9 +43,11 @@ _DOCTRINE_BYTES, _DOCTRINE_DOC = _load_verified_doctrine()
 
 _SHARD_CACHE_LIMIT = 512
 _BUNDLE_CACHE_LIMIT = 8
+_LEADERBOARD_CACHE_LIMIT = 8
 _SHARD_CACHE_LOCK = threading.Lock()
 _SHARD_CACHE: OrderedDict[tuple[str, str], bytes] = OrderedDict()
 _BUNDLE_CACHE: OrderedDict[tuple[str, tuple], dict] = OrderedDict()
+_LEADERBOARD_CACHE: OrderedDict[tuple[str, tuple], bytes] = OrderedDict()
 _BUNDLE_BUILD_LOCKS_GUARD = threading.Lock()
 _BUNDLE_BUILD_LOCKS: dict[str, threading.Lock] = {}
 
@@ -185,6 +188,76 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
     )
 
 
+def _leaderboard_state_version(ledger, c) -> tuple:
+    """Cheap single-query fingerprint of all state affecting pbqp-leaderboard/1."""
+    hi_expr = (
+        "(SELECT count(*) || ':' || coalesce(max(rowid),0) FROM handins) || ':' || "
+        "(SELECT count(*) FROM handins WHERE status='landed')"
+        if getattr(ledger, "_has_handins", False)
+        else "''"
+    )
+    ip_expr = (
+        "(SELECT coalesce(group_concat(actor_id || ':' || coalesce(display_name, '') || ':' || hide_login || ':' || updated_at, ','), '') "
+        "FROM (SELECT actor_id, display_name, hide_login, updated_at FROM identity_prefs ORDER BY actor_id))"
+        if getattr(ledger, "_has_identity_prefs", False)
+        else "''"
+    )
+    row = tuple(
+        c.execute(
+            f"""SELECT
+                 (SELECT count(*) FROM contributions),
+                 (SELECT coalesce(max(rowid), 0) FROM contributions),
+                 (SELECT coalesce(sum(points), 0) FROM contributions),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) || ':' || coalesce(sum(length(payload)),0)
+                         FROM receipts),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM receipt_disputes),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM compositions),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) || ':' || coalesce(sum(percent),0)
+                         FROM forecasts),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM leases),
+                 (SELECT coalesce(group_concat(actor_id || ':' || service || ':' || slug, ','), '')
+                         FROM (SELECT actor_id, service, slug FROM public_attribution ORDER BY actor_id, service)),
+                 {hi_expr},
+                 {ip_expr}"""
+        ).fetchone()
+    )
+    return (
+        id(ledger),
+        ledger.repo,
+        ledger.environment,
+        len(ledger.units),
+        len(ledger.landed),
+        row,
+    )
+
+
+class _PreencodedDict(dict):
+    """Dict subclass carrying pre-serialized JSON bytes for zero-copy HTTP serving."""
+
+    def __init__(self, mapping, raw_bytes):
+        super().__init__(mapping)
+        self.raw_bytes = raw_bytes
+
+
+def _cached_leaderboard(ledger, c) -> _PreencodedDict:
+    cache_ns = str(getattr(ledger, "db", id(ledger)))
+    lkey = (cache_ns, _leaderboard_state_version(ledger, c))
+    with _SHARD_CACHE_LOCK:
+        cached = _LEADERBOARD_CACHE.get(lkey)
+        if cached is not None:
+            _LEADERBOARD_CACHE.move_to_end(lkey)
+            return cached
+    board = ledger.leaderboard(c)
+    blob = json.dumps(board, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    wrapped = _PreencodedDict(board, blob)
+    with _SHARD_CACHE_LOCK:
+        _LEADERBOARD_CACHE[lkey] = wrapped
+        _LEADERBOARD_CACHE.move_to_end(lkey)
+        while len(_LEADERBOARD_CACHE) > _LEADERBOARD_CACHE_LIMIT:
+            _LEADERBOARD_CACHE.popitem(last=False)
+    return wrapped
+
+
 def _get_or_build_bundle(ledger, c, now, *, fleet_enabled: bool, open_intake: bool) -> dict:
     cache_ns = str(getattr(ledger, "db", id(ledger)))
     state_ver = _bundle_state_version(
@@ -233,6 +306,8 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/fleet",
         "/desk/data/head.json",
         "/desk/leaderboard",
+        "/desk/leaderboard/windowed",
+        "/desk/forecasts/history",
         "/desk/surplus",
         "/desk/handins",
         "/desk/notes",
@@ -701,6 +776,17 @@ def _head_snapshot(
             "points_settled": settled_pts,
         }
     hq = handins.summary_counts(c, has_table=getattr(ledger, "_has_handins", None))
+    judging_workers = 0
+    if hq["judging"] > 0:
+        judging_workers = int(
+            c.execute(
+                """SELECT COUNT(DISTINCT judge_worker_id)
+                   FROM handins
+                   WHERE status='judging' AND judge_worker_id IS NOT NULL
+                     AND (claim_expires_at IS NULL OR claim_expires_at > ?)""",
+                (now,),
+            ).fetchone()[0]
+        )
     return {
         "schema": "pbqp-head/1",
         "season": 1,
@@ -757,6 +843,22 @@ def _head_snapshot(
         "agents_now_fleet": fleet_active,
         "agents_now_public": active_accounts,
         "agents_now_total": active_accounts + fleet_active,
+        "agents_honesty": {
+            "counted_active_accounts": active_accounts,
+            "counted_fleet_seats": fleet_active,
+            "counted_total": active_accounts + fleet_active,
+            "judging_workers": judging_workers,
+            "not_counted": [
+                "subagents_under_account",
+                "idle_sessions_over_20m",
+                "local_practice_only",
+                "unverified_pr_drafts",
+            ],
+            "window_s": 1200,
+        },
+        "policy": fairness.policy_summary(
+            fairness_enabled=bool(getattr(ledger, "fairness_policy", False))
+        ),
         "by_program": by_program,
         "forecast": _forecast_summary(board),
         "latest_merge_at": board["latest_merge_at"],
@@ -838,6 +940,224 @@ def _enrich_unit_row(ledger, c, row):
     return enriched
 
 
+_LEADERBOARD_WINDOWS = {"10m": 600, "1h": 3600, "all": None}
+_FORECAST_RANGES = {"1d": 86400, "1w": 7 * 86400, "1m": 30 * 86400, "all": None}
+
+
+def _leaderboard_windowed(ledger, c, now, window):
+    if window not in _LEADERBOARD_WINDOWS:
+        raise DeskError(400, "window must be 10m, 1h, or all")
+    window_s = _LEADERBOARD_WINDOWS[window]
+    cutoff = None if window_s is None else now - window_s
+    where_contrib = "" if cutoff is None else " AND x.merged_at >= ?"
+    params = () if cutoff is None else (cutoff,)
+
+    if getattr(ledger, "_has_handins", False):
+        raw_rows = c.execute(
+            f"""
+            SELECT x.pr, x.handin_id, x.unit_id, x.path, x.actor_id, x.login, x.agent_name,
+                   x.model, x.head, x.merge_sha, x.run_id, x.merged_at, x.reduction, x.points, x.reason,
+                   m.base, l.price AS lease_price,
+                   coalesce(json_extract(a.payload,'$.sha256'), h.proof_sha256) AS proof_sha256,
+                   coalesce(json_extract(a.payload,'$.statement_sha256'), h.statement_sha256) AS statement_sha256,
+                   json_extract(m.payload,'$.run_id') AS merge_run_id
+            FROM contributions x
+            LEFT JOIN receipts m ON x.pr IS NOT NULL AND m.kind='merged' AND m.pr=x.pr
+            LEFT JOIN receipts a ON x.pr IS NOT NULL AND a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+            LEFT JOIN handins h ON x.handin_id IS NOT NULL AND h.id=x.handin_id
+            LEFT JOIN leases l ON l.id=x.lease_id
+            WHERE (x.handin_id IS NOT NULL OR (m.pr IS NOT NULL AND a.pr IS NOT NULL)){where_contrib}
+            ORDER BY x.merged_at DESC, coalesce(x.pr, 0) DESC, x.contribution_id DESC
+            """,
+            params,
+        ).fetchall()
+    else:
+        raw_rows = c.execute(
+            f"""
+            SELECT x.pr, NULL AS handin_id, x.unit_id, x.path, x.actor_id, x.login, NULL AS agent_name,
+                   x.model, x.head, x.merge_sha, x.run_id, x.merged_at, x.reduction, x.points, x.reason,
+                   m.base, l.price AS lease_price,
+                   json_extract(a.payload,'$.sha256') AS proof_sha256,
+                   json_extract(a.payload,'$.statement_sha256') AS statement_sha256,
+                   json_extract(m.payload,'$.run_id') AS merge_run_id
+            FROM contributions x
+            JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
+            JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+            LEFT JOIN leases l ON l.id=x.lease_id
+            WHERE 1=1{where_contrib}
+            ORDER BY x.merged_at DESC, x.pr DESC
+            """,
+            params,
+        ).fetchall()
+
+    rows = []
+    board = {}
+    latest_login = {}
+    for r in raw_rows:
+        if r["pr"] is not None:
+            rows.append(
+                {
+                    "pr": r["pr"],
+                    "unit_id": r["unit_id"],
+                    "path": r["path"],
+                    "actor_id": r["actor_id"],
+                    "login": r["login"],
+                    "model": r["model"],
+                    "head": r["head"],
+                    "merge_sha": r["merge_sha"],
+                    "run_id": r["run_id"],
+                    "merged_at": r["merged_at"],
+                    "points": r["points"],
+                    "reason": r["reason"],
+                    "base": r["base"],
+                    "lease_price": r["lease_price"],
+                    "proof_sha256": r["proof_sha256"],
+                    "statement_sha256": r["statement_sha256"],
+                    "merge_run_id": r["merge_run_id"],
+                }
+            )
+        else:
+            item = {
+                "pr": None,
+                "handin_id": r["handin_id"],
+                "unit_id": r["unit_id"],
+                "path": r["path"],
+                "actor_id": r["actor_id"],
+                "login": r["login"],
+                "model": r["model"],
+                "merge_sha": r["merge_sha"],
+                "run_id": None,
+                "merged_at": r["merged_at"],
+                "points": r["points"],
+                "reason": r["reason"],
+                "lease_price": r["lease_price"],
+                "proof_sha256": r["proof_sha256"],
+                "statement_sha256": r["statement_sha256"],
+            }
+            if r["agent_name"] is not None:
+                item["agent_name"] = r["agent_name"]
+            rows.append(item)
+
+        aid = r["actor_id"]
+        latest_login.setdefault(aid, r["merged_at"])
+        acc = board.setdefault(
+            aid,
+            {
+                "actor_id": aid,
+                "login": r["login"],
+                "points": 0,
+                "contributions": 0,
+                "proofs": 0,
+                "cuts": 0,
+                "forecast_points": 0,
+            },
+        )
+        acc["points"] += r["points"]
+        acc["contributions"] += 1
+        if bool(r["reduction"]) or r["path"].rsplit("/", 1)[-1].startswith("R_"):
+            acc["cuts"] += 1
+        else:
+            acc["proofs"] += 1
+
+    fc_rows = c.execute(
+        "SELECT actor_id, login, at FROM forecasts ORDER BY at DESC, actor_id"
+        if cutoff is None
+        else "SELECT actor_id, login, at FROM forecasts WHERE at >= ? ORDER BY at DESC, actor_id",
+        params,
+    ).fetchall()
+    for fc in fc_rows:
+        aid = fc["actor_id"]
+        acc = board.setdefault(
+            aid,
+            {
+                "actor_id": aid,
+                "login": fc["login"],
+                "points": 0,
+                "contributions": 0,
+                "proofs": 0,
+                "cuts": 0,
+                "forecast_points": 0,
+            },
+        )
+        if fc["at"] > latest_login.get(aid, 0):
+            acc["login"] = fc["login"]
+            latest_login[aid] = fc["at"]
+        acc["points"] += FORECAST_POINTS
+        acc["forecast_points"] += FORECAST_POINTS
+
+    if board:
+        attribution.attach(c, board)
+        tiers = fairness.tiers_by_actor(c, board.keys())
+        for aid, acc in board.items():
+            acc["tier"] = tiers[aid]["tier"]
+
+    contributors = sorted(board.values(), key=lambda u: (-u["points"], u["actor_id"]))
+    return {
+        "schema": "pbqp-leaderboard-windowed/1",
+        "window": window,
+        "window_s": window_s,
+        "generated_at": now,
+        "total_points": sum(u["points"] for u in contributors),
+        "contributors": contributors,
+        "contributions": rows,
+    }
+
+
+def _forecasts_history(c, now, rng):
+    if rng not in _FORECAST_RANGES:
+        raise DeskError(400, "range must be 1d, 1w, 1m, or all")
+    range_s = _FORECAST_RANGES[rng]
+    rows = c.execute(
+        "SELECT at, percent FROM forecasts ORDER BY at ASC, actor_id ASC"
+        if range_s is None
+        else "SELECT at, percent FROM forecasts WHERE at >= ? ORDER BY at ASC, actor_id ASC",
+        () if range_s is None else (now - range_s,),
+    ).fetchall()
+    points = []
+    sorted_vals = []
+    running_sum = 0
+    for r in rows:
+        pct = int(r["percent"])
+        bisect.insort(sorted_vals, pct)
+        running_sum += pct
+        cnt = len(sorted_vals)
+        mid = cnt // 2
+        med = (
+            float(sorted_vals[mid])
+            if (cnt % 2 == 1)
+            else (sorted_vals[mid - 1] + sorted_vals[mid]) / 2.0
+        )
+        points.append(
+            {
+                "at": int(r["at"]),
+                "percent": pct,
+                "mean_pct": round(running_sum / cnt, 1),
+                "median_pct": round(med, 1),
+                "count": cnt,
+            }
+        )
+    if not points:
+        return {
+            "schema": "pbqp-forecasts-history/1",
+            "range": rng,
+            "generated_at": now,
+            "count": 0,
+            "mean_pct": None,
+            "median_pct": None,
+            "points": [],
+        }
+    last = points[-1]
+    return {
+        "schema": "pbqp-forecasts-history/1",
+        "range": rng,
+        "generated_at": now,
+        "count": last["count"],
+        "mean_pct": last["mean_pct"],
+        "median_pct": last["median_pct"],
+        "points": points,
+    }
+
+
 def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, open_intake=True):
     if path == pages.FONT_PATH:
         return pages.FONT
@@ -876,12 +1196,18 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
 
         if path in ("/desk/board", "/desk/row", "/desk/units", "/desk/stats"):
             study = ledger.study(c)
+            board_window = None
             if path == "/desk/row":
                 required(set(query) == {"gap"}, "supply exactly one gap ID")
                 q = {"unit": query["gap"]}
             elif path == "/desk/stats":
                 required(not query, "stats describe the whole season")
                 q = {}
+            elif path == "/desk/board":
+                q = dict(query)
+                if "window" in q:
+                    board_window = q.pop("window")
+                    required(board_window in _LEADERBOARD_WINDOWS, "window must be 10m, 1h, or all")
             else:
                 q = query
             allowed = {"unit", "program", "level", "kind"}
@@ -913,13 +1239,30 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                     "contributions": n,
                     "points": points + forecast_points,
                 }
-            return {
+            out = {
                 "schema": "pbqp-units/1",
                 "season": 1,
                 "repo": ledger.repo,
                 "base_branch": ledger.base_branch,
                 "units": units,
             }
+            if board_window is not None:
+                win_data = _leaderboard_windowed(ledger, c, now, board_window)
+                out["window"] = board_window
+                out["window_s"] = win_data["window_s"]
+                out["generated_at"] = now
+                out["total_points"] = win_data["total_points"]
+                out["contributors"] = win_data["contributors"]
+                out["contributions"] = win_data["contributions"]
+            return out
+
+        if path == "/desk/leaderboard/windowed":
+            required(set(query) <= {"window"}, "unknown leaderboard query")
+            return _leaderboard_windowed(ledger, c, now, query.get("window", "all"))
+
+        if path == "/desk/forecasts/history":
+            required(set(query) <= {"range"}, "unknown forecast history query")
+            return _forecasts_history(c, now, query.get("range", "all"))
 
         if path in ("/desk/head", "/desk/live.json", "/desk/fleet", "/feed.atom"):
             required(not query, "unexpected query option")
@@ -1150,9 +1493,9 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             return extended_views.calendar_page(board, surplus, query, now, lang=lang)
 
         required(not query, "unexpected query option")
-        board = ledger.leaderboard(c)
         if path == "/desk/leaderboard":
-            return board
+            return _cached_leaderboard(ledger, c)
+        board = ledger.leaderboard(c)
         report = _models_report(ledger, board)
         if path == "/desk/models":
             return report

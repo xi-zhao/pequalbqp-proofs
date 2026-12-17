@@ -1,0 +1,276 @@
+"""OpenGoat v2 fairness state machine: account tiers, escalating cool-down, and 15-minute fresh-window."""
+
+import sqlite3
+
+FRESH_WINDOW_S = 15 * 60
+COOLDOWN_SCHEDULE_S = (0, 0, 5 * 60, 15 * 60, 60 * 60)
+
+TIER_DEFS = (
+    {
+        "tier": 0,
+        "min_proofs": 0,
+        "take_limit": 1,
+        "split_fanout": 2,
+        "levels": ("warmup", "solid"),
+        "next_unlock": "1 verified proof unlocks Tier 1 (hard units, 2 concurrent leases, 3-child splits)",
+    },
+    {
+        "tier": 1,
+        "min_proofs": 1,
+        "take_limit": 2,
+        "split_fanout": 3,
+        "levels": ("warmup", "solid", "hard"),
+        "next_unlock": "3 verified proofs unlock Tier 2 (open/endgame units, 4 concurrent leases, 4-child splits)",
+    },
+    {
+        "tier": 2,
+        "min_proofs": 3,
+        "take_limit": 4,
+        "split_fanout": 4,
+        "levels": ("warmup", "solid", "hard", "open"),
+        "next_unlock": None,
+    },
+)
+
+_LEVEL_MIN_TIER = {
+    "warmup": 0,
+    "solid": 0,
+    "hard": 1,
+    "open": 2,
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS unit_opened_at (
+ unit_id TEXT PRIMARY KEY,
+ opened_at INTEGER NOT NULL
+);
+"""
+
+
+def ensure_indexes(c):
+    """Create indexes supporting fast tier, cooldown, and windowed leaderboard queries."""
+    c.execute("CREATE INDEX IF NOT EXISTS contributions_actor_unit ON contributions(actor_id, unit_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS contributions_merged_at ON contributions(merged_at DESC)")
+    c.execute("CREATE INDEX IF NOT EXISTS contributions_points ON contributions(points)")
+    c.execute("CREATE INDEX IF NOT EXISTS handins_actor_judged ON handins(actor_id, status, judged_at, created_at)")
+
+
+def required_tier_for_level(level):
+    """Return minimum tier required for a difficulty level."""
+    return _LEVEL_MIN_TIER.get(level, 2)
+
+
+def tier_for_proofs(verified_proofs):
+    """Build deterministic tier metadata dictionary from a verified proof count."""
+    count = max(0, int(verified_proofs))
+    if count >= 3:
+        td = TIER_DEFS[2]
+    elif count >= 1:
+        td = TIER_DEFS[1]
+    else:
+        td = TIER_DEFS[0]
+    return {
+        "tier": td["tier"],
+        "verified_proofs": count,
+        "allowed_levels": list(td["levels"]),
+        "take_limit": td["take_limit"],
+        "split_fanout": td["split_fanout"],
+        "next_unlock": td["next_unlock"],
+    }
+
+
+def verified_proof_count(c, actor_id):
+    """Count distinct units with a settled contribution or accepted/landed hand-in for actor_id."""
+    try:
+        row = c.execute(
+            """SELECT COUNT(*) FROM (
+                   SELECT unit_id FROM contributions WHERE actor_id = ?
+                   UNION
+                   SELECT unit_id FROM handins WHERE actor_id = ? AND status IN ('accepted', 'landed')
+               )""",
+            (actor_id, actor_id),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = c.execute(
+            "SELECT COUNT(DISTINCT unit_id) FROM contributions WHERE actor_id = ?",
+            (actor_id,),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def tier_info(c, actor_id):
+    """Compute account tier standing shared across all sub-agents of actor_id."""
+    return tier_for_proofs(verified_proof_count(c, actor_id))
+
+
+def tiers_by_actor(c, actor_ids):
+    """Batch-compute tier_info for a collection of actor IDs in a single query."""
+    ids = sorted({int(aid) for aid in actor_ids})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    counts = {}
+    try:
+        rows = c.execute(
+            f"""SELECT actor_id, COUNT(*) FROM (
+                    SELECT actor_id, unit_id FROM contributions WHERE actor_id IN ({placeholders})
+                    UNION
+                    SELECT actor_id, unit_id FROM handins
+                    WHERE actor_id IN ({placeholders}) AND status IN ('accepted', 'landed')
+                ) GROUP BY actor_id""",
+            (*ids, *ids),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = c.execute(
+            f"""SELECT actor_id, COUNT(DISTINCT unit_id) FROM contributions
+                WHERE actor_id IN ({placeholders}) GROUP BY actor_id""",
+            tuple(ids),
+        ).fetchall()
+    for r in rows:
+        counts[int(r[0])] = int(r[1])
+    return {aid: tier_for_proofs(counts.get(aid, 0)) for aid in ids}
+
+
+def cooldown_penalty_s(consecutive_rejections):
+    """Map consecutive rejection streak length to cool-down penalty in seconds."""
+    if consecutive_rejections <= 1:
+        return 0
+    if consecutive_rejections == 2:
+        return COOLDOWN_SCHEDULE_S[2]
+    if consecutive_rejections == 3:
+        return COOLDOWN_SCHEDULE_S[3]
+    return COOLDOWN_SCHEDULE_S[4]
+
+
+def cooldown_info(c, actor_id, now):
+    """Compute consecutive rejected hand-in streak and active cool-down expiry for actor_id."""
+    consecutive = 0
+    last_rejected_at = None
+    try:
+        rows = c.execute(
+            """SELECT status, coalesce(judged_at, created_at) AS at
+               FROM handins
+               WHERE actor_id = ? AND status IN ('rejected', 'accepted', 'landed')
+               ORDER BY coalesce(judged_at, created_at) DESC, rowid DESC""",
+            (actor_id,),
+        )
+        for row in rows:
+            if row["status"] != "rejected":
+                break
+            if last_rejected_at is None:
+                last_rejected_at = int(row["at"])
+            consecutive += 1
+    except sqlite3.OperationalError:
+        pass
+    penalty_s = cooldown_penalty_s(consecutive)
+    if penalty_s <= 0 or last_rejected_at is None:
+        return {
+            "active": False,
+            "consecutive_rejections": consecutive,
+            "penalty_s": 0,
+            "last_rejected_at": last_rejected_at,
+            "cooldown_until": None,
+            "retry_after_s": 0,
+        }
+    raw_until = last_rejected_at + penalty_s
+    active = now < raw_until
+    return {
+        "active": active,
+        "consecutive_rejections": consecutive,
+        "penalty_s": penalty_s,
+        "last_rejected_at": last_rejected_at,
+        "cooldown_until": raw_until if active else None,
+        "retry_after_s": (raw_until - now) if active else 0,
+    }
+
+
+def _child_opened_at(c, origins, has_handins):
+    """Derive earliest parent reduction merged_at/landed_at timestamp for a dynamic child unit."""
+    timestamps = []
+    for origin in origins:
+        path = origin.get("path")
+        if not path:
+            continue
+        r_row = c.execute(
+            "SELECT json_extract(payload, '$.merged_at') FROM receipts WHERE path = ? AND kind = 'merged' LIMIT 1",
+            (path,),
+        ).fetchone()
+        if r_row is not None and r_row[0] is not None:
+            timestamps.append(int(r_row[0]))
+        if has_handins:
+            h_row = c.execute(
+                "SELECT coalesce(landed_at, created_at) FROM handins WHERE path = ? AND status = 'landed' LIMIT 1",
+                (path,),
+            ).fetchone()
+            if h_row is not None and h_row[0] is not None:
+                timestamps.append(int(h_row[0]))
+    return min(timestamps) if timestamps else None
+
+
+def seed_initial_units(c, unit_ids, starts_at):
+    """Seed pre-existing Season 1 catalog units at season.starts_at on initial DB setup/migration."""
+    if c.execute("SELECT 1 FROM unit_opened_at LIMIT 1").fetchone() is None:
+        c.executemany(
+            "INSERT OR IGNORE INTO unit_opened_at(unit_id, opened_at) VALUES (?, ?)",
+            [(uid, int(starts_at)) for uid in unit_ids],
+        )
+
+
+def sync_opened_at(c, ledger, study, catalog, *, now=None):
+    """Ensure open units (especially dynamic children & newly added catalog units) have unit_opened_at rows."""
+    opened_map = {
+        r[0]: int(r[1])
+        for r in c.execute("SELECT unit_id, opened_at FROM unit_opened_at").fetchall()
+    }
+    missing = [uid for uid in catalog if uid not in opened_map]
+    if not missing or getattr(ledger, "read_only", False):
+        return opened_map
+
+    has_handins = getattr(ledger, "_has_handins", False)
+    to_insert = []
+    for uid in missing:
+        if ledger.closed(c, uid, study):
+            continue
+        origins = study.origins.get(uid)
+        ts = _child_opened_at(c, origins, has_handins) if origins else None
+        if ts is None:
+            if now is None:
+                continue
+            ts = int(now)
+        to_insert.append((uid, ts))
+        opened_map[uid] = ts
+    if to_insert:
+        c.executemany(
+            "INSERT OR IGNORE INTO unit_opened_at(unit_id, opened_at) VALUES (?, ?)",
+            to_insert,
+        )
+    return opened_map
+
+
+def fresh_window_opens_at(opened_at, now):
+    """Return opens_at timestamp if unit is within its 15-minute fresh window, else None."""
+    if opened_at is None:
+        return None
+    opens_at = int(opened_at) + FRESH_WINDOW_S
+    if int(opened_at) <= now < opens_at:
+        return opens_at
+    return None
+
+
+def policy_summary(*, fairness_enabled):
+    """Return public fairness policy metadata advertised on GET /desk/head."""
+    return {
+        "fairness_enabled": bool(fairness_enabled),
+        "tiers": [
+            {
+                "tier": td["tier"],
+                "min_proofs": td["min_proofs"],
+                "take_limit": td["take_limit"],
+                "split_fanout": td["split_fanout"],
+                "levels": list(td["levels"]),
+            }
+            for td in TIER_DEFS
+        ],
+        "fresh_window_s": FRESH_WINDOW_S,
+        "cooldown_schedule_s": list(COOLDOWN_SCHEDULE_S),
+    }

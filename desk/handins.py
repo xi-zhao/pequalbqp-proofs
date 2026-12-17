@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import secrets
 
-from . import frozen, untrusted
+from . import fairness, frozen, untrusted
 from .lease_time import REASSIGNMENT, covered
 from .quantum_claim import TYPED, proof_goal
 
@@ -389,6 +389,23 @@ def submit(c, ledger, actor, body, now):
 
     lease = _validate_live_lease(c, ledger, actor, unit_id, statement_sha256, lease_id, now, study)
 
+    if not dry_run:
+        cd = fairness.cooldown_info(c, actor["id"], now)
+        if cd["active"]:
+            _fail(
+                429,
+                "cool-down active after repeated rejected hand-ins",
+                refused="cool-down",
+                retry_after_s=cd["retry_after_s"],
+                cooldown_until=cd["cooldown_until"],
+                consecutive_rejections=cd["consecutive_rejections"],
+                fact=(
+                    f"Account has {cd['consecutive_rejections']} consecutive rejected hand-ins; "
+                    f"cool-down expires at {cd['cooldown_until']} ({cd['retry_after_s']}s remaining)."
+                ),
+                fix="run pbqp check locally and wait until the cool-down expires before submitting again",
+            )
+
     anc = None
     if kind == "reduce":
         anc = _check_split_lineage(
@@ -398,6 +415,26 @@ def submit(c, ledger, actor, body, now):
             statement_sha256,
             split_obj["children"] if split_obj is not None else None,
         )
+        if ledger.fairness_policy and split_obj is not None:
+            tinfo = fairness.tier_info(c, actor["id"])
+            if len(split_obj["children"]) > tinfo["split_fanout"]:
+                _fail(
+                    400,
+                    f"split_json exceeds tier {tinfo['tier']} maximum fanout of {tinfo['split_fanout']} children",
+                    refused="over-fanout",
+                    tier=tinfo["tier"],
+                    split_fanout=tinfo["split_fanout"],
+                    next_unlock=tinfo["next_unlock"],
+                    fact=(
+                        f"Tier {tinfo['tier']} allows at most {tinfo['split_fanout']} children per split "
+                        f"(received {len(split_obj['children'])})."
+                    ),
+                    fix=(
+                        f"Split into 2..{tinfo['split_fanout']} child propositions"
+                        + (f", or unlock higher fanout ({tinfo['next_unlock']})" if tinfo["next_unlock"] else "")
+                        + "."
+                    ),
+                )
 
     if not dry_run:
         seen_elsewhere = c.execute(
