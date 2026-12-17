@@ -773,11 +773,11 @@ class TrackBLaunchHardeningTests(unittest.TestCase):
         self.assertNotIn(b"pbqp next", home_raw)
         # Finding #17: /desk and /units/<id> must also omit copyable `take` commands while preserving check/submit
         _, _, desk_raw = _call_app(app_paused, "/desk")
-        self.assertNotIn(b"tools/pbqp.sh take", desk_raw)
+        self.assertNotIn(b"pbqp take", desk_raw)
         _, _, unit_raw = _call_app(app_paused, "/units/L-fnd-4")
-        self.assertNotIn(b"tools/pbqp.sh take L-fnd-4", unit_raw)
-        self.assertIn(b"tools/pbqp.sh check L-fnd-4", unit_raw)
-        self.assertIn(b"tools/pbqp.sh submit L-fnd-4 --send", unit_raw)
+        self.assertNotIn(b"pbqp take L-fnd-4", unit_raw)
+        self.assertIn(b"pbqp check L-fnd-4", unit_raw)
+        self.assertIn(b"pbqp submit L-fnd-4", unit_raw)
 
     # Round-2 Gate P1: Missing usage on successful paid reply retains conservative token/USD reservation
     def test_round2_p1_missing_usage_retains_reservation_and_blocks_second_call(self):

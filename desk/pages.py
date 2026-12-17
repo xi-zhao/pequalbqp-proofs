@@ -62,7 +62,14 @@ class JsonAsset(bytes):
         return obj
 
 
-STYLE = Path(__file__).with_name("pages.css").read_text(encoding="utf-8")
+STYLE = Path(__file__).with_name("pages.css").read_text(encoding="utf-8") + (
+    "\n#pbqp-desk-table th,#pbqp-desk-table td{padding:10px 10px;}"
+    "\n#pbqp-desk-table .stmt-preview{display:block;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
+    "\n#pbqp-desk-table .desk-ctx{overflow-wrap:anywhere;}"
+    "\n.proof-file{max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;}"
+    "\n.split-2 table th,.split-2 table td{padding:9px 10px;}"
+    "\n.hist-bar{max-width:36px;margin-inline:auto;}"
+)
 JS_PATH = "/desk/assets/pages.js"
 JS_ASSET = JsAsset(Path(__file__).with_name("pages.js").read_text(encoding="utf-8"))
 INSTALL_PATH = "/pbqp/install.sh"
@@ -123,7 +130,7 @@ NAV = (
 
 STATUS = {
     "leased": ("已领取", "Leased"),
-    "pr_pending": ("等待审查", "PR Pending"),
+    "pr_pending": ("等待审查", "Review pending"),
     "landed": ("已落地", "Landed"),
     "open": ("可领取", "Open"),
     "withdrawn": ("已撤回", "Withdrawn"),
@@ -246,9 +253,47 @@ def data_shard(path):
     return None
 
 
-def link(url, label, cls=""):
+def short_unit_id(uid: str) -> str:
+    """Compact long content-addressed L-child-* IDs for tables and tickers."""
+    uid_s = str(uid)
+    if uid_s.startswith("L-child-") and len(uid_s) > 20:
+        return uid_s[:18] + "…"
+    return uid_s
+
+
+def points_badge_text(row, lang="zh"):
+    """Format settled points or honest zero-point status label without misleading +0 pts."""
+    pts = int((row or {}).get("points") or 0)
+    if pts > 0:
+        return f"+{pts} pts"
+    reason = str((row or {}).get("reason") or "")
+    if reason == "awaiting_composition":
+        return tr(lang, "归约待组合", "cut · awaiting composition")
+    if reason in ("surplus_cut", "surplus_handin", "surplus", "path_already_settled"):
+        return tr(lang, "竞争署名", "runner-up credit")
+    if reason in ("unleased", "practice"):
+        return tr(lang, "未租约落地", "unleased")
+    return tr(lang, "0 分已验", "verified (0 pts)")
+
+
+def link(url, label, cls="", *, title=""):
     attr = f' class="{escape(cls, quote=True)}"' if cls else ""
-    return f'<a href="{escape(url, quote=True)}"{attr}>{escape(str(label))}</a>'
+    title_attr = f' title="{escape(str(title), quote=True)}"' if title else ""
+    return f'<a href="{escape(url, quote=True)}"{attr}{title_attr}>{escape(str(label))}</a>'
+
+
+def unit_link(uid, *, cls="", style=""):
+    classes = ["nowrap"]
+    if cls:
+        classes.append(cls)
+    attrs = [
+        f'href="/units/{quote(uid, safe="")}"',
+        f'class="{escape(" ".join(classes), quote=True)}"',
+        f'title="{escape(uid, quote=True)}"',
+    ]
+    if style:
+        attrs.append(f'style="{escape(style, quote=True)}"')
+    return f'<a {" ".join(attrs)}>{escape(short_unit_id(uid))}</a>'
 
 
 def number(value):
@@ -325,16 +370,18 @@ def _ticker_html(board, now, lang="zh"):
             ref_part = f"handin {str(latest['handin_id'])[:12]}"
         else:
             ref_part = f"commit {str(latest.get('merge_sha') or '')[:8]}"
+        pts_txt = points_badge_text(latest, lang)
         text = (
-            f"{unit_id} · {who}{agent_part}{model_part} "
-            f"(+{latest['points']} pts) · {ref_part}"
+            f"{short_unit_id(unit_id)} · {who}{agent_part}{model_part} "
+            f"({pts_txt}) · {ref_part}"
         )
         tag_cls = "ticker-tag"
         tag_txt = tr(lang, "LEAN 通过", "VERIFIED")
         href = f"/units/{quote(unit_id, safe='')}"
         age = rel_age(latest["merged_at"], now, lang) if now is not None else ""
         text_html = (
-            f'<a id="pbqp-ticker-text" class="ticker-text" href="{escape(href, quote=True)}">'
+            f'<a id="pbqp-ticker-text" class="ticker-text" href="{escape(href, quote=True)}" '
+            f'title="{escape(unit_id, quote=True)}">'
             f"{escape(text)}</a>"
         )
     else:
@@ -404,7 +451,7 @@ def _footer_html(repo, lang="zh"):
         f'<li><a href="/feed">{escape(tr(lang, "全量事件流水", "Event feed"))}</a></li>'
         f'<li><a href="/calendar">{escape(tr(lang, "攻关日历", "Activity calendar"))}</a></li>'
         f'<li><a href="/desk">{escape(tr(lang, "可领命题任务台", "Claimable desk"))}</a></li>'
-        f'<li><a href="/programs">{escape(tr(lang, "六大战线进度", "Research programs"))}</a></li>'
+        f'<li><a href="/programs">{escape(tr(lang, "攻防战线进度", "Research programs"))}</a></li>'
         f'<li><a href="/graveyard">{escape(tr(lang, "证伪与死胡同", "The graveyard"))}</a></li>'
         "</ul></div>"
         "<div>"
@@ -693,7 +740,7 @@ def contributor_display_html(
         base_lbl = dn if dn else tr(lang, "匿名账号", "withheld")
         extra = f".{agent_name}" if agent_name else ""
         return (
-            f'<span class="font-mono-data" style="font-weight:700">'
+            f'<span class="font-mono-data nowrap" style="font-weight:700">'
             f'{escape(base_lbl)}{escape(extra)}</span>'
             f' <span class="badge">{escape(tr(lang, "别名", "pseudonym"))}</span>'
         )
@@ -701,14 +748,14 @@ def contributor_display_html(
     if handle_counts and handle_counts.get(login.casefold(), 0) > 1:
         url += f"?id={uid}"
     if dn:
-        main_html = link(url, dn)
+        main_html = link(url, dn, cls="nowrap")
         if include_handle_if_named and login:
             main_html += (
-                f' <span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">'
+                f' <span class="font-mono-data nowrap" style="font-size:11.5px;color:var(--muted)">'
                 f'@{escape(login)}</span>'
             )
     else:
-        main_html = link(url, "@" + login)
+        main_html = link(url, "@" + login, cls="nowrap")
     if agent_name:
         main_html += f' <span class="badge">{escape(agent_name)}</span>'
     return main_html
@@ -749,10 +796,10 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
         fname = path.rsplit("/", 1)[-1]
         is_red = fname.startswith("R_")
         kind_txt = tr(lang, "归约" if is_red else "证明", "Cut" if is_red else "Proof")
-        unit_link = link("/units/" + quote(row["unit_id"], safe=""), row["unit_id"])
+        u_link = unit_link(row["unit_id"])
         merge_sha = row.get("merge_sha")
         file_link = (
-            link(f"{base}/blob/{merge_sha}/{quote(path, safe='/')}", fname)
+            link(f"{base}/blob/{merge_sha}/{quote(path, safe='/')}", fname, title=fname)
             if merge_sha
             else escape(fname)
         )
@@ -780,11 +827,17 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
             if model and model != "unknown"
             else f'<span style="color:var(--muted)">{escape(tr(lang, "未标注", "unlabeled"))}</span>'
         )
+        pts_val = int(row.get("points") or 0)
+        if pts_val > 0:
+            pts_cell = number(pts_val)
+        else:
+            b_cls = "badge-cut" if row.get("reason") == "awaiting_composition" else ""
+            pts_cell = f'<span class="badge {b_cls}">{escape(points_badge_text(row, lang))}</span>'
         result = [
             timestamp(row["merged_at"]),
-            f'<span class="font-mono-data">{escape(kind_txt)} · {unit_link}</span><br>'
+            f'<span class="font-mono-data nowrap">{escape(kind_txt)} · {u_link}</span><br>'
             f'<span class="proof-file font-mono-data">{file_link}</span>',
-            number(row["points"]),
+            pts_cell,
             ev_html,
             model_txt,
         ]
@@ -800,7 +853,7 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
             else:
                 author_cell = accounts.get(
                     aid,
-                    link(f"/agents/{quote(row.get('login', ''), safe='')}", "@" + str(row.get("login", ""))),
+                    link(f"/agents/{quote(row.get('login', ''), safe='')}", "@" + str(row.get("login", "")), cls="nowrap"),
                 )
                 if row.get("agent_name"):
                     author_cell += f' <span class="badge">{escape(row["agent_name"])}</span>'
@@ -841,7 +894,7 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
     rendered = []
     for row in rows:
         fname = row["path"].rsplit("/", 1)[-1]
-        unit_link = link("/units/" + quote(row["unit_id"], safe=""), row["unit_id"])
+        u_link = unit_link(row["unit_id"])
         pr_link = link(f"{base}/pull/{row['pr']}", f"PR #{row['pr']}")
         run_link = link(
             f"{base}/actions/runs/{row['run_id']}",
@@ -851,7 +904,7 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
         sha_short = escape(row["proof_sha256"][:12])
         item = [
             timestamp(row["accepted_at"]),
-            f'<span class="font-mono-data">{unit_link}</span> · '
+            f'<span class="font-mono-data nowrap">{u_link}</span> · '
             f'<span class="proof-file font-mono-data">{escape(fname)}</span><br>'
             f'<span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">sha256:{sha_short}</span>',
             '<span class="font-mono-data" style="color:var(--muted)">0</span>',
@@ -861,7 +914,7 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
         if authors:
             author_html = accounts.get(
                 row["actor_id"],
-                link(f"https://github.com/{quote(row['login'], safe='')}", "@" + row["login"]),
+                link(f"https://github.com/{quote(row['login'], safe='')}", "@" + row["login"], cls="nowrap"),
             )
             item.insert(2, author_html)
         rendered.append(item)
@@ -918,9 +971,7 @@ def compositions_panel(board, actor=None, *, lang="zh"):
                 if run_id is not None
                 else escape(tr(lang, "合成通过", "composition pass"))
             )
-            parent_link = link(
-                "/units/" + quote(record["parent"], safe=""), record["parent"]
-            )
+            parent_link = unit_link(record["parent"])
             rows.append(
                 (parent_link, tr(lang, version_zh, version_en), inputs, kernel)
             )
@@ -1126,7 +1177,8 @@ def forecast_history_series(board, *, rng="all", now=None):
 def render_forecast_history_svg(series, *, lang="zh"):
     """Render a server-side sharp 0px inline <svg> chart for 0, 1, or N forecast points."""
     pts = series.get("points") or []
-    x0, y0, pw, ph = 48.0, 20.0, 684.0, 140.0
+    pad_top = 24.0
+    x0, y0, pw, ph = 48.0, pad_top, 684.0, 120.0
     yb = y0 + ph
 
     grid_lines = []
@@ -1137,7 +1189,7 @@ def render_forecast_history_svg(series, *, lang="zh"):
         grid_lines.append(
             f'<line x1="{x0:.0f}" y1="{gy:.1f}" x2="{x0 + pw:.0f}" y2="{gy:.1f}" '
             f'stroke="{stroke}" stroke-width="1"{dash}/>'
-            f'<text x="{x0 - 8:.0f}" y="{gy + 3.5:.1f}" text-anchor="end" '
+            f'<text x="{x0 - 8:.0f}" y="{gy + 4.0:.1f}" text-anchor="end" '
             f'font-family="JetBrains Mono, monospace" font-size="10" fill="#5C6778">{pct}%</text>'
         )
 
@@ -1214,7 +1266,7 @@ def render_forecast_history_svg(series, *, lang="zh"):
 
     aria = tr(lang, "P = BQP 概率预测历史趋势图", "P = BQP forecast probability history chart")
     return (
-        f'<svg viewBox="0 0 760 198" style="display:block;width:100%;height:auto" role="img" '
+        f'<svg viewBox="0 0 760 172" style="display:block;width:100%;max-height:210px;height:auto" role="img" '
         f'aria-label="{escape(aria, quote=True)}">{"".join(body_svg)}</svg>'
     )
 
@@ -1331,9 +1383,9 @@ def handin_queue_panel(
 
     strip = kpi_strip(
         [
-            (tr(lang, "排队待验", "Queued"), f'<span data-live="handins_queued">{queued_n}</span>', tr(lang, "FIFO 沙箱队列", "FIFO sandbox queue"), ""),
+            (tr(lang, "排队待验", "Queued"), f'<span data-live="handins_queued">{queued_n}</span>', tr(lang, "按序排队待验", "FIFO sandbox queue"), ""),
             (tr(lang, "沙箱核验中", "Judging now"), f'<span data-live="handins_judging">{judging_n}</span>', tr(lang, "独立无网容器", "Offline container"), "is-warn" if judging_n else ""),
-            (tr(lang, "通过 / 已落地", "Accepted / Landed"), f'<span class="font-mono-data">{accepted_n} / {landed_n}</span>', tr(lang, "bot 自动合入", "Bot direct land"), "is-pass" if (accepted_n + landed_n) else ""),
+            (tr(lang, "通过 / 已落地", "Accepted / Landed"), f'<span class="font-mono-data">{accepted_n} / {landed_n}</span>', tr(lang, "自动验真落盘", "Bot direct land"), "is-pass" if (accepted_n + landed_n) else ""),
             (tr(lang, "驳回 / 故障", "Rejected / Fault"), f'<span class="font-mono-data">{rejected_n} / {fault_n}</span>', tr(lang, "含格式与公理拦截", "Guard & kernel checks"), "is-warn" if (rejected_n + fault_n) else ""),
         ],
         cols=4,
@@ -1410,17 +1462,20 @@ def handin_queue_panel(
                 outcome_cell += f' <span style="font-size:12px;color:var(--secondary)">{escape(fact)}</span>'
         elif st == "landed":
             pts = int(row.get("points") or 0)
-            rsn = row.get("reason") or "landed"
-            outcome_cell = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{pts}</span> <span style="font-size:12px;color:var(--muted)">{escape(str(rsn))}</span>'
+            if pts > 0:
+                outcome_cell = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">{escape(points_badge_text(row, lang))}</span>'
+            else:
+                b_cls_pt = "badge-cut" if row.get("reason") == "awaiting_composition" else ""
+                outcome_cell = f'<span class="badge {b_cls_pt}">{escape(points_badge_text(row, lang))}</span>'
         elif st == "accepted":
-            outcome_cell = f'<span style="font-size:12px;color:var(--blue)">{escape(tr(lang, "等待机器人合入", "awaiting land"))}</span>'
+            outcome_cell = f'<span style="font-size:12px;color:var(--blue)">{escape(tr(lang, "等待机器人落盘", "awaiting land"))}</span>'
         else:
             sha = str(row.get("proof_sha256") or "")[:10]
             outcome_cell = f'<span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">sha256:{escape(sha)}</span>' if sha else "—"
 
         tbl_rows.append(
             (
-                f'<span class="font-mono-data" style="font-weight:700">{link("/units/" + quote(uid, safe=""), uid)}</span>',
+                f'<span class="font-mono-data nowrap" style="font-weight:700">{unit_link(uid)}</span>',
                 f'<span class="badge">{escape(str(kind_val))}</span>',
                 f'<span class="badge {b_cls}">{escape(b_lbl)}</span>',
                 time_cell,
@@ -1449,7 +1504,7 @@ def handin_queue_panel(
         ),
     )
     return panel(
-        tr(lang, "实时交题与核验队列（Hand-In Queue）", "Real-time hand-in & judge queue"),
+        tr(lang, "实时交题与核验队列", "Real-time hand-in & judge queue"),
         strip + tbl_html,
         "/desk/handins",
         tr(lang, "队列 JSON", "Queue JSON"),
@@ -1461,14 +1516,14 @@ def _not_counted_honesty_col(lang="zh"):
     return (
         "<div>"
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">'
-        f'<h3>{escape(tr(lang, "明确不计入（Not counted）", "Not counted"))}</h3>'
+        f'<h3>{escape(tr(lang, "明确不计入", "Not counted"))}</h3>'
         f'<span class="badge">{escape(tr(lang, "真实数字可能更高", "Conservative floor"))}</span>'
         "</div>"
         '<ul style="margin:0;padding-inline-start:18px;font-size:13px;color:var(--secondary);line-height:1.65">'
         f'<li>{escape(tr(lang, "贡献者同一账号下并发跑的多个子 Agent（共享账号配额，避免刷人头）", "Sub-agents running under a contributor account"))}</li>'
         f'<li>{escape(tr(lang, "超过 20 分钟未续租或未发心跳的闲置会话", "Idle sessions past 20 minutes"))}</li>'
-        f'<li>{escape(tr(lang, "仅在本地运行的练习校验（pbqp check --allow-sorry 或未领租约）", "Local-only practice runs"))}</li>'
-        f'<li>{escape(tr(lang, "尚未经过内核验收的 PR 草稿或未提交改动", "Unverified draft PRs"))}</li>'
+        f'<li>{escape(tr(lang, "仅在本地运行或未领租约的练习校验", "Local-only or unleased practice checks"))}</li>'
+        f'<li>{escape(tr(lang, "尚未经过内核验收的草稿提交或未提交改动", "Unverified draft submissions"))}</li>'
         "</ul></div>"
     )
 
@@ -1489,7 +1544,7 @@ def agent_honesty_panel(head, *, fleet_snap=None, lang="zh"):
     counted_col = (
         "<div>"
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">'
-        f'<h3>{escape(tr(lang, "计入在线统计（Counted）", "Counted"))}</h3>'
+        f'<h3>{escape(tr(lang, "计入在线统计", "Counted"))}</h3>'
         f'<span class="badge badge-pass">{escape(tr(lang, f"当前共 {counted_total} 席", f"{counted_total} visible"))}</span>'
         "</div>"
         '<ul style="margin:0;padding-inline-start:18px;font-size:13px;color:var(--secondary);line-height:1.65">'
@@ -1540,15 +1595,16 @@ def forecast_histogram_panel(board, *, lang="zh"):
         idx = 9 if v == 100 else v // 10
         bins[idx] += 1
     peak = max(bins) or 1
+    bar_max = 44 if peak == 1 else 60
     bars = []
     for i, count in enumerate(bins):
         lo = i * 10
         hi = 100 if i == 9 else lo + 9
-        height = int(round((count / peak) * 62)) if count else 2
+        height = int(round((count / peak) * bar_max)) if count else 2
         cls = "hist-bar" if count else "hist-bar zero"
         bars.append(
             f'<div class="hist-col" title="{lo}–{hi}%: {count}">'
-            f'<div class="{cls}" style="height:{height}px"></div>'
+            f'<div class="{cls}" style="height:{height}px;max-width:36px"></div>'
             f'<span class="hist-lbl">{lo}</span></div>'
         )
     strip = kpi_strip(
@@ -1588,6 +1644,11 @@ def live_page(
     active_leases = (head or {}).get("agents_now", {}).get("active_leases", 0)
     last_hour = (head or {}).get("counters", {}).get("checked_last_hour", 0)
     last_24h = (head or {}).get("counters", {}).get("checked_last_24h", 0)
+    checked_total = (head or {}).get("counters", {}).get("checked", len(board.get("contributions") or ()))
+    hq = (head or {}).get("handin_queue") or {}
+    q_queued = int(hq.get("queued", 0))
+    q_judging = int(hq.get("judging", 0))
+    q_total = q_queued + q_judging + counts["pr_pending"]
 
     controls = link(
         "/live",
@@ -1620,16 +1681,24 @@ def live_page(
                 "is-blue",
             ),
             (
-                tr(lang, "已落地证明", "Landed"),
+                tr(lang, "已落地命题", "Landed units"),
                 f'<span data-live="landed_units">{counts["landed"]}</span>',
-                f'<span data-live="checked_last_hour">+{last_hour}/h</span> · 24h <span data-live="checked_last_24h">+{last_24h}</span>',
+                tr(
+                    lang,
+                    f'累计验收 <span data-live="checked">{checked_total}</span> 篇 · <span data-live="checked_last_hour">+{last_hour}/h</span> · 24h <span data-live="checked_last_24h">+{last_24h}</span>',
+                    f'<span data-live="checked">{checked_total}</span> verified · <span data-live="checked_last_hour">+{last_hour}/h</span> · 24h <span data-live="checked_last_24h">+{last_24h}</span>',
+                ),
                 "is-pass",
             ),
             (
-                tr(lang, "等待审查", "PR Pending"),
-                f'<span data-live="pr_pending">{counts["pr_pending"]}</span>',
-                tr(lang, "已见证单文件 PR", "Witnessed proof PRs"),
-                "is-warn" if counts["pr_pending"] else "",
+                tr(lang, "待审队列", "Queue pending"),
+                f'<span data-live="queue_pending">{q_total}</span>',
+                tr(
+                    lang,
+                    f'排队 {q_queued} · 核验 {q_judging} · PR <span data-live="pr_pending">{counts["pr_pending"]}</span>',
+                    f'Queued {q_queued} · Judging {q_judging} · PR <span data-live="pr_pending">{counts["pr_pending"]}</span>',
+                ),
+                "is-warn" if q_total else "",
             ),
             (
                 tr(lang, "已领取", "Leased"),
@@ -1658,7 +1727,7 @@ def live_page(
     rows = []
     for unit in tasks:
         uid = unit["id"]
-        issue = link("/units/" + quote(uid, safe=""), uid)
+        issue = unit_link(uid)
         prog = escape(program_name(unit["program"], lang))
         context = escape(unit.get("context") or unit["statement"])
         price_str = (
@@ -1688,7 +1757,7 @@ def live_page(
                 timestamp(m["at"]),
                 f'<span class="font-mono-data" style="font-weight:700">{escape(m["from"])} → {escape(m["to"])}</span>',
                 f'<span class="badge">{escape(m["kind"])}</span>',
-                link("/units/" + quote(m["unit_id"], safe=""), m["unit_id"]) if m.get("unit_id") else "—",
+                unit_link(m["unit_id"]) if m.get("unit_id") else "—",
                 escape(m["text"]),
             )
             for m in fleet_msgs[:12]
@@ -1735,8 +1804,8 @@ def live_page(
         "/live",
         tr(
             lang,
-            "实时跟踪 P vs BQP 的 Lean 4 研究命题、租约状态、待审 PR 与已合入的内核验证成果。",
-            "Live view of P vs BQP Lean 4 research units, lease states, pending PRs, and merged kernel-verified proofs.",
+            "实时跟踪 P vs BQP 的 Lean 4 研究命题、租约状态、待审队列与已落地的内核验证成果。",
+            "Live view of P vs BQP Lean 4 research units, lease states, hand-in queue status, and landed kernel-verified proofs.",
         ),
         tools
         + f'<section class="panel">{kpi}</section>'

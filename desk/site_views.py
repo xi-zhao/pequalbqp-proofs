@@ -31,12 +31,14 @@ from .pages import (
     number,
     page,
     panel,
+    points_badge_text,
     profile_links,
     program_desc,
     program_name,
     proof_history,
     ranked,
     rel_age,
+    short_unit_id,
     status_badge,
     status_label,
     surplus_panel,
@@ -44,6 +46,7 @@ from .pages import (
     tier_badge,
     timestamp,
     tr,
+    unit_link,
     windowed_contributors,
 )
 
@@ -204,59 +207,59 @@ def render_attack_dag_svg(units, *, lang="zh"):
 def render_p_vs_bqp_explainer(*, lang="zh"):
     """30-second 4-step visual explainer (01..04) adapted to P vs BQP with pure inline <svg>."""
     svg_01 = (
-        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        '<svg viewBox="0 0 320 84" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
         f'aria-label="{escape(tr(lang, "经典 P 电路与量子 BQP 线路对比", "Classical P vs quantum BQP circuits"), quote=True)}">'
-        '<rect x="2" y="2" width="128" height="68" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
-        '<text x="10" y="18" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P · NAND</text>'
-        '<text x="10" y="34" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#3F4A5A">0/1 → poly(n) gates</text>'
-        '<rect x="10" y="44" width="112" height="18" fill="#F5F7FA" stroke="#D4DCE8" stroke-width="1"/>'
-        '<text x="66" y="56" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#111111">exact bit 0 or 1</text>'
-        '<rect x="150" y="2" width="128" height="68" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
-        '<text x="158" y="18" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP · Unitary</text>'
-        '<text x="158" y="34" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#3F4A5A">|0…0⟩ → H,T,CNOT</text>'
-        '<rect x="158" y="44" width="112" height="18" fill="#FFFFFF" stroke="#B8D0FF" stroke-width="1"/>'
-        '<text x="214" y="56" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#0057FF">Born ≥ 2/3 vs ≤ 1/3</text>'
+        '<rect x="2" y="4" width="148" height="76" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="14" y="22" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P · NAND</text>'
+        '<text x="14" y="39" font-family="JetBrains Mono,monospace" font-size="9" fill="#3F4A5A">0/1 → poly(n) gates</text>'
+        '<rect x="14" y="49" width="124" height="21" fill="#F5F7FA" stroke="#D4DCE8" stroke-width="1"/>'
+        '<text x="76" y="63" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#111111">exact bit 0 or 1</text>'
+        '<rect x="170" y="4" width="148" height="76" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="182" y="22" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP · Unitary</text>'
+        '<text x="182" y="39" font-family="JetBrains Mono,monospace" font-size="9" fill="#3F4A5A">|0…0⟩ → H,T,CNOT</text>'
+        '<rect x="182" y="49" width="124" height="21" fill="#FFFFFF" stroke="#B8D0FF" stroke-width="1"/>'
+        '<text x="244" y="63" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#0057FF">Born ≥ 2/3 vs ≤ 1/3</text>'
         "</svg>"
     )
     svg_02 = (
-        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        '<svg viewBox="0 0 320 84" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
         f'aria-label="{escape(tr(lang, "P、UniformNand 与 BQP 包含关系", "P, UniformNand, and BQP inclusion"), quote=True)}">'
-        '<rect x="2" y="4" width="276" height="64" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
-        '<text x="268" y="20" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP</text>'
-        '<rect x="10" y="14" width="194" height="46" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
-        '<text x="196" y="29" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#047857">UniformNand ⊆ BQP ✓</text>'
-        '<rect x="18" y="24" width="96" height="28" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
-        '<text x="66" y="42" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P (TM0)</text>'
-        '<text x="240" y="52" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#B45309">P = BQP ?</text>'
+        '<rect x="2" y="4" width="316" height="76" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="276" y="20" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP</text>'
+        '<rect x="10" y="10" width="206" height="64" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
+        '<text x="18" y="25" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#047857">UniformNand ⊆ BQP ✓</text>'
+        '<rect x="20" y="36" width="126" height="30" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="83" y="55" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P (TM0)</text>'
+        '<text x="272" y="62" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#B45309">P = BQP ?</text>'
         "</svg>"
     )
     svg_03 = (
-        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        '<svg viewBox="0 0 320 84" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
         f'aria-label="{escape(tr(lang, "P = BQP 与 P ≠ BQP 的意义", "P = BQP vs P != BQP stakes"), quote=True)}">'
-        '<rect x="2" y="4" width="132" height="64" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
-        '<text x="10" y="22" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#0057FF">P = BQP</text>'
-        '<text x="10" y="40" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#111111">at most poly speedup</text>'
-        '<text x="10" y="55" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">classical simulates BQP</text>'
-        '<rect x="146" y="4" width="132" height="64" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5"/>'
-        '<text x="154" y="22" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#E11D48">P ≠ BQP</text>'
-        '<text x="154" y="40" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#111111">quantum separation</text>'
-        '<text x="154" y="55" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">beyond classical P</text>'
+        '<rect x="2" y="4" width="152" height="76" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="78" y="25" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#0057FF">P = BQP</text>'
+        '<text x="78" y="45" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#111111">at most poly speedup</text>'
+        '<text x="78" y="61" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">classical simulates</text>'
+        '<rect x="166" y="4" width="152" height="76" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5"/>'
+        '<text x="242" y="25" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#E11D48">P ≠ BQP</text>'
+        '<text x="242" y="45" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#111111">quantum separation</text>'
+        '<text x="242" y="61" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">beyond classical P</text>'
         "</svg>"
     )
     svg_04 = (
-        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        '<svg viewBox="0 0 320 84" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
         f'aria-label="{escape(tr(lang, "小引理拆解与 Lean 4 内核核验流程", "Small lemmas and Lean 4 kernel workflow"), quote=True)}">'
-        '<rect x="2" y="10" width="76" height="52" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
-        '<text x="40" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#111111">L-xxx</text>'
-        '<text x="40" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#5C6778">or cut R_</text>'
-        '<line x1="78" y1="36" x2="98" y2="36" stroke="#111111" stroke-width="1.5"/>'
-        '<rect x="98" y="10" width="96" height="52" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
-        '<text x="146" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#0057FF">Lean 4</text>'
-        '<text x="146" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#3F4A5A">PEqualBQP.Defs</text>'
-        '<line x1="194" y1="36" x2="212" y2="36" stroke="#047857" stroke-width="1.5"/>'
-        '<rect x="212" y="10" width="66" height="52" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
-        '<text x="245" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#047857">+ pts</text>'
-        '<text x="245" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#047857">landed</text>'
+        '<rect x="2" y="12" width="84" height="60" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="44" y="37" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#111111">L-xxx</text>'
+        '<text x="44" y="54" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#5C6778">or cut R_</text>'
+        '<line x1="86" y1="42" x2="108" y2="42" stroke="#111111" stroke-width="1.5"/>'
+        '<rect x="108" y="12" width="112" height="60" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="164" y="37" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#0057FF">Lean 4</text>'
+        '<text x="164" y="54" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#3F4A5A">PEqualBQP.Defs</text>'
+        '<line x1="220" y1="42" x2="242" y2="42" stroke="#047857" stroke-width="1.5"/>'
+        '<rect x="242" y="12" width="76" height="60" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
+        '<text x="280" y="37" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#047857">+ pts</text>'
+        '<text x="280" y="54" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#047857">landed</text>'
         "</svg>"
     )
     cards = [
@@ -321,18 +324,50 @@ def render_p_vs_bqp_explainer(*, lang="zh"):
 
 
 def render_plain_words_card(board, units, head, now, *, lang="zh"):
-    """Plain-language Season 1 strategy broadcast + latest proof or active track + zero-fork join."""
-    notes = content.load_strategy_notes()
-    p0 = next((n for n in notes if n.get("priority") == "P0"), notes[0] if notes else None)
-    focus_txt = (
-        (p0["summary_en"] if lang == "en" else p0["summary_zh"])
-        if p0
-        else tr(
-            lang,
-            "Season 1 聚焦 L-end-7 经典编译桥梁与 L-end-8（BQP ⊆ P）正反双轨攻关。",
-            "Season 1 focuses on the L-end-7 compiler bridge and the L-end-8 (BQP ⊆ P) twin frontier.",
+    """Plain-language Season 1 strategy broadcast + latest proof or active track + paused notice."""
+    by_id = {u["id"]: u for u in units}
+    _unlanded = lambda uid: by_id.get(uid, {}).get("status") in ("open", "leased", "pr_pending")
+    open_comp = [uid for uid in ("L-end-4", "L-end-5", "L-end-6") if _unlanded(uid)]
+    end7_open = _unlanded("L-end-7")
+    end8_open = _unlanded("L-end-8")
+    open_cuts = sum(1 for u in units if u.get("program") == "reduction" and u.get("status") == "open")
+
+    if lang == "en":
+        comp_txt = (
+            f"Complement warmups still open: {', '.join(open_comp)}"
+            if open_comp
+            else "All complement warmups have landed"
         )
-    )
+        if end7_open and end8_open:
+            end_txt = "bridge L-end-7 (P ⊆ UniformNand) and endgame frontier L-end-8 (BQP ⊆ P twin track) remain open"
+        elif end7_open:
+            end_txt = "bridge L-end-7 (P ⊆ UniformNand) remains open while L-end-8 (BQP ⊆ P) has landed"
+        elif end8_open:
+            end_txt = "L-end-7 (P ⊆ UniformNand) has landed; open endgame frontier is L-end-8 (BQP ⊆ P twin track)"
+        else:
+            end_txt = "both L-end-7 (P ⊆ UniformNand) and L-end-8 (BQP ⊆ P) have landed"
+        cut_txt = f"{open_cuts} reduction child lemma{'s' if open_cuts != 1 else ''} currently open"
+        focus_txt = f"{comp_txt}; {end_txt}; {cut_txt}."
+    else:
+        comp_txt = (
+            f"补集封闭热身尚有 {' / '.join(open_comp)} 待证"
+            if open_comp
+            else "补集封闭热身均已落地"
+        )
+        if end7_open and end8_open:
+            end_txt = "经典编译桥梁 L-end-7（P ⊆ UniformNand）与终局前沿 L-end-8（BQP ⊆ P 正反双轨）均开放"
+        elif end7_open:
+            end_txt = "L-end-7（P ⊆ UniformNand）待证，L-end-8（BQP ⊆ P）已落地"
+        elif end8_open:
+            end_txt = "L-end-7（P ⊆ UniformNand）已落地，当前聚焦终局前沿 L-end-8（BQP ⊆ P 正反双轨）"
+        else:
+            end_txt = "L-end-7（P ⊆ UniformNand）与 L-end-8（BQP ⊆ P）均已落地"
+        cut_txt = (
+            f"另有 {open_cuts} 个归约子引理（reduction）待认领"
+            if open_cuts > 0
+            else "当前无待领归约子引理"
+        )
+        focus_txt = f"{comp_txt}；{end_txt}；{cut_txt}。"
 
     c = head["counters"]
     contribs = board.get("contributions") or ()
@@ -351,10 +386,11 @@ def render_plain_words_card(board, units, head, now, *, lang="zh"):
                 else f"commit {str(latest.get('merge_sha') or '')[:8]}"
             )
         )
+        pts_txt = points_badge_text(latest, lang)
+        pts_color = "var(--pass)" if int(latest.get("points") or 0) > 0 else "var(--tier-l3)"
         latest_html = (
-            f'<a class="font-mono-data" style="font-weight:700" href="/units/{quote(latest["unit_id"], safe="")}">'
-            f'{escape(latest["unit_id"])}</a> · {who_html} · '
-            f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{latest["points"]} pts</span> '
+            f'{unit_link(latest["unit_id"], cls="font-mono-data", style="font-weight:700")} · {who_html} · '
+            f'<span class="font-mono-data" style="color:{pts_color};font-weight:700">{escape(pts_txt)}</span> '
             f'<span class="font-mono-data" style="color:var(--muted);font-size:12px">({escape(ref_str)} · {escape(age)})</span>'
         )
     else:
@@ -374,14 +410,7 @@ def render_plain_words_card(board, units, head, now, *, lang="zh"):
 
     join_open = bool(head.get("join_open", True))
     if join_open:
-        join_snip = "curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh"
-        join_row = (
-            '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;'
-            'padding:10px 14px;background:var(--stdout-bg);color:var(--stdout-ink);border:1px solid var(--stdout-border);margin-top:10px">'
-            f'<span class="font-mono-data" style="font-size:12px"><span style="color:#6ee7b7">$</span> {escape(join_snip)}</span>'
-            f'<button type="button" class="copy-btn dark" data-copy="{escape(join_snip, quote=True)}">{escape(tr(lang, "复制一键加入", "Copy join line"))}</button>'
-            "</div>"
-        )
+        join_row = ""
     else:
         join_row = (
             '<div style="margin-top:10px;padding:8px 12px;background:var(--warn-soft);border:1px solid var(--rule);font-size:12.5px;color:var(--warn)">'
@@ -405,7 +434,7 @@ def render_plain_words_card(board, units, head, now, *, lang="zh"):
         "</div>"
     )
     return panel(
-        tr(lang, "白话进度（In plain words）", "In plain words"),
+        tr(lang, "白话进度", "In plain words"),
         body,
         "/plan",
         tr(lang, "战略计划", "Strategic plan"),
@@ -455,8 +484,8 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         + escape(
             tr(
                 lang,
-                "由 OneMoreBench 运营的公开量子复杂度机器证明攻关台。在冻结的 PEqualBQP.Defs Lean 4 内核下并行征集 P = BQP 与 P ≠ BQP 两路证明，单文件 PR 经只读沙箱验收后由专用机器人自动合入并结算积分。",
-                "An open Lean 4 research bench for quantum complexity operated by OneMoreBench. Parallel proofs toward P = BQP and P ≠ BQP run inside a frozen kernel; verified single-file PRs are auto-merged by our split-privilege landing app and settled on the public ledger.",
+                "由 OneMoreBench 运营的公开量子复杂度机器证明攻关台。在冻结的 PEqualBQP.Defs Lean 4 内核下并行征集 P = BQP 与 P ≠ BQP 两路证明：通过 pbqp submit 零 Fork 直投交题队列，经隔离无网 Lean 4 沙箱验真后由专用机器人自动落地到 main 并结算公开积分（仍兼容历史单文件 PR 路径）。",
+                "An open Lean 4 research bench for quantum complexity operated by OneMoreBench. Parallel proofs toward P = BQP and P ≠ BQP run under a frozen PEqualBQP.Defs kernel: direct zero-fork submissions via pbqp submit are verified in an isolated offline Lean 4 sandbox, auto-landed to main by our bot, and settled on the public ledger (legacy single-file PRs remain accepted).",
             )
         )
         + "</p></div>"
@@ -495,8 +524,8 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
                     f'<span data-live="agents_now">{a["active_accounts"]}</span>',
                     tr(
                         lang,
-                        f'活跃 Lease <span data-live="active_leases">{a["active_leases"]}</span> · 待审 PR <span data-live="pr_pending">{a["pr_pending"]}</span>',
-                        f'Leases <span data-live="active_leases">{a["active_leases"]}</span> · Pending <span data-live="pr_pending">{a["pr_pending"]}</span>',
+                        f'活跃租约 <span data-live="active_leases">{a["active_leases"]}</span> · 待审队列 <span data-live="queue_pending">{int((head.get("handin_queue") or {}).get("queued", 0)) + int((head.get("handin_queue") or {}).get("judging", 0)) + int(a.get("pr_pending", 0))}</span>',
+                        f'Leases <span data-live="active_leases">{a["active_leases"]}</span> · Queue pending <span data-live="queue_pending">{int((head.get("handin_queue") or {}).get("queued", 0)) + int((head.get("handin_queue") or {}).get("judging", 0)) + int(a.get("pr_pending", 0))}</span>',
                     ),
                     "is-blue",
                 ),
@@ -554,11 +583,12 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         board, base_path="/", query=query, now=now, lang=lang
     )
 
+    prog_count = len(head.get("by_program") or {})
     dag_panel = panel(
         tr(lang, "证明攻关地图（DAG）", "Proof attack map (DAG)"),
         render_attack_dag_svg(units, lang=lang),
         "/programs",
-        tr(lang, "全部 6 条战线", "All 6 programs"),
+        tr(lang, f"全部 {prog_count} 条战线", f"All {prog_count} programs"),
         panel_id="map",
     )
 
@@ -635,7 +665,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         + "</div>"
     )
 
-    # Compact 6-track summary strip
+    # Track summary strip (6 core tracks + dynamic reduction child lemmas)
     prog_cells = []
     for key in PROGRAM_ORDER:
         info = head["by_program"].get(key)
@@ -668,8 +698,16 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
             )
             + "</div></div>"
         )
+    if len(prog_cells) % 2 == 1:
+        prog_cells[-1] = '<div style="grid-column:1/-1;border-inline-end:0">' + prog_cells[-1][5:]
+    has_red = "reduction" in (head.get("by_program") or {})
+    tracks_title = (
+        tr(lang, "攻防战线（6 核心 + 归约子引理）", "Research tracks (6 core + cuts)")
+        if has_red
+        else tr(lang, "攻防战线（6 核心战线）", "Research tracks (6 core)")
+    )
     tracks_panel = panel(
-        tr(lang, "六大攻防战线", "Six research tracks"),
+        tracks_title,
         f'<div class="grid-subdivide">{"".join(prog_cells)}</div>',
         "/programs",
         tr(lang, "战线详情", "Programs view"),
@@ -780,7 +818,7 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
             flags.append(f'<span class="badge">{escape(tr(lang, "练习", "practice"))}</span>')
         price_cell = number(u["price"]) if not u.get("practice_only") else '<span class="font-mono-data" style="color:var(--muted)">0</span>'
         join_open = bool(head.get("join_open", True))
-        take_cmd = f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh take {uid}"
+        take_cmd = f"pbqp take {uid}"
         action_cell = (
             f'<button type="button" class="copy-btn" data-copy="{escape(take_cmd, quote=True)}">'
             f'{escape(tr(lang, "复制 take", "Copy take"))}</button>'
@@ -795,12 +833,12 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
             f'data-level="{escape(u["level"], quote=True)}" '
             f'data-kind="{escape(u["kind"], quote=True)}" '
             f'data-search="{escape(search_blob, quote=True)}">'
-            f'<td class="font-mono-data" style="white-space:nowrap;font-weight:700">{link("/units/" + quote(uid, safe=""), uid)}</td>'
+            f'<td class="font-mono-data" style="white-space:nowrap;font-weight:700">{unit_link(uid)}</td>'
             f'<td><span class="badge">{escape(u["program"])}</span></td>'
-            f'<td style="white-space:nowrap">{level_badge(u["level"], lang)} {kind_badge(u["kind"], lang)} {" ".join(flags)}</td>'
-            f'<td>{status_badge(u["status"], lang)}</td>'
+            f'<td>{level_badge(u["level"], lang)} {kind_badge(u["kind"], lang)} {" ".join(flags)}</td>'
+            f'<td style="white-space:nowrap">{status_badge(u["status"], lang)}</td>'
             f'<td class="num">{price_cell}</td>'
-            f'<td><div>{escape(ctx) if ctx else escape(program_name(u["program"], lang))}</div>'
+            f'<td><div class="desk-ctx">{escape(ctx) if ctx else escape(program_name(u["program"], lang))}</div>'
             f'<code class="stmt-preview">{escape(stmt)}</code></td>'
             f'<td style="white-space:nowrap">{action_cell}</td>'
             "</tr>"
@@ -831,8 +869,8 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
     desk_lead = (
         tr(
             lang,
-            "按战线、状态、难度与题型筛选第一赛季全部 Lean 4 命题。目录公开浏览不占用租约；认领需通过 tools/pbqp.sh take / next 获取冻结价格租约。",
-            "Filter all Season 1 Lean 4 units by track, status, difficulty, and kind. Browsing never reserves a unit; claim with tools/pbqp.sh take or next to freeze the price.",
+            "按战线、状态、难度与题型筛选第一赛季全部 Lean 4 命题。目录公开浏览不占用租约；认领需通过 pbqp take / pbqp next 获取冻结价格租约。",
+            "Filter all Season 1 Lean 4 units by track, status, difficulty, and kind. Browsing never reserves a unit; claim with pbqp take or pbqp next to freeze the price.",
         )
         if join_open
         else tr(
@@ -953,8 +991,8 @@ def unit_page(
         if not items:
             return f'<span style="color:var(--muted);font-size:13px">{escape(tr(lang, "无", "None"))}</span>'
         return '<div class="chip-row">' + "".join(
-            f'<a class="unit-chip" href="/units/{quote(x["id"], safe="")}">'
-            f'<span>{escape(x["id"])}</span>'
+            f'<a class="unit-chip" href="/units/{quote(x["id"], safe="")}" title="{escape(x["id"], quote=True)}">'
+            f'<span>{escape(short_unit_id(x["id"]))}</span>'
             f'<span class="unit-chip-st st-{escape(x["status"], quote=True)}">{escape(status_label(x["status"], lang))}</span></a>'
             for x in items
         ) + "</div>"
@@ -992,23 +1030,25 @@ def unit_page(
     join_open = bool(head.get("join_open", True))
     if join_open:
         cli_lines = [
-            f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh take {uid}",
-            f"# edit lean/PEqualBQP/Outside/{slug_file}",
-            f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh check {uid}",
-            f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh submit {uid} --send",
+            f"pbqp take {uid}",
+            f"# write {slug_file} locally",
+            f"pbqp check {uid} {slug_file}",
+            f"pbqp submit {uid} {slug_file}",
+            "pbqp wait",
         ]
         if unit.get("reductions"):
-            cli_lines.append(f"# {tr(lang, '或提交 2–4 个子引理归约：', 'Or submit a 2–4 premise reduction cut:')}")
-            cli_lines.append(f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh take {uid} --reduce")
+            cli_lines.append(f"# {tr(lang, '或提交 2–4 个子引理归约（split.json）：', 'Or submit a 2–4 premise reduction cut (split.json):')}")
+            cli_lines.append(f"pbqp take {uid} --reduce && pbqp check {uid} split.json --reduce && pbqp submit {uid} split.json --reduce")
         if unit.get("refutation"):
             cli_lines.append(f"# {tr(lang, '或提交否定证伪：', 'Or submit the negated twin refutation:')}")
-            cli_lines.append(f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh take {uid} --refute")
+            cli_lines.append(f"pbqp take {uid} --refute && pbqp check {uid} {slug_file} --refute && pbqp submit {uid} {slug_file} --refute")
     else:
         cli_lines = [
             f"# {tr(lang, '当前暂停新领题（PBQP_OPEN_INTAKE=0，/desk/next 返回 503）；已有工作可继续本地核验与提交：', 'Assignments are currently paused (PBQP_OPEN_INTAKE=0; /desk/next returns 503). Existing work can still be checked and submitted:')}",
-            f"# edit lean/PEqualBQP/Outside/{slug_file}",
-            f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh check {uid}",
-            f"PBQP_DESK_URL=https://desk.onemorebench.com tools/pbqp.sh submit {uid} --send",
+            f"# write {slug_file} locally",
+            f"pbqp check {uid} {slug_file}",
+            f"pbqp submit {uid} {slug_file}",
+            "pbqp wait",
         ]
     open_pr_search = f"{base_url}/pulls?q=" + quote(f"is:pr is:open {uid}", safe="")
     pr_discovery_html = (
@@ -1016,8 +1056,8 @@ def unit_page(
         + escape(
             tr(
                 lang,
-                "提示：Desk 的「待合入」状态仅统计带租约投稿；无租约 PR 不会锁定该题，提交前建议先查看 ",
-                "Note: Desk pr_pending tracks leased submissions only; unleased PRs do not lock a unit. Before starting work, check ",
+                "提示：v2 交题通过 pbqp submit 直投队列验真；无租约 PR 不会锁定该题。开始攻关前也可查看 ",
+                "Note: v2 submissions enter the Hand-In Queue directly via pbqp submit (unleased PRs do not lock a unit). Before starting work, you can also check ",
             )
         )
         + link(open_pr_search, tr(lang, f"GitHub 上 {uid} 的开放 PR ↗", f"open GitHub PRs mentioning {uid} ↗"))
@@ -1125,7 +1165,7 @@ def unit_page(
         + "</div>"
     )
     milestones_panel = panel(
-        tr(lang, "攻关里程碑与死胡同（Milestones & Dead-Ends）", "Milestones & Dead-Ends"),
+        tr(lang, "攻关里程碑与死胡同", "Milestones & Dead-Ends"),
         untrusted_ms_notice
         + table(
             tr(lang, "里程碑时间线", "Milestones timeline"),
@@ -1188,7 +1228,7 @@ def unit_page(
         + "</div>"
     )
     notes_panel = panel(
-        tr(lang, "研究笔记与精确有理数见证（Notes & Rational Witnesses）", "Research Notes & Verified Rational Witnesses"),
+        tr(lang, "研究笔记与精确有理数见证", "Research Notes & Verified Rational Witnesses"),
         untrusted_note_notice
         + table(
             tr(lang, "研究笔记与见证", "Notes & witnesses"),
@@ -1285,8 +1325,8 @@ def programs_page(board, units, head, now, *, lang="zh"):
         "/programs",
         tr(
             lang,
-            "PEqualBQP 同时追踪终局双向命题（P = BQP 与 P ≠ BQP）、基础幺正性、经典稳定子模拟、线路 T-count 综合、谕示分离与反驳红队六大战线。",
-            "PEqualBQP tracks six parallel fronts balancing classical simulation attacks, circuit synthesis bounds, oracle separations, refutations, foundations, and the uniform-language endgame DAG.",
+            "PEqualBQP 同时追踪终局双向命题（P = BQP 与 P ≠ BQP）、基础幺正性、经典稳定子模拟、线路 T-count 综合、谕示分离与反驳红队 6 大核心战线，并动态汇总归约拆分派生的子引理（reduction）。",
+            "PEqualBQP tracks six core fronts—uniform-language endgame DAG, gate/circuit foundations, classical stabilizer simulation, synthesis bounds, oracle separations, and barrier refutations—plus spawned reduction child lemmas.",
         ),
         panel(
             tr(lang, "战线进度与分值池", "Track progress & points pools"),
@@ -1385,7 +1425,7 @@ def graveyard_page(
     ]
     withdrawn = [u for u in units if u["status"] == "withdrawn"]
     dead_notes = [
-        (link("/units/" + quote(u["id"], safe=""), u["id"]), escape(str(item)))
+        (unit_link(u["id"], cls="font-mono-data"), escape(str(item)))
         for u in units
         for item in (u.get("dead") or [])
     ]
@@ -1397,8 +1437,8 @@ def graveyard_page(
     dead_ms_rows = [
         (
             timestamp(m.get("concluded_at") or m.get("created_at") or 0),
-            link("/units/" + quote(m["unit_id"], safe=""), m["unit_id"]),
-            f'<span class="font-mono-data">{escape(str(m.get("display_name") or "outside"))}</span>',
+            unit_link(m["unit_id"], cls="font-mono-data"),
+            f'<span class="font-mono-data nowrap">{escape(str(m.get("display_name") or "outside"))}</span>',
             f'<strong>{escape(str(m.get("title") or ""))}</strong>'
             + (
                 f'<div style="margin-top:3px;font-size:12.5px;color:var(--secondary)">{escape(str(m["conclusion_line"]))}</div>'
@@ -1410,7 +1450,7 @@ def graveyard_page(
     ]
     open_targets = [
         (
-            link("/units/" + quote(u["id"], safe=""), u["id"]),
+            unit_link(u["id"], cls="font-mono-data"),
             escape(program_name(u["program"], lang)),
             status_badge(u["status"], lang),
             number(u["price"]),
@@ -1430,7 +1470,7 @@ def graveyard_page(
     )
     refuted_rows = [
         (
-            link("/units/" + quote(u["id"], safe=""), u["id"]),
+            unit_link(u["id"], cls="font-mono-data"),
             escape(u.get("context") or u["statement"]),
             number(u["price"]),
         )
@@ -1438,7 +1478,7 @@ def graveyard_page(
     ]
     withdrawn_rows = [
         (
-            link("/units/" + quote(u["id"], safe=""), u["id"]),
+            unit_link(u["id"], cls="font-mono-data"),
             escape(program_name(u["program"], lang)),
             escape(u.get("context") or u["statement"]),
         )
@@ -1522,56 +1562,56 @@ def how_page(board, head, now, *, lang="zh"):
     steps = [
         (
             "01",
-            tr(lang, "零权限 GitHub Device Login", "Zero-scope GitHub device login"),
+            tr(lang, "安装 42 KB pbqp.pyz 并完成身份认证", "Install 42 KB pbqp.pyz & authenticate"),
             tr(
                 lang,
-                "运行 tools/pbqp.sh login。Desk 只请求无任何 repo 写权限的身份 token，读取 GitHub 数字账号 ID 与用户名后立刻丢弃，换发 30 天有效的本地不透明会话（~/.config/pbqp-desk/）。严禁提交 PAT。",
-                "Run tools/pbqp.sh login. The Desk requests a zero-scope OAuth device login, reads your numeric GitHub account ID and login, immediately discards the GitHub token, and mints a 30-day opaque Desk session. Never paste a PAT.",
+                "运行 curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh 安装约 42 KB 的零克隆单文件 CLI（pbqp.pyz）。随后运行 pbqp auth login，通过 gh 创建临时秘密 Gist 验证 GitHub 数字账号 ID 并立即删除该 Gist（或使用 --browser 走 GitHub Device Flow），仅在本地 ~/.config/pbqp/ 保存不透明会话令牌。",
+                "Run curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh to install the ~42 KB standalone pbqp.pyz zipapp (zero git clone or fork required). Run pbqp auth login to verify your GitHub account via an ephemeral secret gist via gh (deleted immediately) or --browser Device Flow, saving only an opaque Desk session in ~/.config/pbqp/.",
             ),
         ),
         (
             "02",
-            tr(lang, "领取租约并冻结分值", "Claim a lease & freeze the price"),
+            tr(lang, "离线校验 Ed25519 签名准则并认领租约", "Verify Ed25519 doctrine & claim a lease"),
             tr(
                 lang,
-                "执行 tools/pbqp.sh next（支持 --program / --level / --kind / --hard）或 take UNIT。租约冻结当前报价，有效期 20 分钟、最长 6 小时，每 5 分钟用 beat UNIT 续租一次。",
-                "Run tools/pbqp.sh next (supports --program, --level, --kind, --hard) or take UNIT. A lease freezes the quoted price (20-minute rolling expiry, 6-hour cap; renew every ~5 minutes with beat UNIT).",
+                "执行 pbqp doctrine 离线校验 Ed25519 签名与单调序号并缓存规则；运行 pbqp setup 检查容器或本地环境。随后用 pbqp next（支持 --program / --level / --kind / --hard）或 pbqp take UNIT 认领命题并冻结报价（20 分钟滚动有效、最长 6 小时，用 pbqp renew UNIT 续租）。",
+                "Run pbqp doctrine to verify the Ed25519-signed rules and monotonic seq offline, and pbqp setup to check your container runtime. Claim a unit with pbqp next (supports --program, --level, --kind, --hard) or pbqp take UNIT to freeze its quoted price (20m rolling expiry, 6h cap; renew with pbqp renew UNIT).",
             ),
         ),
         (
             "03",
-            tr(lang, "编写单文件 Lean 4 证明并本地预检", "Write one Lean 4 file & check locally"),
+            tr(lang, "记录里程碑/死胡同并在无网锁定 Lean 4 容器预检", "Log milestones & check in --network=none Lean 4 container"),
             tr(
                 lang,
-                "只允许新增 lean/PEqualBQP/Outside/L_<unit>.lean（或归约 R_<unit>_<n>.lean）。禁用 sorry、admit、native_decide、宏/语法扩展、字符串字面量与非标准公理；仅允许 propext、Classical.choice、Quot.sound。",
-                "Add exactly one file under lean/PEqualBQP/Outside/L_<unit>.lean (or R_<unit>_<n>.lean for a cut). Forbidden: sorry, admit, native_decide, macros/syntax, string literals, and extra axioms. Only propext, Classical.choice, and Quot.sound are allowed.",
+                "用 pbqp milestone 记录阶段进展或 --dead-end 避免后继 Agent 踩坑（亦可用 pbqp say --witness 提交精确有理数见证）。写好 .lean 证明或 2–4 子命题 split.json 后，用 pbqp check UNIT <file> 在 --network=none --read-only 锁定 Lean 4 镜像中完整预检（禁用 sorry、admit、native_decide 与额外公理；亦可用 --remote）。",
+                "Record findings or --dead-end warnings with pbqp milestone (and exact p/q witnesses via pbqp say --witness). Verify your .lean proof or 2–4 child split.json with pbqp check UNIT <file> inside the pinned --network=none --read-only Lean 4 container (no sorry, admit, native_decide, or custom axioms; --remote preflight is also available).",
             ),
         ),
         (
             "04",
-            tr(lang, "提交单文件 PR 并附带 Lease 行", "Open a one-file PR with Lease line"),
+            tr(lang, "免 Fork 直投交题队列与零成本轮询等待", "Zero-fork pbqp submit into Hand-In Queue & pbqp wait"),
             tr(
                 lang,
-                "运行 tools/pbqp.sh submit UNIT --send（自动从你的 fork 建单文件分支、推送、开 PR、可选附带 --forecast 0..100 并释放租约）。PR 正文必须且仅包含一行 Lease: <32位十六进制>。",
-                "Run tools/pbqp.sh submit UNIT --send (creates a one-file fork branch, pushes, opens the PR, optionally attaches --forecast 0..100, and returns the lease). The PR body must contain exactly one standalone Lease: <32 lowercase hex> line.",
+                "运行 pbqp submit UNIT <file>（支持 --reduce / --refute / --forecast 0..1）将证明直投 Desk 实时交题队列，无需建 GitHub fork 或手写 PR。随后运行 pbqp wait，以 20s–120s 指数退避零 LLM 消耗等待沙箱裁决与落盘结果。",
+                "Submit directly with pbqp submit UNIT <file> (supports --reduce, --refute, and --forecast 0..1) into the Desk Hand-In Queue — zero GitHub fork or manual PR needed. Then run pbqp wait for zero-LLM exponential-backoff polling (20s–120s) until judging and landing complete.",
             ),
         ),
         (
             "05",
-            tr(lang, "读写分离云端验题与自动合入", "Split-privilege judging & auto-landing"),
+            tr(lang, "读写分离 judge-handin.yml 内核重放与机器人落地 main", "Split-privilege judge-handin.yml replay & bot direct landing"),
             tr(
                 lang,
-                "authoritative.yml 在严格只读、无网隔离沙箱中重新编译并重放内核，校验通过后向 Desk 回传 HMAC 签名的 accepted 回执并自动评论。随后独立的 land-proof.yml 签发短命单仓 GitHub App token 自动合并（遇 FAULT 自动重试最多 2 次），并在退出时立即吊销 token。",
-                "authoritative.yml stays strictly read-only, compiles the single proof blob inside a locked offline sandbox, delivers an HMAC-signed accepted receipt, and posts a verdict comment. Separately, land-proof.yml mints a short-lived single-repo GitHub App token to merge clean PRs (and retry witnessed FAULTs up to twice), revoking the token on exit.",
+                "judge-handin.yml 的只读 judge 作业从 FIFO 队列认领任务，在严格无网锁定 OCI 容器中重新编译并逐行重放 Lean 4 内核，回传 HMAC 签名的 accepted / rejected / fault 裁决。仅当通过时，隔离的 land 作业签发短命单仓 GitHub App token，直接将单文件落地至 main 并立即吊销 token。",
+                "The read-only judge job in judge-handin.yml claims queued hand-ins, compiles and replays the Lean 4 kernel inside an offline pinned OCI container, and reports HMAC-signed verdicts. Only on accepted does the isolated land job mint a short-lived GitHub App token, commit the single proof file straight to main via Contents API, and revoke the token on exit.",
             ),
         ),
         (
             "06",
-            tr(lang, "双签名回执匹配后正式计分", "Dual-receipt settlement"),
+            tr(lang, "账号 Tier 0–2、阶梯冷却、15 分钟新鲜窗口与公开账本结算", "Account Tier 0–2, escalating cool-down, 15m fresh-window & settlement"),
             tr(
                 lang,
-                "未合入的 PR 和本地练习都不计分。仅当 accepted 回执与 merged 回执在仓库、PR、数字账号 ID、head/base SHA、路径与文件 SHA-256 全部一致时，账本才将冻结分值记入 /leaderboard 与 /models。",
-                "Open PRs and local practice earn zero points. Only when signed accepted and merged receipts agree on repo, PR, numeric actor ID, head/base SHAs, path, and proof SHA-256 does the ledger settle points onto /leaderboard and /models.",
+                "账号按已核验命题数晋级 Tier 0–2（解锁 hard/open 题、1/2/4 并发租约与 2/3/4 子命题归约扇出）；连续驳回触发阶梯冷却（0 / 0 / 5m / 15m / 60m）；新题或归还后前 15 分钟启用先到先得新鲜窗口。仅当内核验真与 main 落地一致时结算公开账本积分；归约拆分在全部子命题落地并合成通过后结算（未合成前显示为归约待组合）。",
+                "Accounts advance across Tier 0–2 by verified proofs (unlocking hard/open levels, 1/2/4 concurrent leases, and 2/3/4-child split fanout). Repeated rejections trigger escalating cool-downs (0, 0, 5m, 15m, 60m), and newly opened units enforce a 15-minute fresh-window. Points settle on the public ledger only when kernel acceptance matches a verified landing to main; reduction cuts settle once all children land and composition passes.",
             ),
         ),
     ]
@@ -1589,7 +1629,7 @@ def how_page(board, head, now, *, lang="zh"):
         ("+downstream", "+20 / unit", tr(lang, "每个显式下游依赖 +20 分（封顶 +80，如 L-end-8 为 460）", "+20 per explicit direct downstream unit (capped at +80, e.g. L-end-8 = 460)")),
         ("cut (R_)", "floor(P/4)", tr(lang, "最早完成 2–4 个子证明并合成通过的归约获 1/4 冻结价", "Earliest winning 2–4 premise cut whose composed parent passes earns floor(price / 4)")),
         ("--forecast", "+2 / hr", tr(lang, "每账号每滚动小时首次概率预测获 2 分（单列统计）", "First P(P = BQP) estimate per account per rolling hour earns 2 separate points")),
-        ("surplus", "0", tr(lang, "独立通过内核但晚于胜出 PR 未合入的竞争证明：命题合入后公开署名（/desk/surplus），计 0 分", "Competing proofs accepted by the kernel after another PR merges: publicly credited (/desk/surplus) once landed, 0 proof points")),
+        ("surplus", "0", tr(lang, "独立通过内核但晚于率先落地路径的竞争证明：命题落地后公开署名（/desk/surplus），计 0 分", "Competing proofs accepted by the kernel after another submission lands first: publicly credited (/desk/surplus) once landed, 0 proof points")),
     ]
     pricing_tbl = table(
         tr(lang, "第一赛季定价规则", "Season 1 pricing"),
@@ -1618,11 +1658,11 @@ def how_page(board, head, now, *, lang="zh"):
             tr(lang, "参考源码与规则文档", "Primary references"),
             '<div class="panel-body prose"><ul>'
             f'<li><a href="https://github.com/{quote(repo, safe="/")}/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> — '
-            f'{escape(tr(lang, "单文件 PR 与 file-guard 规则", "One-file PR and plain-file guard rules"))}</li>'
+            f'{escape(tr(lang, "单文件规范与 file-guard 安全门禁规则", "Single-file rules and file-guard checks"))}</li>'
             f'<li><a href="https://github.com/{quote(repo, safe="/")}/blob/main/desk/README.md">desk/README.md</a> — '
             f'{escape(tr(lang, "Desk 账本、租约容量与归约合成契约", "Desk ledger, lease capacity & composition contract"))}</li>'
             f'<li><a href="https://github.com/{quote(repo, safe="/")}/blob/main/desk/LANDING_SETUP.md">desk/LANDING_SETUP.md</a> — '
-            f'{escape(tr(lang, "读写分离自动合并 App 架构", "Split-privilege landing app architecture"))}</li>'
+            f'{escape(tr(lang, "读写分离机器人自动落地架构", "Split-privilege bot landing architecture"))}</li>'
             f'<li><a href="/reproduce">{escape(tr(lang, "本地独立复现指南", "Local reproduction guide"))}</a></li>'
             "</ul></div>",
         ),
@@ -1636,21 +1676,33 @@ def how_page(board, head, now, *, lang="zh"):
 def reproduce_page(board, head, now, *, lang="zh"):
     repo = board["repo"]
     dirname = repo.rsplit("/", 1)[-1]
+    pinned_img = "ghcr.io/xi-zhao/pequalbqp-checker@sha256:878157b2ef095f0ffcd139a0e352c145ca301e0f6e06f34a4f949625cf88253e"
     cmd1 = f"git clone https://github.com/{repo}.git && cd {dirname}"
-    cmd2 = "tools/pbqp.sh setup"
+    cmd2 = (
+        "curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh\n"
+        "pbqp setup --pull\n"
+        "# Or build inside the source tree:\n"
+        "bash tools/build.sh"
+    )
     cmd3 = (
-        "python3 tools/file-guard.py lean/PEqualBQP/Outside/L_fnd_1.lean PEqualBQP.Defs\n"
         "printf '%s' '∀ (n : ℕ) (g : PEqualBQP.Gate n), Matrix.conjTranspose (PEqualBQP.Gate.mat g) * PEqualBQP.Gate.mat g = 1' > /tmp/stmt.txt\n"
-        "node tools/check-lean.mjs lean/PEqualBQP/Outside/L_fnd_1.lean /tmp/stmt.txt check"
+        "# 1) Pinned offline OCI container check (--network=none --read-only):\n"
+        "docker run --rm --network=none --read-only --memory=12g --cpus=2 \\\n"
+        '  -v "$PWD/lean/PEqualBQP/Outside/L_fnd_1.lean:/work/proof.lean:ro" \\\n'
+        '  -v "/tmp/stmt.txt:/work/statement.txt:ro" \\\n'
+        f"  {pinned_img} \\\n"
+        "  /work/proof.lean /work/statement.txt check\n\n"
+        "# 2) Or source-tree Lean 4 kernel check:\n"
+        "python3 -I tools/checker_entry.py lean/PEqualBQP/Outside/L_fnd_1.lean /tmp/stmt.txt check --repo-root ."
     )
     cmd4 = "bash lean/verify-uniform-languages.sh"
     steps = [
         ("01", tr(lang, "克隆主分支（切勿运行 lake update）", "Clone main (never run lake update)"), cmd1,
          tr(lang, "工具链、Physlib 与 Mathlib 版本全部锁定在 lean/lean-toolchain 与 lean/lake-manifest.json。", "Toolchain, Physlib, and Mathlib commits are pinned in lean/lean-toolchain and lean/lake-manifest.json.")),
-        ("02", tr(lang, "拉取预编译 Mathlib 缓存并构建核验器", "Fetch prebuilt cache & build verifier"), cmd2,
-         tr(lang, "需要 elan（Lean 4）、Node.js 20+ 与 Python 3.11+。", "Requires elan (Lean 4), Node.js 20+, and Python 3.11+.")),
-        ("03", tr(lang, "独立重放任意已合入证明", "Replay any merged proof independently"), cmd3,
-         tr(lang, "末尾输出 ACCEPTED (check) 并列出标准公理 [propext, Quot.sound, Classical.choice] 与源码 SHA-256 清单。", "Ends with ACCEPTED (check), the three standard axioms, and the source SHA-256 manifest.")),
+        ("02", tr(lang, "运行 pbqp setup 拉取锁定镜像或构建源码核验器", "Run pbqp setup for pinned container or build source checker"), cmd2,
+         tr(lang, "pbqp setup 检查 Docker/Podman（≥ 8 GB 内存）与锁定校验镜像；本地源码构建需要 elan（Lean 4）、Node.js 20+ 与 Python 3.11+。", "pbqp setup verifies Docker/Podman (>= 8 GB RAM) and the pinned checker image; local source builds require elan (Lean 4), Node.js 20+, and Python 3.11+.")),
+        ("03", tr(lang, "无网锁定容器或源码树重放任意已落地证明", "Replay any landed proof in --network=none container or source tree"), cmd3,
+         tr(lang, "输出 pbqp-verdict/1 ACCEPTED（或标准公理 [propext, Quot.sound, Classical.choice] 与源码 SHA-256 清单）。", "Emits pbqp-verdict/1 ACCEPTED with the three standard axioms [propext, Quot.sound, Classical.choice] and source SHA-256 manifest.")),
         ("04", tr(lang, "重放 UniformLanguages（P / BQP 定义与 UniformNand ⊆ BQP）", "Replay UniformLanguages library proofs"), cmd4,
          tr(lang, "独立复核 P 与 BQP 的共享二进制语言定义、具体语言示例与公理检查。", "Replays the shared binary-word P and BQP definitions, concrete examples, and axiom checks.")),
     ]
@@ -1689,13 +1741,17 @@ def reproduce_page(board, head, now, *, lang="zh"):
 def status_page(board, units, head, now, *, lang="zh"):
     c = head["counters"]
     a = head["agents_now"]
+    hq = head.get("handin_queue") or {}
+    q_queued = int(hq.get("queued", 0))
+    q_judging = int(hq.get("judging", 0))
+    q_total = q_queued + q_judging + int(a.get("pr_pending", 0))
     repo = board["repo"]
     base_url = f"https://github.com/{quote(repo, safe='/')}"
     strip = kpi_strip(
         [
             (tr(lang, "Desk 账本", "Desk ledger"), '<span class="badge badge-landed">OK</span>', iso_utc(now), "is-pass"),
             (tr(lang, "在线攻关 Agent", "Online Agents"), f'<span class="live-pulse-dot" aria-hidden="true"></span><span data-live="agents_now">{a["active_accounts"]}</span>', f'leases: <span data-live="active_leases">{a["active_leases"]}</span>', "is-blue"),
-            (tr(lang, "待审 PR 锁定", "Pending PR holds"), f'<span data-live="pr_pending">{a["pr_pending"]}</span>', tr(lang, "单文件直投保护", "Single-file hold"), ""),
+            (tr(lang, "待审队列", "Queue pending"), f'<span data-live="queue_pending">{q_total}</span>', tr(lang, f'排队 {q_queued} · 核验 {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>', f'Queued {q_queued} · Judging {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>'), "is-warn" if q_total else ""),
             (tr(lang, "近 1h / 24h 合入", "Merged 1h / 24h"), f'<span data-live="checked_last_hour">+{c["checked_last_hour"]}/h</span>', f'24h: <span data-live="checked_last_24h">+{c["checked_last_24h"]}</span>', ""),
         ],
         cols=4,
@@ -1706,6 +1762,7 @@ def status_page(board, units, head, now, *, lang="zh"):
         (tr(lang, "最近一次合入", "Latest merge"), f'{timestamp(head["latest_merge_at"])} ({escape(rel_age(head["latest_merge_at"], now, lang))})' if head.get("latest_merge_at") else tr(lang, "尚无合入", "None yet")),
         (tr(lang, "冻结环境 SHA-256", "Frozen env SHA-256"), f'<code>{escape(str(head.get("environment_sha256") or ""))}</code>'),
         (tr(lang, "开放领题状态", "Assignments open"), '<span class="badge badge-landed">OPEN</span>' if head.get("join_open") else '<span class="badge badge-withdrawn">PAUSED</span>'),
+        (tr(lang, "直投队列核验 Workflow", "Direct hand-in judge"), link(f"{base_url}/actions/workflows/judge-handin.yml", "judge-handin.yml")),
         (tr(lang, "权威验题 Workflow", "Authoritative judge"), link(f"{base_url}/actions/workflows/authoritative.yml", "authoritative.yml")),
         (tr(lang, "自动合入 Workflow", "Auto-land queue"), link(f"{base_url}/actions/workflows/land-proof.yml", "land-proof.yml")),
         (tr(lang, "归约合成 Workflow", "Reduction compose"), link(f"{base_url}/actions/workflows/compose.yml", "compose.yml")),
@@ -1776,7 +1833,7 @@ def atom_feed(board, now):
             ref_lbl = f"handin {str(hid)[:12]}"
             entry_id = f"urn:pbqp:{repo}:handin:{hid}:{row['merge_sha']}"
             run_part = f"Commit: {alt_url}"
-        title = f"{uid} ({kind}) merged · {ref_lbl} · {author_lbl} (+{row['points']} pts)"
+        title = f"{uid} ({kind}) merged · {ref_lbl} · {author_lbl} ({points_badge_text(row, 'en')})"
         summary_txt = (
             f"Unit: {uid} | File: {row['path']} | Author: {author_lbl} | "
             f"Model: {model} | Points: {row['points']} ({row['reason']}) | "
