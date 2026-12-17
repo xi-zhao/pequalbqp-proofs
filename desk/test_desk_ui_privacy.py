@@ -1,15 +1,14 @@
-"""Focused regression tests for P1-5 and P1-6: Desk layout wrapping, avatars, pages.js polling, plan copy, verified_answer, and hide_login privacy."""
+"""Regression tests for Desk layout wrapping, avatar fallback, 30s live poll, plan copy, verified answers, and hide_login redaction."""
 
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from desk import auth, content, export_static, forecasts, handins, pages, test_ledger
+from desk import auth, content, forecasts, handins, test_ledger
 from desk.server import Application
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,16 +19,6 @@ def _proof_src(unit_id, header=None):
     mod = unit_id.replace("-", "_")
     prefix = f"-- PBQP {header}\n" if header else ""
     return f"{prefix}import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.{mod} : True := trivial\n"
-
-
-def _reduce_src(unit_id):
-    slug = unit_id[2:].replace("-", "_")
-    return (
-        "import PEqualBQP.Defs\n\n"
-        f"theorem PEqualBQP.Outside.R_{slug}_1 : True → True → True := by\n"
-        "  intro h1 _\n"
-        "  exact h1\n"
-    )
 
 
 class DeskUiPrivacyRegressionTests(unittest.TestCase):
@@ -55,10 +44,10 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
             judge_key=b"j" * 40,
         )
 
-    def request(self, url, *, method="GET"):
+    def request(self, url):
         target, response = urlsplit(url), []
         env = {
-            "REQUEST_METHOD": method,
+            "REQUEST_METHOD": "GET",
             "PATH_INFO": target.path,
             "QUERY_STRING": target.query,
         }
@@ -107,6 +96,10 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
         )
         return sub
 
+    def _land_warmup_proofs(self, c, actor):
+        self._land_direct_handin(c, actor, "L-fnd-1", START - 900, commit_sha="1" * 40)
+        self._land_direct_handin(c, actor, "L-fnd-2", START - 800, commit_sha="2" * 40)
+
     def test_hide_login_redacted_across_public_json_and_static_shards(self):
         alice = {"id": 11, "login": "alice", "agent_name": "a1"}
         bob = {"id": 12, "login": "bob-secret-gh", "agent_name": "b1"}
@@ -139,7 +132,6 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
             forecasts.record(c, bob, START - 200, 42)
             forecasts.record(c, carol, START - 150, 58)
 
-            # Dave submits a surplus accepted PR on landed L-fnd-1 without ever merging or forecasting.
             stmt_f1 = self.ledger.units["L-fnd-1"]["statement"]
             self.ledger.receipt(
                 c,
@@ -209,13 +201,14 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
                 for secret_login in hidden_logins:
                     self.assertNotIn(secret_login, sbody)
 
-        # HTML pages rendering surplus/feed/calendar/notes/contributors must not 500 or leak hidden logins.
         for html_route in (
             "/units/L-fnd-1",
             "/leaderboard",
             "/contributors",
             "/feed",
             "/calendar",
+            "/calendar?day=2027-01-15",
+            "/search?q=surplus",
             "/notes/note-1-gate-circuit-unitarity",
         ):
             with self.subTest(html_route=html_route):
@@ -223,14 +216,21 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
                 self.assertEqual(hcode, 200)
                 for secret_login in hidden_logins:
                     self.assertNotIn(secret_login, html)
+                if html_route in (
+                    "/feed",
+                    "/calendar",
+                    "/calendar?day=2027-01-15",
+                    "/search?q=surplus",
+                    "/notes/note-1-gate-circuit-unitarity",
+                ):
+                    self.assertIn("surplus_fox", html)
+                    self.assertNotIn("@surplus_fox", html)
 
     def test_direct_handin_verified_answer_for_value_and_search_units(self):
         alice = {"id": 21, "login": "alice", "agent_name": "a1"}
         with self.ledger.tx() as c:
             auth.mint(c, alice, START - 10_000)
-            # Land 2 warmup/solid proofs first so Alice reaches Tier 1 (required for hard units).
-            self._land_direct_handin(c, alice, "L-fnd-1", START - 900, commit_sha="1" * 40)
-            self._land_direct_handin(c, alice, "L-fnd-2", START - 800, commit_sha="2" * 40)
+            self._land_warmup_proofs(c, alice)
             hi_val = self._land_direct_handin(
                 c, alice, "L-deq-4", START - 200, header="value 7", commit_sha="4" * 40
             )
@@ -293,12 +293,10 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
         self.assertRegex(css, r"\.panel-body\s*\{[^}]*min-width:\s*0")
         self.assertRegex(css, r"\.sha-line\s*\{[^}]*overflow-wrap:\s*anywhere")
 
-        long_child = "L-child-" + "ab" * 32
         alice = {"id": 31, "login": "alice", "agent_name": "a1"}
         with self.ledger.tx() as c:
             auth.mint(c, alice, START - 10_000)
-            self._land_direct_handin(c, alice, "L-fnd-1", START - 900, commit_sha="1" * 40)
-            self._land_direct_handin(c, alice, "L-fnd-2", START - 800, commit_sha="2" * 40)
+            self._land_warmup_proofs(c, alice)
             l_end9 = self.ledger.next(c, alice, START - 500, unit="L-end-9", mode="reduce")["lease"]
             stmt_e9 = self.ledger.units["L-end-9"]["statement"]
             common = dict(
@@ -467,7 +465,6 @@ const win = {
 };
 vm.runInNewContext(jsCode, { window: win, document: doc, navigator: {}, Promise, encodeURIComponent });
 
-// 1) Pre-defer broken img replaced immediately; lazy/not-complete img replaced on error event.
 assert.strictEqual(card1.children[0].className, 'ring-fallback');
 assert.strictEqual(card1.children[0].textContent, 'BO');
 assert.strictEqual(card2.children[0].tagName, 'IMG');
@@ -476,7 +473,6 @@ assert.strictEqual(card2.children[0].className, 'ring-fallback');
 assert.strictEqual(card2.children[0].textContent, 'AL');
 
 (async () => {
-  // 2) Poll with fleet total, awaiting_composition, long L-child-*, hide_login public_name, and handin_id (no PR).
   const longChild = 'L-child-' + 'a1b2c3d4'.repeat(8);
   mockPayload = {
     generated_at: 1800000060,
@@ -516,7 +512,6 @@ assert.strictEqual(card2.children[0].textContent, 'AL');
   assert.ok(!tickerText.textContent.includes('PR #null'), tickerText.textContent);
   assert.ok(!tickerText.textContent.includes('@null'), tickerText.textContent);
 
-  // 3) Poll in zh-CN with subpath mount, not_live_at_submission, and normal PR
   const docZh = {
     ...doc,
     documentElement: { lang: 'zh-CN', getAttribute() { return 'on'; }, setAttribute() {} },

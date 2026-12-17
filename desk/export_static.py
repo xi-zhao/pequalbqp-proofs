@@ -41,32 +41,117 @@ def _store(objects, stem, payload):
     return rel
 
 
-def paper_credits(note, board, surplus=()):
-    """Delegate to content.paper_credits while tolerating direct handins where pr is None."""
-    contribs = board.get("contributions") or ()
-    if not any(r.get("pr") is None for r in contribs):
-        return content.paper_credits(note, board, surplus)
-    sanitized_board = {
-        **board,
-        "contributions": [
-            {**r, "pr": -1} if r.get("pr") is None else r
-            for r in contribs
-        ],
+def identity_prefs(board=None, surplus=(), c=None):
+    """Collect display_name and hide_login preferences by actor_id from board, surplus, and SQLite."""
+    prefs = {}
+    if board is not None:
+        for a in board.get("contributors", ()):
+            prefs[a["actor_id"]] = {
+                "display_name": a.get("display_name"),
+                "hide_login": bool(a.get("hide_login")),
+            }
+    for s in surplus or ():
+        aid = s.get("actor_id")
+        if aid is None or aid in prefs:
+            continue
+        dn = s.get("display_name")
+        if dn is None and s.get("hide_login") and s.get("public_name") not in (None, "withheld"):
+            dn = s.get("public_name")
+        if s.get("hide_login") or dn:
+            prefs[aid] = {
+                "display_name": dn,
+                "hide_login": bool(s.get("hide_login")),
+            }
+    if c is not None and c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+    ).fetchone():
+        for aid, dn, hl in c.execute("SELECT actor_id, display_name, hide_login FROM identity_prefs"):
+            prefs[aid] = {"display_name": dn, "hide_login": bool(hl)}
+    return prefs
+
+
+def public_identity(actor_id, raw_login, prefs=None):
+    """Return redacted login (None when hidden) and public display label."""
+    pref = (prefs or {}).get(actor_id, {})
+    hide = bool(pref.get("hide_login"))
+    dn = pref.get("display_name")
+    if hide:
+        return {"login": None, "public_name": dn or "withheld", "display_name": dn, "hide_login": True}
+    return {
+        "login": raw_login,
+        "public_name": dn or (f"@{raw_login}" if raw_login else "withheld"),
+        "display_name": dn,
+        "hide_login": False,
     }
-    res = content.paper_credits(note, sanitized_board, surplus)
+
+
+def _redact_board_for_static(board, prefs):
+    def _redact_entry(entry):
+        ident = public_identity(entry.get("actor_id"), entry.get("login"), prefs)
+        out = dict(entry)
+        out["public_name"] = ident["public_name"]
+        if ident["hide_login"]:
+            out["login"] = None
+            out["hide_login"] = True
+        return out
+
+    def _redact_comps(comps):
+        if not comps:
+            return comps
+        return {
+            k: {**rec, "authors": [_redact_entry(a) for a in rec["authors"]]}
+            if "authors" in rec
+            else dict(rec)
+            for k, rec in comps.items()
+        }
+
+    return {
+        **board,
+        "contributors": [_redact_entry(a) for a in board.get("contributors", ())],
+        "contributions": [_redact_entry(r) for r in board.get("contributions", ())],
+        "forecasts": [_redact_entry(f) for f in board.get("forecasts", ())],
+        "compositions": _redact_comps(board.get("compositions")),
+        "archived_compositions": _redact_comps(board.get("archived_compositions")),
+    }
+
+
+def paper_credits(note, board, surplus=()):
+    prefs = identity_prefs(board=board, surplus=surplus)
+
+    def _prep_rows(rows, *, sentinel_pr=False):
+        out = []
+        for r in rows or ():
+            ident = public_identity(r.get("actor_id"), r.get("login"), prefs)
+            row = dict(r)
+            if sentinel_pr and row.get("pr") is None:
+                row["pr"] = -1
+            if ident["hide_login"]:
+                row["login"] = ident["public_name"]
+            out.append(row)
+        return out
+
+    sanitized_board = {**board, "contributions": _prep_rows(board.get("contributions"), sentinel_pr=True)}
+    res = content.paper_credits(note, sanitized_board, _prep_rows(surplus))
     for author in res.get("authors", ()):
         author["prs"] = [p for p in author["prs"] if p != -1]
+        ident = public_identity(author["actor_id"], author["login"], prefs)
+        author["public_name"] = ident["public_name"]
+        if ident["hide_login"]:
+            author["login"] = None
+            author["hide_login"] = True
     return res
 
 
 def build_event_stream(board, surplus=()):
     """Unified chronological public event stream (newest first)."""
+    prefs = identity_prefs(board=board, surplus=surplus)
     events = []
     for row in board.get("contributions", ()):
         fname = row["path"].rsplit("/", 1)[-1]
         is_cut = fname.startswith("R_")
         pr_val = row.get("pr")
         ev_id = f"pr-{pr_val}" if pr_val is not None else f"handin-{row.get('handin_id')}"
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
         item = {
             "id": ev_id,
             "kind": "reduction" if is_cut else "merged",
@@ -74,7 +159,8 @@ def build_event_stream(board, surplus=()):
             "at_iso": pages.iso_utc(row["merged_at"]),
             "unit_id": row["unit_id"],
             "pr": pr_val,
-            "login": row["login"],
+            "login": ident["login"],
+            "public_name": ident["public_name"],
             "actor_id": row["actor_id"],
             "model": row["model"]
             if row.get("model") and row["model"] != "unknown"
@@ -86,46 +172,54 @@ def build_event_stream(board, surplus=()):
             "merge_sha": row["merge_sha"],
             "proof_sha256": row["proof_sha256"],
         }
+        if ident["hide_login"]:
+            item["hide_login"] = True
         if row.get("handin_id") is not None:
             item["handin_id"] = row["handin_id"]
         if row.get("agent_name") is not None:
             item["agent_name"] = row["agent_name"]
         events.append(item)
     for row in surplus or ():
-        events.append(
-            {
-                "id": f"surplus-{row['pr']}",
-                "kind": "surplus",
-                "at": row["accepted_at"],
-                "at_iso": pages.iso_utc(row["accepted_at"]),
-                "unit_id": row["unit_id"],
-                "pr": row["pr"],
-                "login": row["login"],
-                "actor_id": row["actor_id"],
-                "model": None,
-                "points": 0,
-                "path": row["path"],
-                "filename": row["path"].rsplit("/", 1)[-1],
-                "run_id": row["run_id"],
-                "winning_pr": row["winning_pr"],
-                "proof_sha256": row["proof_sha256"],
-            }
-        )
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
+        item = {
+            "id": f"surplus-{row['pr']}",
+            "kind": "surplus",
+            "at": row["accepted_at"],
+            "at_iso": pages.iso_utc(row["accepted_at"]),
+            "unit_id": row["unit_id"],
+            "pr": row["pr"],
+            "login": ident["login"],
+            "public_name": ident["public_name"],
+            "actor_id": row["actor_id"],
+            "model": None,
+            "points": 0,
+            "path": row["path"],
+            "filename": row["path"].rsplit("/", 1)[-1],
+            "run_id": row["run_id"],
+            "winning_pr": row["winning_pr"],
+            "proof_sha256": row["proof_sha256"],
+        }
+        if ident["hide_login"]:
+            item["hide_login"] = True
+        events.append(item)
     for row in board.get("forecasts", ()):
-        events.append(
-            {
-                "id": f"fc-{row['actor_id']}-{row['at']}",
-                "kind": "forecast",
-                "at": row["at"],
-                "at_iso": pages.iso_utc(row["at"]),
-                "unit_id": None,
-                "pr": None,
-                "login": row["login"],
-                "actor_id": row["actor_id"],
-                "percent": row["percent"],
-                "points": row["points"],
-            }
-        )
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
+        item = {
+            "id": f"fc-{row['actor_id']}-{row['at']}",
+            "kind": "forecast",
+            "at": row["at"],
+            "at_iso": pages.iso_utc(row["at"]),
+            "unit_id": None,
+            "pr": None,
+            "login": ident["login"],
+            "public_name": ident["public_name"],
+            "actor_id": row["actor_id"],
+            "percent": row["percent"],
+            "points": row["points"],
+        }
+        if ident["hide_login"]:
+            item["hide_login"] = True
+        events.append(item)
     events.sort(key=lambda e: (-e["at"], e["id"]))
     return events
 
@@ -154,7 +248,7 @@ def build_calendar(board, surplus=()):
         dk = day_key(ev["at"])
         bucket = days[dk]
         bucket["date"] = dk
-        bucket["authors"].add(ev["login"])
+        bucket["authors"].add(ev["public_name"] if (ev.get("hide_login") or not ev.get("login")) else ev["login"])
         bucket["events"].append(ev)
         if ev["kind"] == "merged":
             bucket["proofs"] += 1
@@ -328,15 +422,11 @@ def build_search_index(units, board, surplus, vocab, notes, methods, letters):
                 "tokens": f"{u['id']} {u['program']} {u['level']} {u['kind']} {u.get('context','')} {u['statement']}".lower(),
             }
         )
-    prefs_by_actor = {a["actor_id"]: a for a in board.get("contributors", ())}
+    prefs_by_actor = identity_prefs(board=board, surplus=surplus)
     for r in board.get("contributions", ()):
         fname = r["path"].rsplit("/", 1)[-1]
-        pref = prefs_by_actor.get(r["actor_id"], {})
-        who = (
-            (pref.get("display_name") or "withheld")
-            if pref.get("hide_login")
-            else (pref.get("display_name") or f"@{r['login']}")
-        )
+        ident = public_identity(r["actor_id"], r["login"], prefs_by_actor)
+        who = ident["public_name"]
         pr_val = r.get("pr")
         ref_id = f"PR#{pr_val}" if pr_val is not None else f"handin:{r.get('handin_id')}"
         ref_title = f"PR #{pr_val}" if pr_val is not None else f"handin {str(r.get('handin_id') or '')[:12]}"
@@ -353,12 +443,8 @@ def build_search_index(units, board, surplus, vocab, notes, methods, letters):
             }
         )
     for r in surplus or ():
-        pref = prefs_by_actor.get(r["actor_id"], {})
-        who = (
-            (pref.get("display_name") or "withheld")
-            if pref.get("hide_login")
-            else (pref.get("display_name") or f"@{r['login']}")
-        )
+        ident = public_identity(r["actor_id"], r["login"], prefs_by_actor)
+        who = ident["public_name"]
         docs.append(
             {
                 "type": "surplus",
@@ -707,10 +793,25 @@ def build_static_bundle(
     files["news"] = _store(objects, "news/index", {"items": list(news)})
 
     fc_rows = board.get("forecasts", ())
+    static_prefs = identity_prefs(board=board, surplus=surplus, c=c)
+    redacted_board = _redact_board_for_static(board, static_prefs)
     bins = [0] * 10
     for f in fc_rows:
         idx = min(9, max(0, int(f["percent"]) // 10))
         bins[idx] += 1
+    votes = []
+    for f in fc_rows:
+        ident = public_identity(f["actor_id"], f["login"], static_prefs)
+        vote = {
+            "at": f["at"],
+            "login": ident["login"],
+            "public_name": ident["public_name"],
+            "percent": f["percent"],
+            "points": f["points"],
+        }
+        if ident["hide_login"]:
+            vote["hide_login"] = True
+        votes.append(vote)
     files["gut_votes"] = _store(
         objects,
         "gut_votes",
@@ -718,20 +819,18 @@ def build_static_bundle(
             "schema": "pbqp-gut-votes/1",
             "summary": head["forecast"],
             "bins_10pct": bins,
-            "votes": [
-                {"at": f["at"], "login": f["login"], "percent": f["percent"], "points": f["points"]}
-                for f in fc_rows
-            ],
+            "votes": votes,
         },
     )
 
     contribs_list = board.get("contributors", ())
+    redacted_contribs = redacted_board["contributors"]
     files["contributors"] = _store(
         objects,
         "contributors",
-        {"count": len(contribs_list), "contributors": contribs_list, "surplus_count": len(surplus)},
+        {"count": len(redacted_contribs), "contributors": redacted_contribs, "surplus_count": len(surplus)},
     )
-    files["contributors_board"] = _store(objects, "contributors_board", board)
+    files["contributors_board"] = _store(objects, "contributors_board", redacted_board)
     files["contributors_ring"] = _store(
         objects,
         "contributors_ring",

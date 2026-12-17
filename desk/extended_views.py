@@ -44,6 +44,16 @@ from .pages import (
 from .site_views import render_attack_dag_svg
 
 
+def _author_cell(accounts, entry, lang):
+    aid = entry["actor_id"]
+    if aid in accounts:
+        return accounts[aid]
+    if entry.get("hide_login") or not entry.get("login"):
+        pub_lbl = entry.get("public_name") or tr(lang, "匿名账号", "withheld")
+        return f'<span class="font-mono-data nowrap" style="font-weight:700">{escape(pub_lbl)}</span>'
+    return link(f"https://github.com/{quote(entry['login'], safe='')}", "@" + entry["login"], cls="nowrap")
+
+
 def _prog_pill_bar(base_path, head, selected, lang):
     total = head["counters"]["units_total"]
     pills = [
@@ -338,7 +348,7 @@ def atlas_page(board, units, head, now, *, lang="zh"):
         ),
         panel(
             tr(lang, "复杂度包含关系图", "Complexity class inclusion diagram"),
-            f'<div class="panel-body">{atlas_svg}</div>',
+            f'<div class="dag-scroll">{atlas_svg}</div>',
             "/desk/data/head.json",
             "atlas JSON",
             blue=True,
@@ -490,10 +500,7 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
     )
     rows = []
     for e in chunk:
-        author_html = accounts.get(
-            e["actor_id"],
-            link(f"https://github.com/{quote(e['login'], safe='')}", "@" + e["login"], cls="nowrap"),
-        )
+        author_html = _author_cell(accounts, e, lang)
         if e.get("agent_name"):
             author_html += f' <span class="badge">{escape(e["agent_name"])}</span>'
         if e["kind"] in ("merged", "reduction"):
@@ -739,10 +746,23 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
         for a in board.get("contributors", ())
         if a.get("login")
     }
+    hidden_names = {
+        a.get("display_name")
+        for a in board.get("contributors", ())
+        if a.get("hide_login") and a.get("display_name")
+    }
+    hidden_names.update(
+        s.get("public_name")
+        for s in (surplus or ())
+        if s.get("hide_login") and s.get("public_name")
+    )
+
     def _safe_author_name(login):
+        if not login or login == "withheld":
+            return tr(lang, "匿名", "withheld")
+        if login in hidden_names:
+            return login
         pref = prefs_by_login.get(login)
-        if pref and pref.get("hide_login"):
-            return pref.get("display_name") or tr(lang, "匿名", "withheld")
         if pref and pref.get("display_name"):
             return pref["display_name"]
         return "@" + login
@@ -757,7 +777,7 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
                     (
                         timestamp(e["at"]),
                         f'<span class="badge">{escape(e["kind"])}</span>',
-                        accounts.get(e["actor_id"], f'<span class="font-mono-data">{escape(_safe_author_name(e["login"]))}</span>'),
+                        _author_cell(accounts, e, lang),
                         unit_link(e["unit_id"], cls="font-mono-data")
                         if e.get("unit_id")
                         else f'{e.get("percent", "—")}%',
@@ -839,13 +859,14 @@ def contributors_page(board, surplus, now, *, c=None, lang="zh"):
         url_html = contributor_display_html(
             a, handle_counts=handles, include_handle_if_named=False, lang=lang
         )
-        if a.get("hide_login"):
-            label_for_init = a.get("display_name") or "AN"
+        if a.get("hide_login") or not a.get("login"):
+            label_for_init = a.get("display_name") or a.get("public_name") or "AN"
             initials = escape(label_for_init[:2].upper())
             avatar_html = f'<span class="ring-fallback">{initials}</span>'
         else:
             login = a["login"]
-            initials = escape(login[:2].upper())
+            label_for_init = a.get("display_name") or login
+            initials = escape(label_for_init[:2].upper())
             avatar = f"https://github.com/{quote(login, safe='')}.png?size=96"
             avatar_html = (
                 f'<img class="ring-avatar" src="{escape(avatar, quote=True)}" alt="@{escape(login, quote=True)}" '
@@ -1052,7 +1073,7 @@ def papers_how_page(board, now, *, lang="zh"):
     ]
     body = "".join(
         f'<div class="step-row"><div class="step-num">{num}</div>'
-        f'<div><h3>{escape(t)}</h3><p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(txt)}</p></div></div>'
+        f'<div class="step-body"><h3>{escape(t)}</h3><p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(txt)}</p></div></div>'
         for num, t, txt in rules
     )
     return page(
@@ -1102,9 +1123,16 @@ def note_detail_page(board, units, surplus, slug, now, *, lang="zh"):
         f'{escape(status_label(by_id.get(uid, {}).get("status", "open"), lang))}</span></a>'
         for uid in note["units"]
     )
+    def _bib_author(a):
+        pref = prefs_by_actor.get(a["actor_id"], {})
+        if a.get("hide_login") or pref.get("hide_login"):
+            pub = a.get("public_name") or pref.get("display_name")
+            return "Anonymous Contributor" if not pub or pub == "withheld" else pub
+        return pref.get("display_name") or ("@" + a["login"])
+
     author_rows = [
         (
-            accounts.get(a["actor_id"], link(f"https://github.com/{quote(a['login'], safe='')}", "@" + a["login"], cls="nowrap")),
+            _author_cell(accounts, a, lang),
             number(a["points"]),
             number(a["settled_proofs"]),
             number(a["surplus_proofs"]),
@@ -1113,11 +1141,6 @@ def note_detail_page(board, units, surplus, slug, now, *, lang="zh"):
         )
         for a in cr["authors"]
     ]
-    def _bib_author(a):
-        pref = prefs_by_actor.get(a["actor_id"], {})
-        if pref.get("hide_login"):
-            return pref.get("display_name") or "Anonymous Contributor"
-        return pref.get("display_name") or ("@" + a["login"])
 
     bibtex = (
         f"@misc{{pequalbqp_{note['id'].replace('-', '_')},\n"
@@ -1190,7 +1213,7 @@ def news_page(board, now, *, lang="zh"):
             '<div class="step-row">'
             f'<div class="font-mono-data" style="min-width:96px;font-size:12px;color:var(--muted)">{escape(it.get("date", ""))}<br>'
             f'<span class="badge" style="margin-top:4px">{escape(it.get("kind", "update"))}</span></div>'
-            f'<div><h3>{escape(title)}</h3><p style="margin:6px 0 0;color:var(--secondary);max-width:72ch">{escape(body)}{more}</p></div>'
+            f'<div class="step-body"><h3>{escape(title)}</h3><p style="margin:6px 0 0;color:var(--secondary);max-width:72ch">{escape(body)}{more}</p></div>'
             "</div>"
         )
     return page(
@@ -1481,7 +1504,7 @@ def seats_page(board, fleet_snap, public_accounts, active_leases, now, *, lang="
                 f'<text x="{x + 10}" y="{y + 40}" font-family="monospace" font-size="10.5" fill="#3F4A5A">{escape(s["role"])} · {escape(s["status"])}</text>'
             )
         topo_html = (
-            f'<div class="panel-body"><svg viewBox="0 0 {vb_w} {vb_h}" class="dag-svg" role="img" '
+            f'<div class="dag-scroll"><svg viewBox="0 0 {vb_w} {vb_h}" class="dag-svg" role="img" '
             f'aria-label="{escape(tr(lang, "多 Agent 席位协作图", "Multi-agent seat collaboration graph"), quote=True)}">'
             f'<rect x="0" y="0" width="{vb_w}" height="{vb_h}" fill="#F8FAFD" stroke="#D4DCE8" stroke-width="1"/>'
             f'{"".join(svg_edges)}{"".join(svg_nodes)}</svg></div>'

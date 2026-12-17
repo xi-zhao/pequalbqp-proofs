@@ -10,7 +10,7 @@ from statistics import median
 import sys
 import threading
 
-from . import attribution, cli_dist, export_static, extended_views, fairness, fleet, handins, milestones, pages, site_views, witnesses
+from . import attribution, cli_dist, export_static, extended_views, fairness, fleet, handins, milestones, pages, quantum_claim, site_views, witnesses
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
@@ -474,16 +474,18 @@ def _forecast_summary(board):
     }
 
 
-def _public_contribution_summary(row):
+def _public_contribution_summary(row, prefs=None):
     path = row["path"]
     filename = path.rsplit("/", 1)[-1]
+    ident = export_static.public_identity(row.get("actor_id"), row["login"], prefs)
     out = {
         "pr": row["pr"],
         "unit_id": row["unit_id"],
         "kind": "reduction" if filename.startswith("R_") else "proof",
         "path": path,
         "filename": filename,
-        "login": row["login"],
+        "login": ident["login"],
+        "public_name": ident["public_name"],
         "model": row["model"] if row.get("model") and row["model"] != "unknown" else None,
         "points": row["points"],
         "reason": row["reason"],
@@ -491,6 +493,8 @@ def _public_contribution_summary(row):
         "run_id": row["run_id"],
         "merge_sha": row["merge_sha"],
     }
+    if ident["hide_login"]:
+        out["hide_login"] = True
     if row.get("handin_id") is not None:
         out["handin_id"] = row["handin_id"]
     if row.get("agent_name") is not None:
@@ -632,6 +636,7 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
                      WHERE d.pr=r.pr AND (d.kind='merged' OR (d.head=r.head AND d.base=r.base))
                  )"""
         ).fetchall()
+    prefs = export_static.identity_prefs(board=board, c=c)
     by_pr = {}
     for row in rows:
         pr = row["pr"]
@@ -645,12 +650,14 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
         stmt_sha = payload.get("statement_sha256", "")
         if stmt_sha != winners[uid].get("statement_sha256"):
             continue
+        ident = export_static.public_identity(payload["actor_id"], payload["login"], prefs)
         item = {
             "pr": pr,
             "unit_id": uid,
             "path": row["path"],
             "actor_id": payload["actor_id"],
-            "login": payload["login"],
+            "login": ident["public_name"] if ident["hide_login"] else ident["login"],
+            "public_name": ident["public_name"],
             "run_id": payload["run_id"],
             "accepted_at": accepted_at,
             "proof_sha256": payload["sha256"],
@@ -659,6 +666,8 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
             "reason": "checked_surplus",
             "winning_pr": winners[uid]["pr"],
         }
+        if ident["hide_login"]:
+            item["hide_login"] = True
         prev = by_pr.get(pr)
         if prev is None or (item["accepted_at"], item["run_id"]) < (
             prev["accepted_at"],
@@ -734,6 +743,7 @@ def _head_snapshot(
                 (now,),
             ).fetchone()[0]
         )
+    prefs = export_static.identity_prefs(board=board, c=c)
     return {
         "schema": "pbqp-head/1",
         "season": 1,
@@ -809,7 +819,7 @@ def _head_snapshot(
         "by_program": by_program,
         "forecast": _forecast_summary(board),
         "latest_merge_at": board["latest_merge_at"],
-        "just_in": [_public_contribution_summary(r) for r in contribs[:12]],
+        "just_in": [_public_contribution_summary(r, prefs=prefs) for r in contribs[:12]],
     }
 
 
@@ -818,21 +828,25 @@ def _live_snapshot(ledger, c, board, units, now, *, fleet_enabled=False):
     active_leases, active_accounts = _active_agent_counts(ledger, c, now)
     fs = fleet.snapshot(c, now, fleet_enabled=fleet_enabled)
     fleet_active = fs["agents_now_fleet"]
+    prefs = export_static.identity_prefs(board=board, c=c)
     contribs = board["contributions"]
     events = []
     for row in contribs[:40]:
-        summary = _public_contribution_summary(row)
+        summary = _public_contribution_summary(row, prefs=prefs)
         events.append({"type": "merged", "at": row["merged_at"], **summary})
     for row in board.get("forecasts", [])[:20]:
-        events.append(
-            {
-                "type": "forecast",
-                "at": row["at"],
-                "login": row["login"],
-                "percent": row["percent"],
-                "points": row["points"],
-            }
-        )
+        ident = export_static.public_identity(row["actor_id"], row["login"], prefs)
+        ev = {
+            "type": "forecast",
+            "at": row["at"],
+            "login": ident["login"],
+            "public_name": ident["public_name"],
+            "percent": row["percent"],
+            "points": row["points"],
+        }
+        if ident["hide_login"]:
+            ev["hide_login"] = True
+        events.append(ev)
     events.sort(key=lambda item: (-item["at"], item["type"]))
     return {
         "schema": "pbqp-live/1",
@@ -872,18 +886,52 @@ def _enrich_unit_row(ledger, c, row):
     if handbacks:
         enriched["handbacks"] = handbacks
     if enriched["kind"] in ("search", "value"):
+        stmt_digest = digest(enriched["statement"])
         answer = c.execute(
             """SELECT x.pr, a.payload FROM contributions x
                 JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
                 JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
                 WHERE x.unit_id=? AND x.reduction=0 AND json_extract(a.payload,'$.statement_sha256')=?
-                AND json_extract(a.payload,'$.answer') IS NOT NULL""",
-            (enriched["id"], digest(enriched["statement"])),
+                AND json_extract(a.payload,'$.answer') IS NOT NULL
+                ORDER BY x.merged_at ASC, x.pr ASC
+                LIMIT 1""",
+            (enriched["id"], stmt_digest),
         ).fetchone()
         if answer:
             enriched["verified_answer"] = dict(
                 json.loads(answer["payload"])["answer"], pr=answer["pr"]
             )
+        elif getattr(ledger, "_has_handins", False):
+            hi_row = c.execute(
+                """SELECT x.handin_id, x.merge_sha, h.content_blob
+                   FROM contributions x
+                   JOIN handins h ON h.id=x.handin_id
+                   WHERE x.unit_id=? AND x.reduction=0 AND x.pr IS NULL AND x.handin_id IS NOT NULL
+                     AND h.status='landed' AND h.statement_sha256=?
+                   ORDER BY x.merged_at ASC, x.contribution_id ASC
+                   LIMIT 1""",
+                (enriched["id"], stmt_digest),
+            ).fetchone()
+            if hi_row and hi_row["content_blob"]:
+                try:
+                    goal_text = quantum_claim.proof_goal(
+                        enriched, hi_row["content_blob"].encode("utf-8")
+                    )
+                except ValueError:
+                    goal_text = None
+                if goal_text is not None:
+                    claim_line = hi_row["content_blob"].splitlines()[0][
+                        len(quantum_claim.HEADER) :
+                    ]
+                    va = {
+                        "claim": claim_line,
+                        "goal_sha256": digest(goal_text),
+                        "pr": None,
+                        "handin_id": hi_row["handin_id"],
+                    }
+                    if hi_row["merge_sha"]:
+                        va["merge_sha"] = hi_row["merge_sha"]
+                    enriched["verified_answer"] = va
     return enriched
 
 
@@ -1035,8 +1083,24 @@ def _leaderboard_windowed(ledger, c, now, window):
     if board:
         attribution.attach(c, board)
         tiers = fairness.tiers_by_actor(c, board.keys())
+        prefs = {
+            aid: {
+                "display_name": acc.get("display_name"),
+                "hide_login": bool(acc.get("hide_login")),
+            }
+            for aid, acc in board.items()
+        }
         for aid, acc in board.items():
             acc["tier"] = tiers[aid]["tier"]
+            ident = export_static.public_identity(aid, acc["login"], prefs)
+            acc["login"] = ident["login"]
+            acc["public_name"] = ident["public_name"]
+        for row in rows:
+            ident = export_static.public_identity(row["actor_id"], row["login"], prefs)
+            row["login"] = ident["login"]
+            row["public_name"] = ident["public_name"]
+            if ident["hide_login"]:
+                row["hide_login"] = True
 
     contributors = sorted(board.values(), key=lambda u: (-u["points"], u["actor_id"]))
     return {
