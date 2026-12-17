@@ -19,7 +19,7 @@ import re
 import subprocess
 import time
 
-from . import content, fleet, frozen, pages
+from . import content, fleet, frozen, milestones, pages, untrusted
 from .ledger import Ledger, PREFIX
 
 SHARD_PATH_RE = re.compile(
@@ -41,33 +41,56 @@ def _store(objects, stem, payload):
     return rel
 
 
+def paper_credits(note, board, surplus=()):
+    """Delegate to content.paper_credits while tolerating direct handins where pr is None."""
+    contribs = board.get("contributions") or ()
+    if not any(r.get("pr") is None for r in contribs):
+        return content.paper_credits(note, board, surplus)
+    sanitized_board = {
+        **board,
+        "contributions": [
+            {**r, "pr": -1} if r.get("pr") is None else r
+            for r in contribs
+        ],
+    }
+    res = content.paper_credits(note, sanitized_board, surplus)
+    for author in res.get("authors", ()):
+        author["prs"] = [p for p in author["prs"] if p != -1]
+    return res
+
+
 def build_event_stream(board, surplus=()):
     """Unified chronological public event stream (newest first)."""
     events = []
     for row in board.get("contributions", ()):
         fname = row["path"].rsplit("/", 1)[-1]
         is_cut = fname.startswith("R_")
-        events.append(
-            {
-                "id": f"pr-{row['pr']}",
-                "kind": "reduction" if is_cut else "merged",
-                "at": row["merged_at"],
-                "at_iso": pages.iso_utc(row["merged_at"]),
-                "unit_id": row["unit_id"],
-                "pr": row["pr"],
-                "login": row["login"],
-                "actor_id": row["actor_id"],
-                "model": row["model"]
-                if row.get("model") and row["model"] != "unknown"
-                else None,
-                "points": row["points"],
-                "path": row["path"],
-                "filename": fname,
-                "run_id": row["run_id"],
-                "merge_sha": row["merge_sha"],
-                "proof_sha256": row["proof_sha256"],
-            }
-        )
+        pr_val = row.get("pr")
+        ev_id = f"pr-{pr_val}" if pr_val is not None else f"handin-{row.get('handin_id')}"
+        item = {
+            "id": ev_id,
+            "kind": "reduction" if is_cut else "merged",
+            "at": row["merged_at"],
+            "at_iso": pages.iso_utc(row["merged_at"]),
+            "unit_id": row["unit_id"],
+            "pr": pr_val,
+            "login": row["login"],
+            "actor_id": row["actor_id"],
+            "model": row["model"]
+            if row.get("model") and row["model"] != "unknown"
+            else None,
+            "points": row["points"],
+            "path": row["path"],
+            "filename": fname,
+            "run_id": row.get("run_id"),
+            "merge_sha": row["merge_sha"],
+            "proof_sha256": row["proof_sha256"],
+        }
+        if row.get("handin_id") is not None:
+            item["handin_id"] = row["handin_id"]
+        if row.get("agent_name") is not None:
+            item["agent_name"] = row["agent_name"]
+        events.append(item)
     for row in surplus or ():
         events.append(
             {
@@ -305,46 +328,78 @@ def build_search_index(units, board, surplus, vocab, notes, methods, letters):
                 "tokens": f"{u['id']} {u['program']} {u['level']} {u['kind']} {u.get('context','')} {u['statement']}".lower(),
             }
         )
+    prefs_by_actor = {a["actor_id"]: a for a in board.get("contributors", ())}
     for r in board.get("contributions", ()):
         fname = r["path"].rsplit("/", 1)[-1]
+        pref = prefs_by_actor.get(r["actor_id"], {})
+        who = (
+            (pref.get("display_name") or "withheld")
+            if pref.get("hide_login")
+            else (pref.get("display_name") or f"@{r['login']}")
+        )
+        pr_val = r.get("pr")
+        ref_id = f"PR#{pr_val}" if pr_val is not None else f"handin:{r.get('handin_id')}"
+        ref_title = f"PR #{pr_val}" if pr_val is not None else f"handin {str(r.get('handin_id') or '')[:12]}"
         docs.append(
             {
                 "type": "proof",
-                "id": f"PR#{r['pr']}",
-                "title": f"PR #{r['pr']} · {r['unit_id']} · @{r['login']}",
+                "id": ref_id,
+                "title": f"{ref_title} · {r['unit_id']} · {who}",
                 "snippet": f"{fname} (+{r['points']} pts){' · ' + r['model'] if r.get('model') and r['model'] != 'unknown' else ''}",
                 "url": f"/units/{r['unit_id']}",
                 "status": "landed",
                 "points": r["points"],
-                "tokens": f"pr {r['pr']} #{r['pr']} {r['unit_id']} {r['login']} {fname} {r.get('model','')}".lower(),
+                "tokens": f"{ref_title} {r['unit_id']} {who} {fname} {r.get('model','')} {r.get('agent_name','')}".lower(),
             }
         )
     for r in surplus or ():
+        pref = prefs_by_actor.get(r["actor_id"], {})
+        who = (
+            (pref.get("display_name") or "withheld")
+            if pref.get("hide_login")
+            else (pref.get("display_name") or f"@{r['login']}")
+        )
         docs.append(
             {
                 "type": "surplus",
                 "id": f"PR#{r['pr']}",
-                "title": f"PR #{r['pr']} · {r['unit_id']} · @{r['login']} (checked_surplus)",
+                "title": f"PR #{r['pr']} · {r['unit_id']} · {who} (checked_surplus)",
                 "snippet": f"0 pts · winner PR #{r['winning_pr']}",
                 "url": f"/units/{r['unit_id']}",
                 "status": "surplus",
                 "points": 0,
-                "tokens": f"surplus pr {r['pr']} {r['unit_id']} {r['login']}".lower(),
+                "tokens": f"surplus pr {r['pr']} {r['unit_id']} {who}".lower(),
             }
         )
     handles = Counter(a["login"].casefold() for a in board.get("contributors", ()))
     for a in board.get("contributors", ()):
+        if a.get("hide_login"):
+            dn = a.get("display_name") or "withheld"
+            docs.append(
+                {
+                    "type": "contributor",
+                    "id": dn,
+                    "title": dn,
+                    "snippet": f"{a['points']} pts · {a['contributions']} settled",
+                    "url": "/leaderboard",
+                    "status": "active",
+                    "points": a["points"],
+                    "tokens": f"{dn} contributor".lower(),
+                }
+            )
+            continue
         suffix = f"?id={a['actor_id']}" if handles[a["login"].casefold()] > 1 else ""
+        dn = a.get("display_name")
         docs.append(
             {
                 "type": "contributor",
                 "id": f"@{a['login']}",
-                "title": f"@{a['login']}",
+                "title": f"{dn} (@{a['login']})" if dn else f"@{a['login']}",
                 "snippet": f"{a['points']} pts · {a['contributions']} settled",
                 "url": f"/agents/{a['login']}{suffix}",
                 "status": "active",
                 "points": a["points"],
-                "tokens": f"{a['login']} contributor {a['actor_id']}".lower(),
+                "tokens": f"{a['login']} {dn or ''} contributor {a['actor_id']}".lower(),
             }
         )
     for v in vocab:
@@ -464,6 +519,7 @@ def build_static_bundle(
             "season": 1,
             "generated_at": anchor_ts,
             "counters": head["counters"],
+            "handin_queue": head.get("handin_queue"),
             "agents_now": head["agents_now"],
             "by_program": head["by_program"],
             "forecast": head["forecast"],
@@ -573,8 +629,54 @@ def build_static_bundle(
         or u["status"] == "withdrawn"
         or u.get("dead")
     ]
+    dead_end_milestones = []
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='milestones'").fetchone():
+        has_prefs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'").fetchone() is not None
+        ms_sql = (
+            """SELECT m.id, m.unit_id, m.agent_name, m.title, m.conclusion_line,
+                      m.created_at, m.concluded_at, l.login, ip.display_name, ip.hide_login
+               FROM milestones m
+               LEFT JOIN leases l ON l.id = m.lease_id
+               LEFT JOIN identity_prefs ip ON ip.actor_id = m.actor_id
+               WHERE m.dead_end = 1
+               ORDER BY coalesce(m.concluded_at, m.created_at) DESC, m.id DESC
+               LIMIT 100"""
+            if has_prefs
+            else """SELECT m.id, m.unit_id, m.agent_name, m.title, m.conclusion_line,
+                         m.created_at, m.concluded_at, l.login, NULL AS display_name, 0 AS hide_login
+                  FROM milestones m
+                  LEFT JOIN leases l ON l.id = m.lease_id
+                  WHERE m.dead_end = 1
+                  ORDER BY coalesce(m.concluded_at, m.created_at) DESC, m.id DESC
+                  LIMIT 100"""
+        )
+        for r in c.execute(ms_sql):
+            author_ctx = milestones.author_dict(
+                r["login"], r["agent_name"], r["display_name"], bool(r["hide_login"])
+            )
+            dead_end_milestones.append(
+                {
+                    "id": r["id"],
+                    "unit_id": r["unit_id"],
+                    "display_name": untrusted.public_author(author_ctx)["name"],
+                    "title": untrusted.clean_line(r["title"], milestones.MAX_TITLE_CHARS),
+                    "conclusion_line": (
+                        untrusted.clean_line(r["conclusion_line"], milestones.MAX_LINE_CHARS)
+                        if r["conclusion_line"] is not None
+                        else None
+                    ),
+                    "created_at": r["created_at"],
+                    "concluded_at": r["concluded_at"],
+                }
+            )
     files["graveyard"] = _store(
-        objects, "graveyard", {"schema": "pbqp-graveyard/1", "items": dead_units}
+        objects,
+        "graveyard",
+        {
+            "schema": "pbqp-graveyard/1",
+            "items": dead_units,
+            "dead_end_milestones": dead_end_milestones,
+        },
     )
     files["eliminated"] = _store(
         objects,
@@ -584,6 +686,7 @@ def build_static_bundle(
             "refuted": [u for u in dead_units if public.is_refuted_landed(u, verdict_modes)],
             "withdrawn": [u for u in dead_units if u["status"] == "withdrawn"],
             "dead_ends": [u for u in dead_units if u["dead"]],
+            "dead_end_milestones": dead_end_milestones,
         },
     )
 
@@ -636,11 +739,12 @@ def build_static_bundle(
             "count": len(contribs_list),
             "faces": [
                 {
-                    "login": a["login"],
+                    "login": None if a.get("hide_login") else a["login"],
+                    "display_name": a.get("display_name"),
                     "actor_id": a["actor_id"],
                     "points": a["points"],
                     "contributions": a["contributions"],
-                    "avatar_url": f"https://github.com/{a['login']}.png?size=96",
+                    "avatar_url": None if a.get("hide_login") else f"https://github.com/{a['login']}.png?size=96",
                 }
                 for a in contribs_list[:64]
             ],
@@ -650,7 +754,7 @@ def build_static_bundle(
     points_by_paper = {}
     paper_summaries = []
     for n in notes:
-        credits = paper_credits_data = content.paper_credits(n, board, surplus)
+        credits = paper_credits_data = paper_credits(n, board, surplus)
         points_by_paper[n["id"]] = credits["total_points"]
         files[f"paper_credits_{n['id']}"] = _store(
             objects, f"paper_credits_{n['id']}", paper_credits_data
@@ -702,6 +806,8 @@ def build_static_bundle(
 
     version_hash = sha256(_canon_bytes(files)).hexdigest()[:16]
     newest_proof = board["contributions"][0] if board.get("contributions") else None
+    prefs_by_actor = {a["actor_id"]: a for a in contribs_list}
+    newest_pref = prefs_by_actor.get(newest_proof["actor_id"], {}) if newest_proof else {}
     export_head = {
         "schema": "pbqp-export/1",
         "layout": "sharded-v1",
@@ -721,6 +827,8 @@ def build_static_bundle(
             "vocabulary_count": len(vocab),
             "papers_count": len(notes),
         },
+        "handin_queue": head.get("handin_queue"),
+        "agents_honesty": head.get("agents_honesty"),
         "agents_now_fleet": fs["agents_now_fleet"],
         "agents_now_public": head["agents_now"]["active_accounts"],
         "agents_now_total": head["agents_now"]["active_accounts"] + fs["agents_now_fleet"],
@@ -730,15 +838,20 @@ def build_static_bundle(
             "steps": len(board.get("contributions", ())),
             "surplus": len(surplus),
             "newest": {
-                "github": newest_proof["login"],
+                "github": None if newest_pref.get("hide_login") else newest_proof["login"],
+                "display_name": newest_pref.get("display_name"),
                 "unit_id": newest_proof["unit_id"],
-                "pr": newest_proof["pr"],
+                "pr": newest_proof.get("pr"),
+                "handin_id": newest_proof.get("handin_id"),
                 "ref": newest_proof["merge_sha"][:12],
                 "at": newest_proof["merged_at"],
             }
             if newest_proof
             else None,
-            "faces": [{"github": a["login"]} for a in contribs_list[:12]],
+            "faces": [
+                {"github": None if a.get("hide_login") else a["login"], "display_name": a.get("display_name")}
+                for a in contribs_list[:12]
+            ],
         },
         "just_in": head["just_in"][:6],
         "files": files,

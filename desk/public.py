@@ -1318,6 +1318,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 head,
                 now,
                 surplus=[r for r in surplus if r["unit_id"] == unit_id],
+                c=c,
                 lang=lang,
             )
 
@@ -1331,8 +1332,12 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             )
 
         if path == "/live":
-            required(query in ({}, {"refresh": "60"}), "unexpected live option")
-            refresh = bool(query)
+            required(query.keys() <= {"refresh", "range"}, "unexpected live option")
+            if "refresh" in query:
+                required(query["refresh"] == "60", "unexpected live option")
+            if "range" in query:
+                required(query["range"] in ("1d", "1w", "1m", "all"), "unexpected forecast range")
+            refresh = query.get("refresh") == "60"
             study = ledger.study(c)
             units = _catalog_units(ledger, c, study, now)
             board = ledger.leaderboard(c)
@@ -1348,7 +1353,18 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 fleet_snap=fs,
                 open_intake=open_intake,
             )
-            return pages.live_page(board, units, now, refresh, head=head, fleet_snap=fs, lang=lang)
+            return pages.live_page(
+                board,
+                units,
+                now,
+                refresh,
+                head=head,
+                fleet_snap=fs,
+                queue_view=handins.public_queue_view(c, now),
+                query=query,
+                c=c,
+                lang=lang,
+            )
 
         if path == "/seats":
             required(not query, "unexpected seats option")
@@ -1446,6 +1462,41 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             surplus = _surplus_proofs(ledger, c, board)
             return extended_views.calendar_page(board, surplus, query, now, lang=lang)
 
+        if path == "/leaderboard":
+            required(query.keys() <= {"window"}, "unexpected leaderboard option")
+            if "window" in query:
+                required(query["window"] in ("10m", "1h", "all"), "unexpected leaderboard window")
+            board = ledger.leaderboard(c)
+            return pages.leaderboard_page(
+                board,
+                surplus=_surplus_proofs(ledger, c, board),
+                now=now,
+                query=query,
+                c=c,
+                lang=lang,
+            )
+
+        if path == "/":
+            required(query.keys() <= {"range"}, "unexpected query option")
+            if "range" in query:
+                required(query["range"] in ("1d", "1w", "1m", "all"), "unexpected forecast range")
+            board = ledger.leaderboard(c)
+            report = _models_report(ledger, board)
+            study = ledger.study(c)
+            units = _catalog_units(ledger, c, study, now)
+            head = _head_snapshot(ledger, c, board, units, study, report, now, open_intake=open_intake)
+            return site_views.home_page(
+                board,
+                report,
+                units,
+                head,
+                now,
+                query=query,
+                queue_view=handins.public_queue_view(c, now),
+                c=c,
+                lang=lang,
+            )
+
         required(not query, "unexpected query option")
         if path == "/desk/leaderboard":
             return _cached_leaderboard(ledger, c)
@@ -1453,18 +1504,12 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         report = _models_report(ledger, board)
         if path == "/desk/models":
             return report
-        if path == "/leaderboard":
-            return pages.leaderboard_page(
-                board, surplus=_surplus_proofs(ledger, c, board), lang=lang
-            )
         if path == "/models":
             return pages.models_page(report, board=board, lang=lang)
 
         study = ledger.study(c)
         units = _catalog_units(ledger, c, study, now)
         head = _head_snapshot(ledger, c, board, units, study, report, now, open_intake=open_intake)
-        if path == "/":
-            return site_views.home_page(board, report, units, head, now, lang=lang)
         if path == "/programs":
             return site_views.programs_page(board, units, head, now, lang=lang)
         if path == "/graveyard":
@@ -1474,6 +1519,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 head,
                 now,
                 verdict_modes=_landed_verdict_modes(units, board, c=c),
+                c=c,
                 lang=lang,
             )
         if path == "/how":
@@ -1495,7 +1541,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         if path == "/atlas":
             return extended_views.atlas_page(board, units, head, now, lang=lang)
         if path == "/contributors":
-            return extended_views.contributors_page(board, surplus, now, lang=lang)
+            return extended_views.contributors_page(board, surplus, now, c=c, lang=lang)
         if path == "/papers":
             return extended_views.papers_page(board, surplus, now, lang=lang)
         if path == "/papers/how":

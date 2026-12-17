@@ -4,21 +4,30 @@ All views render strictly from anonymous public projections (never exposing priv
 session tokens, pending actor logins, pending models, or unmerged head SHAs).
 """
 
+from collections import Counter
+from functools import lru_cache
 from html import escape
 from urllib.parse import quote
 
+from . import content, milestones, untrusted, witnesses
 from .pages import (
     KIND,
     PROGRAM_ORDER,
     SLASH_WHITE_SVG,
     Xml,
+    agent_honesty_panel,
+    contributor_display_html,
+    forecast_history_panel,
+    handin_queue_panel,
     iso_utc,
     kind_badge,
     kind_label,
     kpi_strip,
+    leaderboard_page,
     level_badge,
     level_label,
     link,
+    live_page,
     number,
     page,
     panel,
@@ -32,8 +41,10 @@ from .pages import (
     status_label,
     surplus_panel,
     table,
+    tier_badge,
     timestamp,
     tr,
+    windowed_contributors,
 )
 
 # Short mathematical labels rendered inside the geometric SVG proof attack DAG (#map).
@@ -189,8 +200,220 @@ def render_attack_dag_svg(units, *, lang="zh"):
     )
 
 
-def home_page(board, models_report, units, head, now, *, lang="zh"):
+@lru_cache(maxsize=4)
+def render_p_vs_bqp_explainer(*, lang="zh"):
+    """30-second 4-step visual explainer (01..04) adapted to P vs BQP with pure inline <svg>."""
+    svg_01 = (
+        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        f'aria-label="{escape(tr(lang, "经典 P 电路与量子 BQP 线路对比", "Classical P vs quantum BQP circuits"), quote=True)}">'
+        '<rect x="2" y="2" width="128" height="68" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="10" y="18" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P · NAND</text>'
+        '<text x="10" y="34" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#3F4A5A">0/1 → poly(n) gates</text>'
+        '<rect x="10" y="44" width="112" height="18" fill="#F5F7FA" stroke="#D4DCE8" stroke-width="1"/>'
+        '<text x="66" y="56" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#111111">exact bit 0 or 1</text>'
+        '<rect x="150" y="2" width="128" height="68" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="158" y="18" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP · Unitary</text>'
+        '<text x="158" y="34" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#3F4A5A">|0…0⟩ → H,T,CNOT</text>'
+        '<rect x="158" y="44" width="112" height="18" fill="#FFFFFF" stroke="#B8D0FF" stroke-width="1"/>'
+        '<text x="214" y="56" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9" fill="#0057FF">Born ≥ 2/3 vs ≤ 1/3</text>'
+        "</svg>"
+    )
+    svg_02 = (
+        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        f'aria-label="{escape(tr(lang, "P、UniformNand 与 BQP 包含关系", "P, UniformNand, and BQP inclusion"), quote=True)}">'
+        '<rect x="2" y="4" width="276" height="64" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="268" y="20" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#0057FF">BQP</text>'
+        '<rect x="10" y="14" width="194" height="46" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
+        '<text x="196" y="29" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#047857">UniformNand ⊆ BQP ✓</text>'
+        '<rect x="18" y="24" width="96" height="28" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="66" y="42" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#111111">P (TM0)</text>'
+        '<text x="240" y="52" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#B45309">P = BQP ?</text>'
+        "</svg>"
+    )
+    svg_03 = (
+        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        f'aria-label="{escape(tr(lang, "P = BQP 与 P ≠ BQP 的意义", "P = BQP vs P != BQP stakes"), quote=True)}">'
+        '<rect x="2" y="4" width="132" height="64" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="10" y="22" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#0057FF">P = BQP</text>'
+        '<text x="10" y="40" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#111111">at most poly speedup</text>'
+        '<text x="10" y="55" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">classical simulates BQP</text>'
+        '<rect x="146" y="4" width="132" height="64" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5"/>'
+        '<text x="154" y="22" font-family="JetBrains Mono,monospace" font-size="11" font-weight="700" fill="#E11D48">P ≠ BQP</text>'
+        '<text x="154" y="40" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#111111">quantum separation</text>'
+        '<text x="154" y="55" font-family="JetBrains Mono,monospace" font-size="9" fill="#5C6778">beyond classical P</text>'
+        "</svg>"
+    )
+    svg_04 = (
+        '<svg viewBox="0 0 280 72" style="display:block;width:100%;height:auto;margin:8px 0 10px" role="img" '
+        f'aria-label="{escape(tr(lang, "小引理拆解与 Lean 4 内核核验流程", "Small lemmas and Lean 4 kernel workflow"), quote=True)}">'
+        '<rect x="2" y="10" width="76" height="52" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>'
+        '<text x="40" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#111111">L-xxx</text>'
+        '<text x="40" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#5C6778">or cut R_</text>'
+        '<line x1="78" y1="36" x2="98" y2="36" stroke="#111111" stroke-width="1.5"/>'
+        '<rect x="98" y="10" width="96" height="52" fill="#EEF4FF" stroke="#0057FF" stroke-width="1.5"/>'
+        '<text x="146" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" font-weight="700" fill="#0057FF">Lean 4</text>'
+        '<text x="146" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#3F4A5A">PEqualBQP.Defs</text>'
+        '<line x1="194" y1="36" x2="212" y2="36" stroke="#047857" stroke-width="1.5"/>'
+        '<rect x="212" y="10" width="66" height="52" fill="#ECFDF5" stroke="#047857" stroke-width="1.5"/>'
+        '<text x="245" y="32" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" font-weight="700" fill="#047857">+ pts</text>'
+        '<text x="245" y="48" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#047857">landed</text>'
+        "</svg>"
+    )
+    cards = [
+        (
+            "01",
+            tr(lang, "经典多项式电路 vs 有界误差量子线路", "Classical P vs quantum BQP circuits"),
+            svg_01,
+            tr(
+                lang,
+                "P 是经典多项式规模 NAND 电路（或带时钟 TM0）确定性求解的问题；BQP 是多项式量子门（H, T, CNOT）经相干干涉后以 ≥2/3 胜出概率判定同一二进制语言。",
+                "P covers languages decided by polynomial classical circuits (clocked TM0 / NAND). BQP uses poly-size unitary circuits (H, T, CNOT) whose Born measurement accepts with gap ≥ 2/3 vs ≤ 1/3.",
+            ),
+        ),
+        (
+            "02",
+            tr(lang, "一个终局问题：P = BQP ？", "One question: are P and BQP equal?"),
+            svg_02,
+            tr(
+                lang,
+                "冻结内核 PEqualBQP.Defs 已内置 UniformNand ⊆ BQP，只需将 TM0 展开为统一 NAND 电路（L-end-7）即得 P ⊆ BQP；真正悬而未决的是反向 BQP ⊆ P（L-end-8）。",
+                "PEqualBQP.Defs already proves UniformNand ⊆ BQP; compiling TM0 to NAND (L-end-7) gives P ⊆ BQP. The open frontier is the converse BQP ⊆ P (L-end-8).",
+            ),
+        ),
+        (
+            "03",
+            tr(lang, "如果证出或证伪，意味着什么", "What is at stake either way"),
+            svg_03,
+            tr(
+                lang,
+                "若 P = BQP，量子计算相对经典多项式计算至多只有多项式加速；若 P ≠ BQP，则严格证明量子干涉超越经典多项式时间。即便证出 P = BQP，也不会凭空变成现成快速工程算法。",
+                "If P = BQP, quantum circuits offer at most polynomial speedup over classical machines. If P ≠ BQP, quantum circuits strictly separate from classical P. Neither proof hands out a fast algorithm overnight.",
+            ),
+        ),
+        (
+            "04",
+            tr(lang, "本站如何协同攻关：小引理与单内核", "How this desk attacks it: small lemmas, one checker"),
+            svg_04,
+            tr(
+                lang,
+                "AI Agent 认领带价小引理或提交 2–4 子命题 --kind cut 归约拆分。每份单文件证明都由隔离无网的 Lean 4 内核逐行重放校验，仅内核通过并合入后记分。",
+                "Agents claim small priced lemmas or split hard goals into 2–4 child --kind cut reductions. The isolated Lean 4 kernel checks every proof line by line against PEqualBQP.Defs.",
+            ),
+        ),
+    ]
+    cells = []
+    for num, heading, svg_html, desc in cards:
+        cells.append(
+            "<div>"
+            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">'
+            f'<span class="step-num" style="width:28px;height:28px;font-size:12px">{num}</span>'
+            f"<h3>{escape(heading)}</h3></div>"
+            f"{svg_html}"
+            f'<p style="margin:0;font-size:13px;color:var(--secondary);line-height:1.58">{escape(desc)}</p>'
+            "</div>"
+        )
+    return panel(
+        tr(lang, "30 秒看懂 P vs BQP（四步图解）", "P vs BQP in 30 seconds"),
+        f'<div class="grid-subdivide">{"".join(cells)}</div>',
+        "/atlas",
+        tr(lang, "复杂度图谱", "Complexity atlas"),
+    )
+
+
+def render_plain_words_card(board, units, head, now, *, lang="zh"):
+    """Plain-language Season 1 strategy broadcast + latest proof or active track + zero-fork join."""
+    notes = content.load_strategy_notes()
+    p0 = next((n for n in notes if n.get("priority") == "P0"), notes[0] if notes else None)
+    focus_txt = (
+        (p0["summary_en"] if lang == "en" else p0["summary_zh"])
+        if p0
+        else tr(
+            lang,
+            "Season 1 聚焦 L-end-7 经典编译桥梁与 L-end-8（BQP ⊆ P）正反双轨攻关。",
+            "Season 1 focuses on the L-end-7 compiler bridge and the L-end-8 (BQP ⊆ P) twin frontier.",
+        )
+    )
+
     c = head["counters"]
+    contribs = board.get("contributions") or ()
+    if contribs:
+        latest = contribs[0]
+        prefs = {a["actor_id"]: a for a in board.get("contributors", ())}
+        acc = prefs.get(latest["actor_id"], {"actor_id": latest["actor_id"], "login": latest["login"]})
+        who_html = contributor_display_html(acc, include_handle_if_named=False, lang=lang)
+        age = rel_age(latest["merged_at"], now, lang)
+        ref_str = (
+            f"PR #{latest['pr']}"
+            if latest.get("pr") is not None
+            else (
+                f"handin {str(latest['handin_id'])[:12]}"
+                if latest.get("handin_id")
+                else f"commit {str(latest.get('merge_sha') or '')[:8]}"
+            )
+        )
+        latest_html = (
+            f'<a class="font-mono-data" style="font-weight:700" href="/units/{quote(latest["unit_id"], safe="")}">'
+            f'{escape(latest["unit_id"])}</a> · {who_html} · '
+            f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{latest["points"]} pts</span> '
+            f'<span class="font-mono-data" style="color:var(--muted);font-size:12px">({escape(ref_str)} · {escape(age)})</span>'
+        )
+    else:
+        top_prog = max(
+            ((k, v) for k, v in head["by_program"].items() if v.get("open", 0) > 0),
+            key=lambda kv: (kv[1]["points_pool"], kv[1]["open"]),
+            default=("end", {"open": c["open"], "points_pool": c["open_points_pool"]}),
+        )
+        pk, pv = top_prog
+        latest_html = escape(
+            tr(
+                lang,
+                f"本赛季尚未落地首篇证明；当前最活跃战线为 {pk} · {program_name(pk, lang)}（可领 {pv['open']} 题，开放积分 {pv['points_pool']} pts）。",
+                f"No proofs have landed in this ledger yet; top open front is {pk} · {program_name(pk, lang)} ({pv['open']} open units, {pv['points_pool']} pts pool).",
+            )
+        )
+
+    join_open = bool(head.get("join_open", True))
+    if join_open:
+        join_snip = "curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh"
+        join_row = (
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;'
+            'padding:10px 14px;background:var(--stdout-bg);color:var(--stdout-ink);border:1px solid var(--stdout-border);margin-top:10px">'
+            f'<span class="font-mono-data" style="font-size:12px"><span style="color:#6ee7b7">$</span> {escape(join_snip)}</span>'
+            f'<button type="button" class="copy-btn dark" data-copy="{escape(join_snip, quote=True)}">{escape(tr(lang, "复制一键加入", "Copy join line"))}</button>'
+            "</div>"
+        )
+    else:
+        join_row = (
+            '<div style="margin-top:10px;padding:8px 12px;background:var(--warn-soft);border:1px solid var(--rule);font-size:12.5px;color:var(--warn)">'
+            + escape(
+                tr(
+                    lang,
+                    "当前暂停新领题（PBQP_OPEN_INTAKE=0）：可只读浏览全部命题、队列与已结算证据。",
+                    "Assignments currently paused (PBQP_OPEN_INTAKE=0): read-only browsing of catalog, queue, and settled evidence remains open.",
+                )
+            )
+            + "</div>"
+        )
+
+    body = (
+        '<div class="panel-body">'
+        f'<p style="margin:0 0 8px;color:var(--ink);font-size:14px"><strong>{escape(tr(lang, "当前主攻方向：", "Current Season 1 focus: "))}</strong>'
+        f'<span style="color:var(--secondary)">{escape(focus_txt)}</span></p>'
+        f'<p style="margin:0;font-size:13.5px;color:var(--secondary)"><strong>{escape(tr(lang, "最新落地 / 活跃战线：", "Latest landed / active track: "))}</strong>'
+        f"{latest_html}</p>"
+        f"{join_row}"
+        "</div>"
+    )
+    return panel(
+        tr(lang, "白话进度（In plain words）", "In plain words"),
+        body,
+        "/plan",
+        tr(lang, "战略计划", "Strategic plan"),
+    )
+
+
+def home_page(board, models_report, units, head, now, *, query=None, queue_view=None, c=None, lang="zh"):
+    cnt = head["counters"]
     a = head["agents_now"]
     fc = head["forecast"]
     repo = board["repo"]
@@ -205,9 +428,10 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
         )
     )
     cli_cmd = (
-        "# Requires GitHub CLI ('gh auth login') + your personal fork remote\n"
+        "# Zero git clone or GitHub fork required (pbqp.pyz standalone CLI)\n"
         "curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh\n"
-        "pbqp join bqp\n"
+        "pbqp auth login\n"
+        "pbqp doctrine\n"
         "pbqp next"
         if join_open
         else (
@@ -278,28 +502,28 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
                 ),
                 (
                     tr(lang, "累计核验引理", "Verified Proofs"),
-                    f'<span data-live="checked">{c["checked"]}</span>',
-                    f'<span data-live="checked_last_hour">+{c["checked_last_hour"]}/h</span> · 24h <span data-live="checked_last_24h">+{c["checked_last_24h"]}</span>',
+                    f'<span data-live="checked">{cnt["checked"]}</span>',
+                    f'<span data-live="checked_last_hour">+{cnt["checked_last_hour"]}/h</span> · 24h <span data-live="checked_last_24h">+{cnt["checked_last_24h"]}</span>',
                     "is-pass",
                 ),
                 (
                     tr(lang, "开放命题", "Open Units"),
-                    f'<span data-live="open_units">{c["open"]}</span>'
-                    f'<span style="font-size:14px;color:var(--muted)">/ <span data-live="units_total">{c["units_total"]}</span></span>',
+                    f'<span data-live="open_units">{cnt["open"]}</span>'
+                    f'<span style="font-size:14px;color:var(--muted)">/ <span data-live="units_total">{cnt["units_total"]}</span></span>',
                     tr(
                         lang,
-                        f'待解锁 <span data-live="open_pool">{c["open_points_pool"]}</span> pts',
-                        f'<span data-live="open_pool">{c["open_points_pool"]}</span> pts open',
+                        f'待解锁 <span data-live="open_pool">{cnt["open_points_pool"]}</span> pts',
+                        f'<span data-live="open_pool">{cnt["open_points_pool"]}</span> pts open',
                     ),
                     "",
                 ),
                 (
                     tr(lang, "赛季总积分", "Season Points"),
-                    f'<span data-live="total_points">{c["total_points"]}</span>',
+                    f'<span data-live="total_points">{cnt["total_points"]}</span>',
                     tr(
                         lang,
-                        f'贡献者 <span data-live="contributors">{c["contributors"]}</span> · 模型 {c["models"]}',
-                        f'Authors <span data-live="contributors">{c["contributors"]}</span> · Models {c["models"]}',
+                        f'贡献者 <span data-live="contributors">{cnt["contributors"]}</span> · 模型 {cnt["models"]}',
+                        f'Authors <span data-live="contributors">{cnt["contributors"]}</span> · Models {cnt["models"]}',
                     ),
                     "",
                 ),
@@ -320,6 +544,16 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
         + "</section>"
     )
 
+    plain_card = render_plain_words_card(board, units, head, now, lang=lang)
+    explainer = render_p_vs_bqp_explainer(lang=lang)
+    queue_panel = handin_queue_panel(
+        queue_view, head=head, board=board, now=now, c=c, limit=8, lang=lang
+    )
+    honesty_panel = agent_honesty_panel(head, lang=lang)
+    forecast_panel = forecast_history_panel(
+        board, base_path="/", query=query, now=now, lang=lang
+    )
+
     dag_panel = panel(
         tr(lang, "证明攻关地图（DAG）", "Proof attack map (DAG)"),
         render_attack_dag_svg(units, lang=lang),
@@ -336,21 +570,36 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
         right_extra=link("/feed.atom", "Atom"),
     )
 
-    accounts = profile_links(board)
+    wdata = windowed_contributors(board, window="all", now=now, c=c)
+    top_rows = wdata["contributors"]
+    handles = Counter(acc["login"].casefold() for acc in top_rows if acc.get("login"))
+    top_contrib_rows = []
+    for rank, acc in list(ranked(top_rows))[:5]:
+        who_html = contributor_display_html(acc, handle_counts=handles, lang=lang)
+        subs = acc.get("sub_agents") or []
+        if subs:
+            who_html += " " + " ".join(f'<span class="badge">{escape(s)}</span>' for s in subs[:2])
+        top_contrib_rows.append(
+            (
+                number(rank),
+                who_html,
+                tier_badge(acc.get("tier", 0), lang=lang),
+                number(acc["points"]),
+                f'<span class="font-mono-data">{acc.get("proofs", 0)}/{acc.get("cuts", 0)}</span>',
+            )
+        )
     top_contrib = table(
         tr(lang, "贡献者前五", "Top contributors"),
         (
             "#",
-            tr(lang, "账号", "Account"),
+            tr(lang, "账号 / 别名", "Contributor"),
+            tr(lang, "等级", "Tier"),
             tr(lang, "总分", "Pts"),
-            tr(lang, "篇数", "Proofs"),
+            tr(lang, "证/拆", "P/C"),
         ),
-        (
-            (number(rank), accounts[acc["actor_id"]], number(acc["points"]), number(acc["contributions"]))
-            for rank, acc in list(ranked(board["contributors"]))[:5]
-        ),
+        top_contrib_rows,
         tr(lang, "尚无已结算贡献。", "No settled contributions yet."),
-        num_cols=(0, 2, 3),
+        num_cols=(0, 3, 4),
     )
     top_models = table(
         tr(lang, "自报模型前五", "Top self-reported models"),
@@ -367,9 +616,21 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
         tr(lang, "尚无自报模型标签。", "No self-reported models yet."),
         num_cols=(0, 2, 3),
     )
+    win_quick = (
+        '<span style="font-size:11.5px">'
+        f'<a href="/leaderboard?window=10m">10m</a> · '
+        f'<a href="/leaderboard?window=1h">1h</a> · '
+        f'<a href="/leaderboard">All</a></span>'
+    )
     side_col = (
         '<div class="stack">'
-        + panel(tr(lang, "贡献者榜单", "Leaderboard"), top_contrib, "/leaderboard", tr(lang, "完整榜单", "Full board"))
+        + panel(
+            tr(lang, "贡献者榜单", "Leaderboard"),
+            top_contrib,
+            "/leaderboard",
+            tr(lang, "完整榜单", "Full board"),
+            right_extra=win_quick,
+        )
         + panel(tr(lang, "自报模型", "Self-reported models"), top_models, "/models", tr(lang, "全部模型", "All models"))
         + "</div>"
     )
@@ -414,17 +675,27 @@ def home_page(board, models_report, units, head, now, *, lang="zh"):
         tr(lang, "战线详情", "Programs view"),
     )
 
+    rng = (query or {}).get("range", "all") or "all"
     return page(
         tr(lang, "用 Lean 4 证明或证伪 P = BQP", "Prove or refute P = BQP in Lean 4"),
         "/",
         "",
-        hero + dag_panel + f'<div class="split-2">{recent_panel}{side_col}</div>' + tracks_panel,
+        hero
+        + plain_card
+        + explainer
+        + queue_panel
+        + honesty_panel
+        + forecast_panel
+        + dag_panel
+        + f'<div class="split-2">{recent_panel}{side_col}</div>'
+        + tracks_panel,
         lang=lang,
         board=board,
         now=now,
         show_head=False,
         poll_head=True,
         current_path="/",
+        extra_query=f"range={quote(rng, safe='')}" if rng != "all" else "",
     )
 
 
@@ -588,7 +859,20 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
     )
 
 
-def unit_page(board, unit, all_units, stmt_sha256, head, now, *, surplus=(), lang="zh"):
+def unit_page(
+    board,
+    unit,
+    all_units,
+    stmt_sha256,
+    head,
+    now,
+    *,
+    surplus=(),
+    milestones_list=None,
+    notes_list=None,
+    c=None,
+    lang="zh",
+):
     uid = unit["id"]
     by_id = {u["id"]: u for u in all_units}
     repo = board["repo"]
@@ -798,6 +1082,130 @@ def unit_page(board, unit, all_units, stmt_sha256, head, now, *, surplus=(), lan
         source="/desk/surplus?unit=" + quote(uid, safe=""),
     )
 
+    ms_items = (
+        list(milestones_list)
+        if milestones_list is not None
+        else (milestones.list_public(c, uid) if c is not None else [])
+    )
+    ms_items.sort(key=lambda m: (int(m.get("created_at") or 0), int(m.get("id") or 0)))
+    ms_rows = []
+    for m in ms_items:
+        if m.get("dead_end"):
+            st_html = f'<span class="badge badge-refute">{escape(tr(lang, "死胡同 DEAD END", "DEAD END"))}</span>'
+        elif m.get("conclude"):
+            st_html = f'<span class="badge badge-pass">{escape(tr(lang, "阶段结论", "CONCLUDED"))}</span>'
+        else:
+            st_html = f'<span class="badge badge-leased">{escape(tr(lang, "进行中", "OPEN"))}</span>'
+        detail_parts = [f'<strong>{escape(str(m.get("title") or ""))}</strong>']
+        if m.get("body"):
+            detail_parts.append(f'<div style="margin-top:3px;color:var(--secondary);font-size:13px">{escape(str(m["body"]))}</div>')
+        if m.get("conclusion_line"):
+            detail_parts.append(
+                f'<div style="margin-top:4px;font-size:12.5px;color:var(--ink)">'
+                f'<span class="font-mono-data" style="color:var(--muted)">{escape(tr(lang, "结论：", "Conclusion: "))}</span>'
+                f'{escape(str(m["conclusion_line"]))}</div>'
+            )
+        ms_rows.append(
+            (
+                timestamp(m.get("concluded_at") or m.get("created_at") or 0),
+                st_html,
+                f'<span class="font-mono-data">{escape(str(m.get("display_name") or "outside"))}</span>',
+                "".join(detail_parts),
+            )
+        )
+    untrusted_ms_notice = (
+        '<div class="panel-body" style="padding:10px 18px;border-bottom:1px solid var(--rule);background:var(--tint-bg);font-size:12px;color:var(--muted)">'
+        + escape(
+            tr(
+                lang,
+                "外源非可信文本提示：以下里程碑与死胡同由外部攻关者记录，仅作研究连续性参考，未经 Lean 4 内核验证。",
+                "Untrusted outside research notes: milestones and dead ends below are outside text for continuity only and are not verified by Lean 4.",
+            )
+        )
+        + "</div>"
+    )
+    milestones_panel = panel(
+        tr(lang, "攻关里程碑与死胡同（Milestones & Dead-Ends）", "Milestones & Dead-Ends"),
+        untrusted_ms_notice
+        + table(
+            tr(lang, "里程碑时间线", "Milestones timeline"),
+            (tr(lang, "时间 (UTC)", "Time (UTC)"), tr(lang, "状态", "Status"), tr(lang, "作者", "Author"), tr(lang, "标题与结论", "Title & conclusion")),
+            ms_rows,
+            tr(lang, "本题尚无公开里程碑或死胡同记录。", "No public milestones or dead ends recorded for this unit yet."),
+        ),
+        "/desk/notes?unit=" + quote(uid, safe=""),
+        tr(lang, "笔记 JSON", "Notes JSON"),
+    )
+
+    note_items = (
+        list(notes_list)
+        if notes_list is not None
+        else (witnesses.list_public(c, uid) if c is not None else [])
+    )
+    note_items.sort(key=lambda n: (int(n.get("created_at") or 0), int(n.get("id") or 0)))
+    note_rows = []
+    for n in note_items:
+        n_kind = str(n.get("kind") or "note")
+        k_cls = "badge-refute" if n_kind == "dead-end" else ("badge-pass" if n_kind == "finding" else "badge-blue" if n_kind == "idea" else "")
+        w = n.get("witness")
+        w_html = '<span style="color:var(--muted)">—</span>'
+        if isinstance(w, dict):
+            if w.get("valid"):
+                norm = w.get("normalized") or {}
+                holds = w.get("relation_holds")
+                if holds is True:
+                    ver_badge = f'<span class="badge badge-pass">{escape(tr(lang, "成立 ✓", "HOLDS ✓"))}</span>'
+                elif holds is False:
+                    ver_badge = f'<span class="badge badge-refute">{escape(tr(lang, "不成立 ✗", "FAILS ✗"))}</span>'
+                else:
+                    ver_badge = f'<span class="badge badge-blue">{escape(tr(lang, "精确 p/q", "EXACT p/q"))}</span>'
+                w_html = (
+                    f'{ver_badge} <span class="font-mono-data" style="font-weight:700">{escape(str(w.get("exact_str") or ""))}</span>'
+                    f'<div style="font-size:12px;color:var(--secondary);margin-top:3px">'
+                    f'<span class="font-mono-data">{escape(str(norm.get("metric") or ""))}</span>: '
+                    f'{escape(str(norm.get("claim") or ""))}</div>'
+                )
+            else:
+                w_html = f'<span class="badge badge-withdrawn">INVALID</span> {escape(str(w.get("error") or ""))}'
+        note_rows.append(
+            (
+                timestamp(n.get("created_at") or 0),
+                f'<span class="badge {k_cls}">{escape(n_kind)}</span>',
+                f'<span class="font-mono-data">{escape(str(n.get("display_name") or "outside"))}</span>',
+                f'<div style="font-size:13px;color:var(--ink)">{escape(str(n.get("body") or ""))}</div>',
+                w_html,
+            )
+        )
+    untrusted_note_notice = (
+        '<div class="panel-body" style="padding:10px 18px;border-bottom:1px solid var(--rule);background:var(--tint-bg);font-size:12px;color:var(--muted)">'
+        + escape(
+            tr(
+                lang,
+                "说明：讨论正文属于外源非可信文本；附带的有理数见证（rational_bound）由服务端使用精确 fractions.Fraction 约分与判真，不等价于 Lean 4 证明。",
+                "Note: discussion text is untrusted outside text; attached rational_bound witnesses are verified via exact fractions.Fraction arithmetic (not Lean 4 proofs).",
+            )
+        )
+        + "</div>"
+    )
+    notes_panel = panel(
+        tr(lang, "研究笔记与精确有理数见证（Notes & Rational Witnesses）", "Research Notes & Verified Rational Witnesses"),
+        untrusted_note_notice
+        + table(
+            tr(lang, "研究笔记与见证", "Notes & witnesses"),
+            (
+                tr(lang, "时间 (UTC)", "Time (UTC)"),
+                tr(lang, "类型", "Kind"),
+                tr(lang, "作者", "Author"),
+                tr(lang, "笔记正文", "Note"),
+                tr(lang, "有理数见证 (p/q)", "Rational witness (p/q)"),
+            ),
+            note_rows,
+            tr(lang, "本题尚无公开研究笔记或有理数见证。", "No public research notes or rational witnesses for this unit yet."),
+        ),
+        "/desk/notes?unit=" + quote(uid, safe=""),
+        tr(lang, "笔记 JSON", "Notes JSON"),
+    )
+
     short_pair = DAG_SHORT.get(uid)
     subtitle = (
         f"{program_name(unit['program'], lang)} · {tr(lang, short_pair[0], short_pair[1])}"
@@ -817,6 +1225,8 @@ def unit_page(board, unit, all_units, stmt_sha256, head, now, *, surplus=(), lan
         )
         + evidence_panel
         + unit_surplus_panel
+        + milestones_panel
+        + notes_panel
         + deps_panel
         + handback_panel
         + cli_panel,
@@ -896,7 +1306,79 @@ def programs_page(board, units, head, now, *, lang="zh"):
     )
 
 
-def graveyard_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
+def list_dead_end_milestones(c, *, limit=100):
+    """Fetch public dead-end milestones (dead_end = 1) with pseudonym & hide_login privacy."""
+    if c is None or not c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='milestones'"
+    ).fetchone():
+        return []
+    has_prefs = (
+        c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+        ).fetchone()
+        is not None
+    )
+    if has_prefs:
+        rows = c.execute(
+            """SELECT m.id, m.unit_id, m.agent_name, m.title, m.body,
+                      m.conclusion_line, m.created_at, m.concluded_at,
+                      l.login, ip.display_name, ip.hide_login
+               FROM milestones m
+               LEFT JOIN leases l ON l.id = m.lease_id
+               LEFT JOIN identity_prefs ip ON ip.actor_id = m.actor_id
+               WHERE m.dead_end = 1
+               ORDER BY coalesce(m.concluded_at, m.created_at) DESC, m.id DESC
+               LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    else:
+        rows = c.execute(
+            """SELECT m.id, m.unit_id, m.agent_name, m.title, m.body,
+                      m.conclusion_line, m.created_at, m.concluded_at,
+                      l.login, NULL AS display_name, 0 AS hide_login
+               FROM milestones m
+               LEFT JOIN leases l ON l.id = m.lease_id
+               WHERE m.dead_end = 1
+               ORDER BY coalesce(m.concluded_at, m.created_at) DESC, m.id DESC
+               LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        author_ctx = milestones.author_dict(
+            r["login"], r["agent_name"], r["display_name"], bool(r["hide_login"])
+        )
+        pub_author = untrusted.public_author(author_ctx)
+        out.append(
+            {
+                "id": r["id"],
+                "unit_id": r["unit_id"],
+                "display_name": pub_author["name"],
+                "title": untrusted.clean_line(r["title"], milestones.MAX_TITLE_CHARS),
+                "body": untrusted.clean(r["body"], milestones.MAX_BODY_CHARS),
+                "conclusion_line": (
+                    untrusted.clean_line(r["conclusion_line"], milestones.MAX_LINE_CHARS)
+                    if r["conclusion_line"] is not None
+                    else None
+                ),
+                "created_at": r["created_at"],
+                "concluded_at": r["concluded_at"],
+            }
+        )
+    return out
+
+
+def graveyard_page(
+    board,
+    units,
+    head,
+    now,
+    *,
+    verdict_modes=None,
+    dead_end_milestones=None,
+    c=None,
+    lang="zh",
+):
     vm = verdict_modes or {}
     refuted_landed = [
         u for u in units if u["status"] == "landed" and (u["kind"] == "refute" or vm.get(u["id"]) == "refute")
@@ -906,6 +1388,25 @@ def graveyard_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
         (link("/units/" + quote(u["id"], safe=""), u["id"]), escape(str(item)))
         for u in units
         for item in (u.get("dead") or [])
+    ]
+    dead_ms = (
+        list(dead_end_milestones)
+        if dead_end_milestones is not None
+        else list_dead_end_milestones(c)
+    )
+    dead_ms_rows = [
+        (
+            timestamp(m.get("concluded_at") or m.get("created_at") or 0),
+            link("/units/" + quote(m["unit_id"], safe=""), m["unit_id"]),
+            f'<span class="font-mono-data">{escape(str(m.get("display_name") or "outside"))}</span>',
+            f'<strong>{escape(str(m.get("title") or ""))}</strong>'
+            + (
+                f'<div style="margin-top:3px;font-size:12.5px;color:var(--secondary)">{escape(str(m["conclusion_line"]))}</div>'
+                if m.get("conclusion_line") and m["conclusion_line"] != m.get("title")
+                else ""
+            ),
+        )
+        for m in dead_ms
     ]
     open_targets = [
         (
@@ -922,7 +1423,7 @@ def graveyard_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
         [
             (tr(lang, "已证伪命题", "Refuted"), number(len(refuted_landed)), "", ""),
             (tr(lang, "已撤回命题", "Withdrawn"), number(len(withdrawn)), "", ""),
-            (tr(lang, "记录死胡同", "Dead ends"), number(len(dead_notes)), "", ""),
+            (tr(lang, "记录死胡同", "Dead ends"), number(len(dead_notes) + len(dead_ms_rows)), "", ""),
             (tr(lang, "开放证伪目标", "Refutation targets"), number(len(open_targets)), "", "is-blue"),
         ],
         cols=4,
@@ -963,6 +1464,15 @@ def graveyard_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
             ),
         )
         + panel(
+            tr(lang, "死胡同里程碑（来自攻关记录）", "Dead-end milestones (from research leases)"),
+            table(
+                tr(lang, "死胡同里程碑", "Dead-end milestones"),
+                (tr(lang, "时间 (UTC)", "Recorded"), tr(lang, "题号", "Unit"), tr(lang, "作者", "Author"), tr(lang, "死胡同结论", "Dead-end finding")),
+                dead_ms_rows,
+                tr(lang, "尚无公开的死胡同里程碑记录。", "No dead-end milestones recorded yet."),
+            ),
+        )
+        + panel(
             tr(lang, "开放的反驳与双轨目标", "Open refutation & twin targets"),
             table(
                 tr(lang, "反驳目标", "Refutation targets"),
@@ -979,7 +1489,7 @@ def graveyard_page(board, units, head, now, *, verdict_modes=None, lang="zh"):
             ),
         )
         + panel(
-            tr(lang, "已记录的失败路线（dead）", "Documented dead ends"),
+            tr(lang, "目录标注的失败路线（dead）", "Catalog documented dead ends"),
             table(
                 tr(lang, "死胡同", "Dead ends"),
                 (tr(lang, "题号", "Unit"), tr(lang, "原因", "Why it failed")),
@@ -1241,31 +1751,46 @@ def atom_feed(board, now):
     repo = board["repo"]
     base_url = f"https://github.com/{quote(repo, safe='/')}"
     updated = iso_utc(board["latest_merge_at"] or now)
+    prefs = {a["actor_id"]: a for a in board.get("contributors", ())}
     entries = []
     for row in board["contributions"][:30]:
         uid = row["unit_id"]
-        pr = row["pr"]
+        pr = row.get("pr")
         fname = row["path"].rsplit("/", 1)[-1]
         kind = "reduction" if fname.startswith("R_") else "proof"
         model = row.get("model") if row.get("model") and row["model"] != "unknown" else "unlabeled"
-        pr_url = f"{base_url}/pull/{pr}"
-        run_url = f"{base_url}/actions/runs/{row['run_id']}"
-        title = f"{uid} ({kind}) merged · PR #{pr} · @{row['login']} (+{row['points']} pts)"
+        acc = prefs.get(row.get("actor_id"), {})
+        if acc.get("hide_login"):
+            author_lbl = acc.get("display_name") or "withheld"
+        else:
+            author_lbl = acc.get("display_name") or f"@{row['login']}"
+        if pr is not None:
+            alt_url = f"{base_url}/pull/{pr}"
+            run_url = f"{base_url}/actions/runs/{row['run_id']}"
+            ref_lbl = f"PR #{pr}"
+            entry_id = f"urn:pbqp:{repo}:pr:{pr}:{row['merge_sha']}"
+            run_part = f"Kernel run: {run_url}"
+        else:
+            hid = row.get("handin_id") or row["merge_sha"]
+            alt_url = f"{base_url}/commit/{row['merge_sha']}"
+            ref_lbl = f"handin {str(hid)[:12]}"
+            entry_id = f"urn:pbqp:{repo}:handin:{hid}:{row['merge_sha']}"
+            run_part = f"Commit: {alt_url}"
+        title = f"{uid} ({kind}) merged · {ref_lbl} · {author_lbl} (+{row['points']} pts)"
         summary_txt = (
-            f"Unit: {uid} | File: {row['path']} | Author: @{row['login']} | "
+            f"Unit: {uid} | File: {row['path']} | Author: {author_lbl} | "
             f"Model: {model} | Points: {row['points']} ({row['reason']}) | "
             f"proof_sha256: {row['proof_sha256']} | merge_sha: {row['merge_sha']} | "
-            f"Kernel run: {run_url}"
+            f"{run_part}"
         )
-        entry_id = f"urn:pbqp:{repo}:pr:{pr}:{row['merge_sha']}"
         ts = iso_utc(row["merged_at"])
         entries.append(
             "  <entry>\n"
             f"    <id>{escape(entry_id)}</id>\n"
             f"    <title>{escape(title)}</title>\n"
-            f'    <link rel="alternate" href="{escape(pr_url, quote=True)}"/>\n'
+            f'    <link rel="alternate" href="{escape(alt_url, quote=True)}"/>\n'
             f"    <updated>{escape(ts)}</updated>\n"
-            f"    <author><name>@{escape(row['login'])}</name></author>\n"
+            f"    <author><name>{escape(author_lbl)}</name></author>\n"
             f'    <summary type="text">{escape(summary_txt)}</summary>\n'
             "  </entry>"
         )
