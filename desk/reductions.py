@@ -1,9 +1,12 @@
 """Derive the bounded research graph from matched Git and kernel observations in merge order."""
 
 from collections import defaultdict
+import json
 from pathlib import PurePosixPath
 
 from . import frozen
+
+MAX_DEPTH = 6
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS compositions (
  plan TEXT NOT NULL, revision TEXT NOT NULL, run_id INTEGER NOT NULL, proof_sha256 TEXT NOT NULL,
@@ -53,11 +56,13 @@ def composition(plan, statement):
 
 
 class Study:
-    def __init__(self, pairs, units, env, certificates):
+    def __init__(self, pairs, units, env, certificates, *, handin_reductions=()):
         self.children, self.origins, self.ready, self.closed = {}, defaultdict(list), {}, {}
         self.surplus, self.retired = set(), set()
         self.earned, self.admitted, self.archived = set(), {}, {}
+        self._units_by_id = dict(units)
         direct, paths, cuts, current = {}, set(), defaultdict(dict), set()
+        version_authors, version_sigs = defaultdict(set), defaultdict(set)
         support, finished_versions = defaultdict(set), {}
         for a, m, _ in pairs:
             uid, path = a["unit"], a["path"]
@@ -100,15 +105,101 @@ class Study:
                 self.surplus.add(a["pr"])
                 continue
             cuts[version][signature] = (a, m, kids)
+            version_authors[version].add(m["actor_id"])
+            version_sigs[version].add(signature)
             for k in kids:
                 self.admitted[k["id"]] = k
                 support[k['id']].add(version)
                 if version not in current:
                     continue
                 self.children[k["id"]] = k
+                self._units_by_id[k["id"]] = k
                 self.origins[k["id"]].append(
                     dict(parent=uid, path=path, sha256=a["sha256"], goal=a["statement_sha256"])
                 )
+
+        # Feed landed direct reduce hand-ins into the dynamic cut DAG (allowing nested cuts up to MAX_DEPTH).
+        pending_handins = list(handin_reductions)
+        for _ in range(MAX_DEPTH + 1):
+            if not pending_handins:
+                break
+            progressed = False
+            remaining = []
+            for h in pending_handins:
+                uid = h.get("unit_id")
+                parent = units.get(uid) or self.children.get(uid)
+                if parent is None:
+                    remaining.append(h)
+                    continue
+                if (
+                    not parent.get("reductions")
+                    or parent.get("kind") != "prove"
+                    or frozen.sha(parent["statement"].encode()) != h.get("statement_sha256")
+                ):
+                    continue
+                raw_v = h.get("verdict_json")
+                if not raw_v:
+                    continue
+                try:
+                    verdict = json.loads(raw_v) if isinstance(raw_v, str) else raw_v
+                except (ValueError, RecursionError):
+                    continue
+                kids_text = verdict.get("children") if isinstance(verdict, dict) else None
+                if (
+                    not isinstance(kids_text, list)
+                    or not 2 <= len(kids_text) <= 4
+                    or not all(frozen.valid_text(k) for k in kids_text)
+                    or len(set(kids_text)) != len(kids_text)
+                ):
+                    continue
+                anc = self.ancestors(uid)
+                if anc["depth"] >= MAX_DEPTH:
+                    continue
+                forbidden_hashes = anc["statement_hashes"] | {h["statement_sha256"]}
+                forbidden_ids = anc["unit_ids"] | {uid}
+                imports = sorted(set(parent.get("imports") or ("PEqualBQP.Defs",)))
+                practice = bool(parent.get("practice_only"))
+                kids = [
+                    dict(frozen.child(s, imports, env, practice), reductions=True)
+                    for s in kids_text
+                ]
+                if any(
+                    k["id"] in forbidden_ids or frozen.sha(k["statement"].encode()) in forbidden_hashes
+                    for k in kids
+                ):
+                    continue
+                version = (uid, h["statement_sha256"], env, tuple(imports), practice)
+                signature = tuple(sorted(k["id"] for k in kids))
+                actor_id = h.get("actor_id")
+                if (
+                    uid in direct
+                    or actor_id in version_authors[version]
+                    or signature in version_sigs[version]
+                    or len(version_sigs[version]) >= 3
+                ):
+                    continue
+                version_authors[version].add(actor_id)
+                version_sigs[version].add(signature)
+                for k in kids:
+                    if k["id"] not in self.admitted:
+                        self.admitted[k["id"]] = k
+                    else:
+                        self.admitted[k["id"]] = dict(self.admitted[k["id"]], reductions=True)
+                    support[k["id"]].add(version)
+                    self.children[k["id"]] = dict(k, reductions=True)
+                    self._units_by_id[k["id"]] = self.children[k["id"]]
+                    self.origins[k["id"]].append(
+                        dict(
+                            parent=uid,
+                            path=h["path"],
+                            sha256=h["proof_sha256"],
+                            goal=h["statement_sha256"],
+                        )
+                    )
+                progressed = True
+            pending_handins = remaining
+            if not progressed:
+                break
 
         self.completion = {}
         for version, alternatives in cuts.items():
@@ -175,3 +266,42 @@ class Study:
                 o["parent"] in direct or o["parent"] in self.closed for o in origins
             ):
                 self.retired.add(uid)
+
+    def ancestors(self, uid):
+        """Return strict ancestor unit IDs, statement SHA-256 hashes, and max hop depth from roots."""
+        unit_ids = set()
+        statement_hashes = set()
+        visiting = {uid}
+        depth_memo = {}
+
+        def walk(node_id):
+            if node_id in depth_memo:
+                return depth_memo[node_id]
+            origins = self.origins.get(node_id)
+            if not origins:
+                depth_memo[node_id] = 0
+                return 0
+            best = 0
+            for o in origins:
+                pid = o["parent"]
+                unit_ids.add(pid)
+                if o.get("goal"):
+                    statement_hashes.add(o["goal"])
+                parent_unit = self._units_by_id.get(pid)
+                if parent_unit and parent_unit.get("statement"):
+                    statement_hashes.add(frozen.sha(parent_unit["statement"].encode()))
+                if pid not in visiting:
+                    visiting.add(pid)
+                    d = walk(pid)
+                    visiting.remove(pid)
+                    if d + 1 > best:
+                        best = d + 1
+            depth_memo[node_id] = best
+            return best
+
+        depth = walk(uid)
+        return {
+            "unit_ids": unit_ids,
+            "statement_hashes": statement_hashes,
+            "depth": depth,
+        }

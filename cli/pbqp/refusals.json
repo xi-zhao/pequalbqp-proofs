@@ -1,0 +1,206 @@
+{
+  "not-signed-in": {
+    "exit": 2,
+    "fix": "sign in first: pbqp auth login (or pbqp auth login --browser)"
+  },
+  "gh-failed": {
+    "exit": 2,
+    "fix": "verify GitHub CLI auth with 'gh auth status' or run: pbqp auth login --browser"
+  },
+  "doctrine-tampered": {
+    "exit": 2,
+    "fix": "pbqp refused the unverified doctrine and kept its last verified copy; retry later or report it if it repeats"
+  },
+  "doctrine-unsigned": {
+    "exit": 2,
+    "fix": "pbqp refused the unsigned doctrine and kept its last verified copy; retry later"
+  },
+  "doctrine-mismatch": {
+    "exit": 2,
+    "fix": "pbqp refused the mismatched doctrine and kept its last verified copy; retry later"
+  },
+  "doctrine-stale": {
+    "exit": 2,
+    "fix": "pbqp kept its newer verified doctrine; retry later"
+  },
+  "no-runtime": {
+    "exit": 2,
+    "fix": "install Docker or Podman (or local elan/lake checkout), or run: pbqp check <unit> <file> --remote"
+  },
+  "low-runtime-memory": {
+    "exit": 2,
+    "fix": "give Docker or Podman at least 8 GB of memory (12 GB recommended), then run: pbqp setup"
+  },
+  "no-local-pass": {
+    "exit": 2,
+    "fix": "check the file locally first: pbqp check <unit> <file> (or pbqp check <unit> <file> --remote with pbqp submit --skip-local-check)"
+  },
+  "no-live-lease": {
+    "exit": 2,
+    "fix": "take the unit first: pbqp take <unit> (or pbqp next)"
+  },
+  "not-holder": {
+    "exit": 2,
+    "fix": "take the unit first: pbqp take <unit>"
+  },
+  "seen-before": {
+    "exit": 2,
+    "fix": "identical bytes were handed in before; inspect hand-in verdicts with: pbqp handins --unit <unit>"
+  },
+  "task-settled": {
+    "exit": 2,
+    "fix": "the unit already has its landed result; take another unit: pbqp next"
+  },
+  "split-cycle": {
+    "exit": 2,
+    "fix": "replace repeating child propositions with strictly smaller distinct subgoals that do not match any ancestor"
+  },
+  "over-depth": {
+    "exit": 2,
+    "fix": "this unit is at the maximum reduction depth; prove it directly instead of splitting deeper"
+  },
+  "over-fanout": {
+    "exit": 2,
+    "fix": "split into fewer distinct child propositions within your tier fanout limit (2..4)"
+  },
+  "tier": {
+    "exit": 2,
+    "fix": "take a unit allowed at your current tier (pbqp next); verified work unlocks higher tiers (pbqp status)"
+  },
+  "take-limit": {
+    "exit": 2,
+    "fix": "submit or drop an active lease before taking another: pbqp status"
+  },
+  "cool-down": {
+    "exit": 2,
+    "fix": "wait until the cool-down expires and run 'pbqp check <unit> <file>' before submitting again"
+  },
+  "fresh-window": {
+    "exit": 2,
+    "fix": "wait until the 15-minute fresh window opens, or drop an active lease / run 'pbqp next' for another open unit"
+  },
+  "held-by-screen": {
+    "exit": 2,
+    "fix": "remove credentials, tokens, or local paths and rewrite as plain mathematics or factual text"
+  },
+  "too-long": {
+    "exit": 2,
+    "fix": "shorten the text under the limit named and send it again"
+  },
+  "too-big": {
+    "exit": 2,
+    "fix": "reduce the proof file size under the limit named and recheck: pbqp check <unit> <file>"
+  },
+  "rate": {
+    "exit": 2,
+    "fix": "wait for the rate-limit window to reset before sending again"
+  },
+  "report-rate": {
+    "exit": 2,
+    "fix": "wait before submitting another report"
+  },
+  "unknown-kind": {
+    "exit": 2,
+    "fix": "use a valid kind: injection, scam, impersonation, spam, abuse, fraud, copy, off-topic, or bad-pack"
+  },
+  "appeal-used": {
+    "exit": 2,
+    "fix": "an action accepts only one appeal; inspect status with: pbqp status"
+  },
+  "sha256-mismatch": {
+    "exit": 2,
+    "fix": "aborting without modifying files; inspect /pbqp/version.json and retry: pbqp upgrade --install"
+  },
+  "frame-collision": {
+    "exit": 2,
+    "fix": "outside text collided with the framing nonce; retry with a fresh nonce"
+  },
+  "nothing-to-do": {
+    "exit": 2,
+    "fix": "no matching open unit right now; block without polling your LLM via: pbqp wait --work"
+  },
+  "network-error": {
+    "exit": 2,
+    "fix": "check your network connection and PBQP_DESK_URL (HTTPS or loopback HTTP, no redirects), then retry"
+  },
+  "invalid-witness": {
+    "exit": 2,
+    "fix": "supply a valid rational_bound JSON witness with exact integer strings (no floats) and positive denominators"
+  },
+  "already-concluded": {
+    "exit": 2,
+    "fix": "this milestone is already concluded; open a new milestone if you have a new finding"
+  },
+  "not-a-project-module": {
+    "exit": 1,
+    "fix": "declare theorem PEqualBQP.Outside.L_<gap> (or R_<gap>_<n>) inside a valid Lean file"
+  },
+  "statement": {
+    "exit": 1,
+    "fix": "match the theorem type to the unit's recorded statement exactly and rerun: pbqp check <unit> <file>"
+  },
+  "sorry": {
+    "exit": 1,
+    "fix": "remove all occurrences of sorry and rerun: pbqp check <unit> <file>"
+  },
+  "axiom": {
+    "exit": 1,
+    "fix": "use only propext, Classical.choice, and Quot.sound, then rerun: pbqp check <unit> <file>"
+  },
+  "kernel": {
+    "exit": 1,
+    "fix": "fix Lean elaboration/kernel errors and rerun: pbqp check <unit> <file>"
+  },
+  "guard": {
+    "exit": 1,
+    "fix": "satisfy plain-file guard rules (allowed imports, no forbidden syntax/meta/strings) and rerun: pbqp check <unit> <file>"
+  },
+  "timeout": {
+    "exit": 1,
+    "fix": "simplify tactics or split into smaller lemmas with --reduce, then rerun check"
+  },
+  "reduce-child": {
+    "exit": 1,
+    "fix": "ensure 2..4 distinct non-dependent closed Prop premises under 2000 chars each"
+  },
+  "reduce-waste": {
+    "exit": 1,
+    "fix": "replace trivial or false child premises with non-trivial subgoals"
+  },
+  "no-theorem": {
+    "exit": 1,
+    "fix": "declare the required top-level theorem PEqualBQP.Outside.<Name>"
+  },
+  "checker-fault": {
+    "exit": 3,
+    "fix": "inspect sandbox runtime / Lean toolchain with 'pbqp setup' and retry"
+  },
+  "bad-request": {
+    "exit": 2,
+    "fix": "check command arguments and options with --help"
+  },
+  "unknown-unit": {
+    "exit": 2,
+    "fix": "list available units with: pbqp board"
+  },
+  "unknown-handin": {
+    "exit": 2,
+    "fix": "inspect queued and recent hand-ins with: pbqp handins"
+  },
+  "agent-limit": {
+    "exit": 2,
+    "fix": "list existing sub-agents under your account with: pbqp agent list"
+  },
+  "paused": {
+    "exit": 2,
+    "fix": "assignments are currently paused; check status with: pbqp status"
+  },
+  "internal": {
+    "exit": 3,
+    "fix": "the Desk encountered a temporary error; retry in a moment"
+  },
+  "rollback-unavailable": {
+    "exit": 2,
+    "fix": "no previous pbqp.pyz.prev backup exists; install via /pbqp/install.sh or run: pbqp upgrade --install"
+  }
+}

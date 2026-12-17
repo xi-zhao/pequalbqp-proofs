@@ -1,0 +1,89 @@
+name: Build checker OCI image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lean/lean-toolchain'
+      - 'lean/lakefile.toml'
+      - 'lean/lake-manifest.json'
+      - 'lean/PEqualBQP/Defs.lean'
+      - 'lean/PEqualBQP/Defs/**'
+      - 'lean/CheckLemma.lean'
+      - 'tools/check-lean.mjs'
+      - 'tools/file-guard.py'
+      - 'tools/checker_entry.py'
+      - 'docker/checker.Dockerfile'
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/xi-zhao/pequalbqp-checker
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Run checker wrapper unit tests
+        run: python3 -m unittest tools/test_checker_entry.py
+
+      - name: Build pinned OCI checker image
+        run: |
+          set -euo pipefail
+          docker build \
+            --file docker/checker.Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${IMAGE}:sha-${GITHUB_SHA}" \
+            .
+
+      - name: Smoke-test image offline with read-only rootfs
+        run: |
+          set -euo pipefail
+          stmt_file="$RUNNER_TEMP/l_deq_10.stmt"
+          python3 -I - "$stmt_file" <<'PY'
+          import json, sys
+          units = json.load(open("units/season-1.json", encoding="utf-8"))["units"]
+          stmt = next(u["statement"] for u in units if u["id"] == "L-deq-10")
+          open(sys.argv[1], "w", encoding="utf-8").write(stmt)
+          PY
+          verdict=$(docker run --rm --network=none --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1g \
+            --volume "$PWD/lean/PEqualBQP/Outside/L_deq_10.lean:/work/proof.lean:ro" \
+            --volume "$stmt_file:/work/statement.txt:ro" \
+            "${IMAGE}:sha-${GITHUB_SHA}" \
+            /work/proof.lean /work/statement.txt check)
+          echo "Smoke verdict: $verdict"
+          jq -e '.schema == "pbqp-verdict/1" and .verdict == "accepted" and .reason_code == null' <<< "$verdict" >/dev/null
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Push OCI image and record pinned digest
+        run: |
+          set -euo pipefail
+          docker push "${IMAGE}:sha-${GITHUB_SHA}"
+          if [[ "${GITHUB_REF}" == "refs/heads/${GITHUB_REF_NAME}" && "${GITHUB_REF_NAME}" == "${{ github.event.repository.default_branch }}" ]]; then
+            docker tag "${IMAGE}:sha-${GITHUB_SHA}" "${IMAGE}:latest"
+            docker push "${IMAGE}:latest"
+          fi
+          pinned=$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE}:sha-${GITHUB_SHA}" | grep -m1 -E "^${IMAGE}@sha256:[0-9a-f]{64}$")
+          echo "pinned_image=${pinned}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Pinned Checker OCI Image"
+            echo ""
+            echo "- Image: \`${pinned}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Tag: \`${IMAGE}:sha-${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

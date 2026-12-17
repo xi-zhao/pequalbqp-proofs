@@ -111,8 +111,9 @@ class ForkPreflightTests(unittest.TestCase):
                 for flag in ('--same-repo', '--allow-no-fork'):
                     client.main([*argv, flag])
             self.assertEqual(take.call_count, 4)
-            self.assertLess((ROOT / 'tools/install-pbqp.sh').read_text().index('pbqp.sh" login --check-fork'),
-                            (ROOT / 'tools/install-pbqp.sh').read_text().index('Next steps:'))
+            inst_text = (ROOT / 'tools/install-pbqp.sh').read_text()
+            self.assertLess(inst_text.index('PBQP_SHA256'), inst_text.index('mv -f "$tmp" "$lib/pbqp.pyz"'))
+            self.assertNotIn('git clone', inst_text)
 
 
 class DeployTests(unittest.TestCase):

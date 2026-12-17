@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fleet, forecasts, public
+from . import attribution, auth, cli_dist, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -41,7 +41,13 @@ def post_body(env):
     if not re.fullmatch(r"[0-9]{1,10}", length):
         raise DeskError(411, "Content-Length required")
     # Four 2000-character children can expand to 96 kB of JSON surrogate escapes.
-    limit = 128 * 1024 if env.get('PATH_INFO') == '/desk/receipts' else MAX_BODY
+    path_info = env.get("PATH_INFO")
+    if path_info in ("/desk/receipts", "/desk/handin", "/desk/judge/verdict"):
+        limit = 128 * 1024
+    elif path_info in ("/desk/milestone", "/desk/say"):
+        limit = 16 * 1024
+    else:
+        limit = MAX_BODY
     if int(length) > limit:
         raise DeskError(413, "body too large")
     data = env["wsgi.input"].read(int(length))
@@ -102,13 +108,33 @@ def _is_html_path(path):
 
 
 class Application:
-    def __init__(self, ledger, client_id, key, clock=time.time, *, fleet_key=None, open_intake=True):
+    def __init__(
+        self,
+        ledger,
+        client_id,
+        key,
+        clock=time.time,
+        *,
+        fleet_key=None,
+        judge_key=None,
+        open_intake=True,
+        gist_fetcher=None,
+    ):
         if not client_id or len(key) < 32:
             raise ValueError(
                 "configure a GitHub OAuth client ID and a receipt secret of at least 32 bytes"
             )
         if fleet_key is not None and len(fleet_key) < 32:
             raise ValueError("PBQP_FLEET_KEY must be at least 32 bytes when configured")
+        if isinstance(judge_key, str):
+            judge_key = judge_key.encode("utf-8")
+        if judge_key is not None:
+            if len(judge_key) < 32:
+                raise ValueError("PBQP_JUDGE_KEY must be at least 32 bytes when configured")
+            if hmac.compare_digest(judge_key, key):
+                raise ValueError("PBQP_JUDGE_KEY must be distinct from PBQP_DESK_RECEIPT_KEY")
+            if fleet_key is not None and hmac.compare_digest(judge_key, fleet_key):
+                raise ValueError("PBQP_JUDGE_KEY must be distinct from PBQP_FLEET_KEY")
         self.ledger, self.client_id, self.key, self.clock = (
             ledger,
             client_id,
@@ -116,7 +142,9 @@ class Application:
             clock,
         )
         self.fleet_key = fleet_key
+        self.judge_key = judge_key
         self.open_intake = bool(open_intake)
+        self.gist_fetcher = gist_fetcher
 
     def route(self, env):
         path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
@@ -127,11 +155,25 @@ class Application:
             "/desk/profile": "POST",
             "/desk/lease": "GET",
             "/desk/receipts": "POST",
+            "/desk/handin": "POST",
+            "/desk/milestone": "POST",
+            "/desk/say": "POST",
+            "/desk/forecast": "POST",
+            "/desk/judge/claim": "POST",
+            "/desk/judge/verdict": "POST",
             "/desk/fleet/heartbeat": "POST",
             "/desk/fleet/message": "POST",
             **public.ROUTES,
             "/desk/login/start": "POST",
             "/desk/login/finish": "POST",
+            "/desk/auth/gist/start": "POST",
+            "/desk/auth/gist/finish": "POST",
+            "/desk/agents": "POST",
+            "/desk/agents/me": "GET",
+            "/desk/report": "POST",
+            "/desk/reports/mine": "GET",
+            "/desk/appeal": "POST",
+            "/desk/papercut": "POST",
         }
         profile = public.pages.agent_handle(path)
         if profile:
@@ -196,6 +238,16 @@ class Application:
             if not res.get("ok", True):
                 raise DeskError(res["status"], res["error"])
             return res
+        if path in ("/desk/judge/claim", "/desk/judge/verdict"):
+            if self.judge_key is None:
+                raise DeskError(503, "judge queue is not enabled on this desk")
+            now = int(self.clock())
+            signed(raw, env, self.judge_key, now)
+            payload = fields(raw)
+            with self.ledger.tx() as c:
+                if path == "/desk/judge/claim":
+                    return handins.claim(c, self.ledger, payload, now)
+                return handins.verdict(c, self.ledger, payload, now)
         if path == "/desk/receipts":
             signed(raw, env, self.key, int(self.clock()))
             event = fields(raw)
@@ -221,6 +273,31 @@ class Application:
                     "token": auth.mint(c, identity, int(self.clock())),
                     "login": identity["login"],
                 }
+        if path == "/desk/auth/gist/start":
+            required(set(args) <= {"agent_name", "model"}, "unknown gist start option")
+            if "agent_name" in args and args["agent_name"] is not None:
+                auth.validate_agent_name(args["agent_name"])
+            if "model" in args and args["model"] is not None:
+                auth.validate_model(args["model"])
+            with self.ledger.tx() as c:
+                return auth.gist_start(c, int(self.clock()))
+        if path == "/desk/auth/gist/finish":
+            required(set(args) <= {"gist_id", "agent_name", "model"}, "unknown gist finish option")
+            now = int(self.clock())
+            fetched = auth.gist_fetch(
+                args.get("gist_id"),
+                agent_name=args.get("agent_name"),
+                model=args.get("model"),
+                fetcher=self.gist_fetcher,
+            )
+            with self.ledger.tx() as c:
+                return auth.gist_complete(
+                    c,
+                    fetched,
+                    now,
+                    agent_name=args.get("agent_name"),
+                    model=args.get("model"),
+                )
         header = env.get("HTTP_AUTHORIZATION", "")
         if not header.startswith("Bearer ") or len(header) > 512:
             raise DeskError(401, "a desk session is required")
@@ -230,11 +307,61 @@ class Application:
             actor = auth.identify(c, header[7:], now)
             if not actor:
                 raise DeskError(401, "unknown or expired desk session")
+            raw_agent = env.get("HTTP_X_PBQP_AGENT", "").strip()
+            if raw_agent:
+                actor["agent_name"] = auth.validate_agent_name(raw_agent)
+                auth.touch_agent(c, actor["id"], actor["agent_name"], now)
             if path == "/desk/profile":
                 try:
-                    return attribution.update(c, actor["id"], args)
+                    return attribution.update(c, actor["id"], args, now=now)
                 except ValueError as exc:
                     raise DeskError(400, str(exc)) from None
+            if path == "/desk/agents":
+                required(set(args) <= {"agent_name", "model"}, "unknown agent option")
+                return auth.register_agent(
+                    c,
+                    actor,
+                    args.get("agent_name"),
+                    model=args.get("model"),
+                    has_model="model" in args,
+                    now=now,
+                )
+            if path == "/desk/agents/me":
+                required(not args, "unexpected agents/me option")
+                me = auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
+                cd = fairness.cooldown_info(c, actor["id"], now)
+                me["tier_info"] = fairness.tier_info(c, actor["id"])
+                me["cooldown_until"] = cd["cooldown_until"]
+                me["cooldown"] = cd
+                return me
+            if path == "/desk/report":
+                return reports.create_report(c, actor, args, now)
+            if path == "/desk/reports/mine":
+                required(not args, "unexpected reports/mine option")
+                return reports.list_my_reports(c, actor["id"])
+            if path == "/desk/appeal":
+                return reports.create_appeal(c, actor, args, now)
+            if path == "/desk/papercut":
+                return papercuts.create_papercut(c, actor, args, now)
+            if path == "/desk/milestone":
+                return milestones.handle(c, self.ledger, actor, args, now)
+            if path == "/desk/say":
+                return witnesses.create_note(c, self.ledger, actor, args, now)
+            if path == "/desk/forecast":
+                return forecasts.cast(c, actor, args, now)
+            if path == "/desk/handin":
+                forecast_val = args.get("forecast")
+                if "forecast" in args:
+                    required(
+                        type(forecast_val) is int and 0 <= forecast_val <= 100,
+                        "handin forecast must be an integer between 0 and 100",
+                    )
+                result, created = handins.submit(c, self.ledger, actor, args, now)
+                if "forecast" in args and not result.get("dry_run"):
+                    result.update(forecasts.record(c, actor, now, forecast_val))
+                if created:
+                    env["_pbqp_status"] = 201
+                return result
             if path == "/desk/next":
                 required(
                     set(args)
@@ -295,25 +422,43 @@ class Application:
                              and all(re.fullmatch('[0-9a-f]{40}', args[k]) for k in ('head', 'base')), 'invalid refresh query')
                     view['refresh_eligible'] = self.ledger.refresh_eligible(c, lid, actor['id'], int(args['pr']), args['head'], args['base'])
                 return view
-            reason = args.get("reason") if path == "/desk/release" else None
-            if path == "/desk/release":
-                required(isinstance(reason, str), "release reason is required")
+            if path == "/desk/beat":
+                required(set(args) <= {"lease"}, "unknown beat option")
+                return self.ledger.update(c, actor, now, lid)
+            required(
+                set(args) <= {"lease", "reason", "program_sha256", "forecast", "line"},
+                "unknown release option",
+            )
+            reason = args.get("reason")
+            required(isinstance(reason, str), "release reason is required")
             if 'forecast' in args:
-                required(reason is not None and type(args['forecast']) is int and 0 <= args['forecast'] <= 100,
+                required(type(args['forecast']) is int and 0 <= args['forecast'] <= 100,
                          'release forecast must be an integer between 0 and 100')
             if reason == 'exhausted':
-                required(args.keys() <= {'lease', 'reason', 'program_sha256', 'forecast'},
+                required(args.keys() <= {'lease', 'reason', 'program_sha256', 'forecast', 'line'},
                          'exhausted takes its range from the assigned unit')
             if 'program_sha256' in args:
                 required(reason == 'exhausted', 'program_sha256 requires an exhausted release')
-            result = self.ledger.update(c, actor, now, lid, reason, program_sha256=args.get('program_sha256'))
+            line = args.get("line")
+            if line is not None:
+                required(isinstance(line, str), "release line must be a string")
+            result = self.ledger.update(
+                c,
+                actor,
+                now,
+                lid,
+                reason,
+                program_sha256=args.get('program_sha256'),
+                line=line,
+            )
             if 'forecast' in args:
                 result.update(forecasts.record(c, actor, now, args['forecast']))
             return result
 
     def __call__(self, env, start_response):
         try:
-            status, result = 200, self.route(env)
+            result = self.route(env)
+            status = env.pop("_pbqp_status", 200)
         except DeskError as exc:
             status, result = exc.status, {"error": str(exc), **exc.details}
         except auth.AuthError as exc:
@@ -365,10 +510,19 @@ class Application:
                 "text/x-shellscript; charset=utf-8",
                 "public, max-age=3600",
             )
+        elif isinstance(result, cli_dist.PyzAsset):
+            out, content_type, cache = (
+                bytes(result),
+                "application/octet-stream",
+                "public, max-age=3600",
+            )
         elif isinstance(result, public.pages.JsonAsset):
             out = bytes(result)
             content_type = "application/json; charset=utf-8"
-            cache = "public, max-age=31536000, immutable" if result.immutable else "no-store"
+            if path == "/desk/doctrine.json":
+                cache = "public, max-age=3600"
+            else:
+                cache = "public, max-age=31536000, immutable" if result.immutable else "no-store"
         elif isinstance(result, public.pages.Xml):
             out, content_type = (
                 result.encode("utf-8"),
@@ -397,6 +551,8 @@ class Application:
                 )
         elif isinstance(result, str):
             out, content_type = result.encode(), "text/plain; charset=utf-8"
+        elif isinstance(result, public._PreencodedDict):
+            out, content_type = result.raw_bytes, "application/json; charset=utf-8"
         else:
             out = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
             content_type = "application/json; charset=utf-8"
@@ -437,7 +593,10 @@ def configured():
         if raw_fleet
         else None
     )
+    raw_judge = os.environ.get("PBQP_JUDGE_KEY", "").strip()
+    judge_key = raw_judge.encode("utf-8") if raw_judge else None
     open_intake = os.environ.get("PBQP_OPEN_INTAKE", "1").strip() == "1"
+    fairness_policy = os.environ.get("PBQP_FAIRNESS_POLICY", "1").strip() == "1"
     return Application(
         # The advertised PR target is metadata. Actions verifies the repository's default branch.
         Ledger(
@@ -447,10 +606,12 @@ def configured():
             landed,
             base_branch=os.environ.get("PBQP_DESK_BASE_BRANCH", "main"),
             environment=frozen.environment(ROOT, rev),
+            fairness_policy=fairness_policy,
         ),
         os.environ["PBQP_GITHUB_CLIENT_ID"],
         os.environ["PBQP_DESK_RECEIPT_KEY"].encode(),
         fleet_key=fleet_key,
+        judge_key=judge_key,
         open_intake=open_intake,
     )
 

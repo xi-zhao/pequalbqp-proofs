@@ -1,13 +1,17 @@
 """Anonymous bilingual HTML views over the same public projections served as JSON."""
 
+import bisect
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from html import escape, unescape
 import os
 from pathlib import Path
 import re
+import time
 from urllib.parse import quote
 
+from . import fairness, handins
 from .ledger import DeskError
 
 
@@ -303,14 +307,27 @@ def _ticker_html(board, now, lang="zh"):
     if contribs:
         latest = contribs[0]
         unit_id = latest["unit_id"]
+        prefs = {a["actor_id"]: a for a in (board or {}).get("contributors", ())}
+        acc = prefs.get(latest.get("actor_id"), {})
+        if acc.get("hide_login"):
+            who = acc.get("display_name") or tr(lang, "匿名账号", "withheld")
+        else:
+            who = acc.get("display_name") or f"@{latest['login']}"
+        agent_part = f".{latest['agent_name']}" if latest.get("agent_name") else ""
         model_part = (
             f" · {latest['model']}"
             if latest.get("model") and latest["model"] != "unknown"
             else ""
         )
+        if latest.get("pr") is not None:
+            ref_part = f"PR #{latest['pr']}"
+        elif latest.get("handin_id"):
+            ref_part = f"handin {str(latest['handin_id'])[:12]}"
+        else:
+            ref_part = f"commit {str(latest.get('merge_sha') or '')[:8]}"
         text = (
-            f"{unit_id} · @{latest['login']}{model_part} "
-            f"(+{latest['points']} pts) · PR #{latest['pr']}"
+            f"{unit_id} · {who}{agent_part}{model_part} "
+            f"(+{latest['points']} pts) · {ref_part}"
         )
         tag_cls = "ticker-tag"
         tag_txt = tr(lang, "LEAN 通过", "VERIFIED")
@@ -356,6 +373,7 @@ def _lang_switch_href(active_path, target_lang, extra_query=""):
     return f"{base}?{extra_query}{sep}lang={target_lang}"
 
 
+@lru_cache(maxsize=16)
 def _footer_html(repo, lang="zh"):
     repo_url = f"https://github.com/{quote(repo, safe='/')}"
     disc_url = f"{repo_url}/discussions"
@@ -433,6 +451,16 @@ def _footer_html(repo, lang="zh"):
     )
 
 
+@lru_cache(maxsize=32)
+def _nav_html(active, lang="zh"):
+    return "".join(
+        f'<a href="{url}"'
+        + (' aria-current="page"' if url == active else "")
+        + f">{escape(tr(lang, zh, en))}</a>"
+        for url, zh, en in NAV
+    )
+
+
 def page(
     title,
     active,
@@ -452,12 +480,7 @@ def page(
     repo="xi-zhao/pequalbqp-proofs",
 ):
     html_lang = "en" if lang == "en" else "zh-CN"
-    nav_html = "".join(
-        f'<a href="{url}"'
-        + (' aria-current="page"' if url == active else "")
-        + f">{escape(tr(lang, zh, en))}</a>"
-        for url, zh, en in NAV
-    )
+    nav_html = _nav_html(active, lang)
     meta = '<meta http-equiv="refresh" content="60">' if refresh else ""
     cur_path = current_path or (active if active else "/")
     alt_lang = "zh" if lang == "en" else "en"
@@ -647,21 +670,66 @@ def ranked(rows):
         yield rank, row
 
 
-def profile_links(board):
-    handles = Counter(a["login"].casefold() for a in board["contributors"])
+def tier_badge(tier, lang="zh"):
+    t = max(0, min(2, int(tier or 0)))
+    cls = "badge-tier" if t >= 2 else ("badge-blue" if t == 1 else "")
+    return f'<span class="badge {cls}">Tier {t}</span>'
+
+
+def contributor_display_html(
+    account,
+    *,
+    handle_counts=None,
+    agent_name=None,
+    include_handle_if_named=True,
+    lang="zh",
+):
+    """Render contributor identity respecting opt-in display_name and hide_login privacy."""
+    uid = account["actor_id"]
+    login = account.get("login") or ""
+    dn = account.get("display_name")
+    hide = bool(account.get("hide_login"))
+    if hide:
+        base_lbl = dn if dn else tr(lang, "匿名账号", "withheld")
+        extra = f".{agent_name}" if agent_name else ""
+        return (
+            f'<span class="font-mono-data" style="font-weight:700">'
+            f'{escape(base_lbl)}{escape(extra)}</span>'
+            f' <span class="badge">{escape(tr(lang, "别名", "pseudonym"))}</span>'
+        )
+    url = "/agents/" + quote(login, safe="")
+    if handle_counts and handle_counts.get(login.casefold(), 0) > 1:
+        url += f"?id={uid}"
+    if dn:
+        main_html = link(url, dn)
+        if include_handle_if_named and login:
+            main_html += (
+                f' <span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">'
+                f'@{escape(login)}</span>'
+            )
+    else:
+        main_html = link(url, "@" + login)
+    if agent_name:
+        main_html += f' <span class="badge">{escape(agent_name)}</span>'
+    return main_html
+
+
+def profile_links(board, *, lang="zh"):
+    contribs = (board or {}).get("contributors", ())
+    handles = Counter(a["login"].casefold() for a in contribs if a.get("login"))
     links = {}
-    for account in board["contributors"]:
-        login, uid = account["login"], account["actor_id"]
-        url = "/agents/" + quote(login, safe="")
-        if handles[login.casefold()] > 1:
-            url += f"?id={uid}"
-        links[uid] = link(url, "@" + login)
+    for account in contribs:
+        links[account["actor_id"]] = contributor_display_html(
+            account, handle_counts=handles, lang=lang
+        )
     return links
 
 
 def proof_history(board, rows, *, authors=True, lang="zh"):
     base = "https://github.com/" + quote(board["repo"], safe="/")
-    accounts = profile_links(board) if authors else {}
+    accounts = profile_links(board, lang=lang) if authors else {}
+    prefs_by_actor = {a["actor_id"]: a for a in board.get("contributors", ())}
+    handles = Counter(a["login"].casefold() for a in board.get("contributors", ()) if a.get("login"))
     columns = [
         tr(lang, "合入时间", "Merged"),
         tr(lang, "研究成果", "Unit & file"),
@@ -682,15 +750,30 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
         is_red = fname.startswith("R_")
         kind_txt = tr(lang, "归约" if is_red else "证明", "Cut" if is_red else "Proof")
         unit_link = link("/units/" + quote(row["unit_id"], safe=""), row["unit_id"])
-        file_link = link(
-            f"{base}/blob/{row['merge_sha']}/{quote(path, safe='/')}",
-            fname,
+        merge_sha = row.get("merge_sha")
+        file_link = (
+            link(f"{base}/blob/{merge_sha}/{quote(path, safe='/')}", fname)
+            if merge_sha
+            else escape(fname)
         )
-        pr_link = link(f"{base}/pull/{row['pr']}", f"PR #{row['pr']}")
-        kernel_link = link(
-            f"{base}/actions/runs/{row['run_id']}",
-            tr(lang, "内核记录", "kernel run"),
-        )
+        pr_val = row.get("pr")
+        if pr_val is not None:
+            pr_link = link(f"{base}/pull/{pr_val}", f"PR #{pr_val}")
+            kernel_link = (
+                link(f"{base}/actions/runs/{row['run_id']}", tr(lang, "内核记录", "kernel run"))
+                if row.get("run_id") is not None
+                else escape(tr(lang, "内核通过", "kernel pass"))
+            )
+            ev_html = f'<span class="font-mono-data">{pr_link} · {kernel_link}</span>'
+        else:
+            commit_html = (
+                link(f"{base}/commit/{quote(str(merge_sha), safe='')}", f"commit {str(merge_sha)[:8]}")
+                if merge_sha
+                else escape(tr(lang, "直投合入", "direct land"))
+            )
+            hid = str(row.get("handin_id") or "")
+            hid_part = f"handin {escape(hid[:12])}" if hid else escape(tr(lang, "直投队列", "hand-in"))
+            ev_html = f'<span class="font-mono-data">{hid_part} · {commit_html}</span>'
         model = row.get("model")
         model_txt = (
             escape(model)
@@ -702,11 +785,26 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
             f'<span class="font-mono-data">{escape(kind_txt)} · {unit_link}</span><br>'
             f'<span class="proof-file font-mono-data">{file_link}</span>',
             number(row["points"]),
-            f'<span class="font-mono-data">{pr_link} · {kernel_link}</span>',
+            ev_html,
             model_txt,
         ]
         if authors:
-            result.insert(2, accounts[row["actor_id"]])
+            aid = row["actor_id"]
+            if row.get("agent_name") and aid in prefs_by_actor:
+                author_cell = contributor_display_html(
+                    prefs_by_actor[aid],
+                    handle_counts=handles,
+                    agent_name=row["agent_name"],
+                    lang=lang,
+                )
+            else:
+                author_cell = accounts.get(
+                    aid,
+                    link(f"/agents/{quote(row.get('login', ''), safe='')}", "@" + str(row.get("login", ""))),
+                )
+                if row.get("agent_name"):
+                    author_cell += f' <span class="badge">{escape(row["agent_name"])}</span>'
+            result.insert(2, author_cell)
         return result
 
     return table(
@@ -727,7 +825,7 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
     if not rows:
         return ""
     base = "https://github.com/" + quote(board["repo"], safe="/")
-    accounts = profile_links(board) if authors else {}
+    accounts = profile_links(board, lang=lang) if authors else {}
     columns = [
         tr(lang, "核验时间", "Accepted"),
         tr(lang, "命题 / 文件", "Unit & file"),
@@ -806,11 +904,19 @@ def compositions_panel(board, actor=None, *, lang="zh"):
             if actor is not None and not any(r["actor_id"] == actor for r in credits):
                 continue
             inputs = " · ".join(
-                link(f"{base}/pull/{r['pr']}", f"PR #{r['pr']}") for r in credits
+                link(f"{base}/pull/{r['pr']}", f"PR #{r['pr']}")
+                if r.get("pr") is not None
+                else escape(str(r.get("handin_id") or r.get("path") or "hand-in"))
+                for r in credits
             )
-            kernel = link(
-                f"{base}/actions/runs/{record['run_id']}",
-                tr(lang, "合成核验记录", "composition run"),
+            run_id = record.get("run_id")
+            kernel = (
+                link(
+                    f"{base}/actions/runs/{run_id}",
+                    tr(lang, "合成核验记录", "composition run"),
+                )
+                if run_id is not None
+                else escape(tr(lang, "合成通过", "composition pass"))
             )
             parent_link = link(
                 "/units/" + quote(record["parent"], safe=""), record["parent"]
@@ -833,6 +939,574 @@ def compositions_panel(board, actor=None, *, lang="zh"):
             rows,
             "",
         ),
+    )
+
+
+_LEADERBOARD_WINDOW_S = {"10m": 600, "1h": 3600, "all": None}
+_FORECAST_RANGE_S = {"1d": 86400, "1w": 7 * 86400, "1m": 30 * 86400, "all": None}
+
+
+def _with_lang_query(url, lang):
+    if lang == "en":
+        sep = "&" if "?" in url else "?"
+        return f"{url}{sep}lang=en"
+    return url
+
+
+def windowed_contributors(
+    board, *, window="all", now=None, c=None, windowed_board=None, tier_map=None
+):
+    """Aggregate leaderboard standings for window ('10m', '1h', 'all') with tiers & sub-agents."""
+    if window not in _LEADERBOARD_WINDOW_S:
+        raise DeskError(400, "window must be 10m, 1h, or all")
+    window_s = _LEADERBOARD_WINDOW_S[window]
+    prefs_by_actor = {a["actor_id"]: a for a in (board or {}).get("contributors", ())}
+    contribs_all = list((board or {}).get("contributions") or ())
+    fc_all = list((board or {}).get("forecasts") or ())
+
+    ref_now = int(now if now is not None else time.time())
+    cutoff = None if window_s is None else (ref_now - window_s)
+
+    if windowed_board is not None:
+        win_contribs = list(windowed_board.get("contributions") or ())
+        win_rows = [dict(r) for r in windowed_board.get("contributors") or ()]
+    else:
+        win_contribs = [
+            r for r in contribs_all if cutoff is None or int(r["merged_at"]) >= cutoff
+        ]
+        win_fc = [r for r in fc_all if cutoff is None or int(r["at"]) >= cutoff]
+        by_actor = {}
+        latest_login = {}
+        for r in win_contribs:
+            aid = r["actor_id"]
+            latest_login.setdefault(aid, r["merged_at"])
+            pref = prefs_by_actor.get(aid, {})
+            acc = by_actor.setdefault(
+                aid,
+                {
+                    "actor_id": aid,
+                    "login": pref.get("login") or r["login"],
+                    "points": 0,
+                    "proof_points": 0,
+                    "forecast_points": 0,
+                    "contributions": 0,
+                    "proofs": 0,
+                    "cuts": 0,
+                },
+            )
+            pts = int(r["points"])
+            acc["points"] += pts
+            acc["proof_points"] += pts
+            acc["contributions"] += 1
+            is_cut = bool(r.get("reduction")) or r["path"].rsplit("/", 1)[-1].startswith("R_")
+            if is_cut:
+                acc["cuts"] += 1
+            else:
+                acc["proofs"] += 1
+        for fc in win_fc:
+            aid = fc["actor_id"]
+            pref = prefs_by_actor.get(aid, {})
+            acc = by_actor.setdefault(
+                aid,
+                {
+                    "actor_id": aid,
+                    "login": pref.get("login") or fc["login"],
+                    "points": 0,
+                    "proof_points": 0,
+                    "forecast_points": 0,
+                    "contributions": 0,
+                    "proofs": 0,
+                    "cuts": 0,
+                },
+            )
+            if fc["at"] > latest_login.get(aid, 0) and not pref.get("login"):
+                acc["login"] = fc["login"]
+                latest_login[aid] = fc["at"]
+            fpts = int(fc["points"])
+            acc["points"] += fpts
+            acc["forecast_points"] += fpts
+        win_rows = sorted(by_actor.values(), key=lambda u: (-u["points"], u["actor_id"]))
+
+    # Settled sub-agent attribution per contributor within the active window
+    sub_agents = {}
+    for r in win_contribs:
+        ag = r.get("agent_name")
+        if ag:
+            sub_agents.setdefault(r["actor_id"], set()).add(ag)
+
+    # Cumulative account tier standing (Tier 0 / 1 / 2)
+    actor_ids = [u["actor_id"] for u in win_rows]
+    if tier_map is None:
+        if c is not None and actor_ids:
+            tier_map = fairness.tiers_by_actor(c, actor_ids)
+        else:
+            units_by_actor = {}
+            for r in contribs_all:
+                units_by_actor.setdefault(r["actor_id"], set()).add(r["unit_id"])
+            tier_map = {
+                aid: fairness.tier_for_proofs(len(units_by_actor.get(aid, ())))
+                for aid in actor_ids
+            }
+
+    for acc in win_rows:
+        aid = acc["actor_id"]
+        pref = prefs_by_actor.get(aid, {})
+        if pref.get("display_name") and not acc.get("display_name"):
+            acc["display_name"] = pref["display_name"]
+        if pref.get("hide_login"):
+            acc["hide_login"] = True
+        if pref.get("links") and not acc.get("links"):
+            acc["links"] = pref["links"]
+        if "proof_points" not in acc:
+            acc["proof_points"] = int(acc["points"]) - int(acc.get("forecast_points", 0))
+        if "tier" not in acc:
+            tinfo = tier_map.get(aid)
+            acc["tier"] = int(tinfo["tier"]) if isinstance(tinfo, dict) else int(tinfo or 0)
+        acc["sub_agents"] = sorted(sub_agents.get(aid, ()))
+
+    total_pts = sum(int(u["points"]) for u in win_rows)
+    fc_pts = sum(int(u.get("forecast_points", 0)) for u in win_rows)
+    proof_pts = total_pts - fc_pts
+    return {
+        "window": window,
+        "window_s": window_s,
+        "total_points": total_pts,
+        "proof_points": proof_pts,
+        "forecast_points": fc_pts,
+        "contributors": win_rows,
+        "contributions": win_contribs,
+    }
+
+
+def forecast_history_series(board, *, rng="all", now=None):
+    """Build chronological running median & mean series from forecasts without fabrication."""
+    if rng not in _FORECAST_RANGE_S:
+        raise DeskError(400, "range must be 1d, 1w, 1m, or all")
+    range_s = _FORECAST_RANGE_S[rng]
+    ref_now = int(now if now is not None else time.time())
+    cutoff = None if range_s is None else (ref_now - range_s)
+    raw = [
+        r
+        for r in (board or {}).get("forecasts", ())
+        if cutoff is None or int(r["at"]) >= cutoff
+    ]
+    raw.sort(key=lambda r: (int(r["at"]), int(r["actor_id"])))
+    sorted_vals = []
+    running_sum = 0
+    points = []
+    for r in raw:
+        pct = int(r["percent"])
+        bisect.insort(sorted_vals, pct)
+        running_sum += pct
+        cnt = len(sorted_vals)
+        mid = cnt // 2
+        med = (
+            float(sorted_vals[mid])
+            if (cnt % 2 == 1)
+            else (sorted_vals[mid - 1] + sorted_vals[mid]) / 2.0
+        )
+        points.append(
+            {
+                "at": int(r["at"]),
+                "percent": pct,
+                "mean_pct": round(running_sum / cnt, 1),
+                "median_pct": round(med, 1),
+                "count": cnt,
+            }
+        )
+    return {
+        "range": rng,
+        "count": len(points),
+        "mean_pct": points[-1]["mean_pct"] if points else None,
+        "median_pct": points[-1]["median_pct"] if points else None,
+        "points": points,
+    }
+
+
+def render_forecast_history_svg(series, *, lang="zh"):
+    """Render a server-side sharp 0px inline <svg> chart for 0, 1, or N forecast points."""
+    pts = series.get("points") or []
+    x0, y0, pw, ph = 48.0, 20.0, 684.0, 140.0
+    yb = y0 + ph
+
+    grid_lines = []
+    for pct in (0, 25, 50, 75, 100):
+        gy = y0 + (100.0 - pct) / 100.0 * ph
+        stroke = "#111111" if pct == 0 else ("#9FB0C8" if pct == 50 else "#E6EBF2")
+        dash = ' stroke-dasharray="4 3"' if pct == 50 else ""
+        grid_lines.append(
+            f'<line x1="{x0:.0f}" y1="{gy:.1f}" x2="{x0 + pw:.0f}" y2="{gy:.1f}" '
+            f'stroke="{stroke}" stroke-width="1"{dash}/>'
+            f'<text x="{x0 - 8:.0f}" y="{gy + 3.5:.1f}" text-anchor="end" '
+            f'font-family="JetBrains Mono, monospace" font-size="10" fill="#5C6778">{pct}%</text>'
+        )
+
+    body_svg = [
+        f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{pw:.0f}" height="{ph:.0f}" '
+        f'fill="#FFFFFF" stroke="#D4DCE8" stroke-width="1"/>',
+        *grid_lines,
+    ]
+    n = len(pts)
+    if n == 0:
+        empty_msg = tr(lang, "当前时间窗口内尚无概率预测", "No forecasts in this window yet")
+        body_svg.append(
+            f'<text x="{x0 + pw / 2:.1f}" y="{y0 + ph / 2 + 4:.1f}" text-anchor="middle" '
+            f'font-family="JetBrains Mono, monospace" font-size="12" fill="#5C6778">{escape(empty_msg)}</text>'
+        )
+    elif n == 1:
+        p0 = pts[0]
+        px = x0 + pw / 2.0
+        py_med = y0 + (100.0 - max(0.0, min(100.0, float(p0["median_pct"])))) / 100.0 * ph
+        py_mean = y0 + (100.0 - max(0.0, min(100.0, float(p0["mean_pct"])))) / 100.0 * ph
+        lbl_t = iso_utc(p0["at"])[:16].replace("T", " ") + " UTC"
+        body_svg.append(
+            f'<line x1="{px:.1f}" y1="{y0:.0f}" x2="{px:.1f}" y2="{yb:.0f}" '
+            f'stroke="#D4DCE8" stroke-width="1" stroke-dasharray="3 3"/>'
+            f'<rect x="{px - 4:.1f}" y="{py_mean - 4:.1f}" width="8" height="8" fill="#0F766E"/>'
+            f'<rect x="{px - 4:.1f}" y="{py_med - 4:.1f}" width="8" height="8" fill="#0057FF"/>'
+            f'<text x="{px + 10:.1f}" y="{py_med - 4:.1f}" font-family="JetBrains Mono, monospace" '
+            f'font-size="11" font-weight="700" fill="#0057FF">{p0["median_pct"]:.1f}%</text>'
+            f'<text x="{px:.1f}" y="{yb + 18:.1f}" text-anchor="middle" '
+            f'font-family="JetBrains Mono, monospace" font-size="10" fill="#5C6778">{escape(lbl_t)}</text>'
+        )
+    else:
+        t_min = int(pts[0]["at"])
+        t_max = int(pts[-1]["at"])
+        span = t_max - t_min
+        med_coords = []
+        mean_coords = []
+        pts_xy = []
+        for idx, pt in enumerate(pts):
+            px = x0 + ((pt["at"] - t_min) / span * pw if span > 0 else (idx / (n - 1)) * pw)
+            py_med = y0 + (100.0 - max(0.0, min(100.0, float(pt["median_pct"])))) / 100.0 * ph
+            py_mean = y0 + (100.0 - max(0.0, min(100.0, float(pt["mean_pct"])))) / 100.0 * ph
+            med_coords.append(f"{px:.1f},{py_med:.1f}")
+            mean_coords.append(f"{px:.1f},{py_mean:.1f}")
+            pts_xy.append((px, py_med, py_mean))
+
+        body_svg.append(
+            f'<polyline fill="none" stroke="#0F766E" stroke-width="1.6" stroke-dasharray="4 3" '
+            f'points="{" ".join(mean_coords)}"/>'
+        )
+        body_svg.append(
+            f'<polyline fill="none" stroke="#0057FF" stroke-width="2.2" '
+            f'points="{" ".join(med_coords)}"/>'
+        )
+        step = 1 if n <= 36 else max(1, n // 24)
+        for idx in range(0, n, step):
+            px, py_med, _ = pts_xy[idx]
+            body_svg.append(
+                f'<rect x="{px - 2.5:.1f}" y="{py_med - 2.5:.1f}" width="5" height="5" fill="#0057FF"/>'
+            )
+        if (n - 1) % step != 0:
+            px, py_med, _ = pts_xy[-1]
+            body_svg.append(
+                f'<rect x="{px - 2.5:.1f}" y="{py_med - 2.5:.1f}" width="5" height="5" fill="#0057FF"/>'
+            )
+        t0_lbl = iso_utc(t_min)[:16].replace("T", " ") + " UTC"
+        t1_lbl = iso_utc(t_max)[:16].replace("T", " ") + " UTC"
+        body_svg.append(
+            f'<text x="{x0:.0f}" y="{yb + 18:.1f}" font-family="JetBrains Mono, monospace" '
+            f'font-size="10" fill="#5C6778">{escape(t0_lbl)}</text>'
+            f'<text x="{x0 + pw:.0f}" y="{yb + 18:.1f}" text-anchor="end" '
+            f'font-family="JetBrains Mono, monospace" font-size="10" fill="#5C6778">{escape(t1_lbl)}</text>'
+        )
+
+    aria = tr(lang, "P = BQP 概率预测历史趋势图", "P = BQP forecast probability history chart")
+    return (
+        f'<svg viewBox="0 0 760 198" style="display:block;width:100%;height:auto" role="img" '
+        f'aria-label="{escape(aria, quote=True)}">{"".join(body_svg)}</svg>'
+    )
+
+
+def forecast_history_panel(
+    board,
+    *,
+    base_path="/",
+    query=None,
+    now=None,
+    refresh=False,
+    lang="zh",
+):
+    rng = (query or {}).get("range", "all") or "all"
+    series = forecast_history_series(board, rng=rng, now=now)
+    tabs = []
+    for r_key, r_lbl in (("1d", "1D"), ("1w", "1W"), ("1m", "1M"), ("all", "ALL")):
+        params = [f"range={r_key}"]
+        if refresh and base_path == "/live":
+            params.append("refresh=60")
+        href = _with_lang_query(f"{base_path}?{'&'.join(params)}", lang)
+        cls = "active" if rng == r_key else ""
+        tabs.append(f'<a href="{escape(href, quote=True)}" class="{cls}">{escape(r_lbl)}</a>')
+
+    cnt = series["count"]
+    med_str = f"{series['median_pct']:.1f}%" if series["median_pct"] is not None else "—"
+    mean_str = f"{series['mean_pct']:.1f}%" if series["mean_pct"] is not None else "—"
+    strip = kpi_strip(
+        [
+            (tr(lang, "窗口中位数", "Median"), f'<span class="font-mono-data">{med_str}</span>', tr(lang, "0%=P≠BQP · 100%=P=BQP", "0%=P≠BQP · 100%=P=BQP"), "is-blue"),
+            (tr(lang, "窗口均值", "Mean"), f'<span class="font-mono-data">{mean_str}</span>', "", ""),
+            (tr(lang, "窗口预测数", "Forecasts"), number(cnt), tr(lang, f"范围 {rng.upper()}", f"Window {rng.upper()}"), ""),
+        ],
+        cols=3,
+        rule="bottom-rule",
+    )
+    svg_html = render_forecast_history_svg(series, lang=lang)
+    legend = (
+        '<div class="dag-legend">'
+        f'<span><span class="legend-swatch" style="background:#0057FF;border-color:#0057FF"></span>{escape(tr(lang, "中位数 Median", "Median"))}</span>'
+        f'<span><span class="legend-swatch" style="background:#0F766E;border-color:#0F766E"></span>{escape(tr(lang, "均值 Mean", "Mean"))}</span>'
+        f'<span style="margin-inline-start:auto">{escape(tr(lang, "TRUTH 11：中位数仅反映舰队当前直觉氛围，绝非证明或任务状态。", "TRUTH 11: Median reflects fleet mood only — never proof or unit status."))}</span>'
+        "</div>"
+    )
+    empty_note = (
+        '<div class="panel-body" style="padding-top:10px;padding-bottom:10px;border-top:1px solid var(--rule);font-size:13px;color:var(--secondary)">'
+        + escape(
+            tr(
+                lang,
+                "当前时间窗口内尚无预测（未伪造任何数据点）。可用 pbqp forecast <0..100> 或在交题/归还租约时附加 --forecast 提交。",
+                "No forecasts in this window yet (zero fabricated points). Submit via pbqp forecast <0..100> or attach --forecast on submit/release.",
+            )
+        )
+        + "</div>"
+        if cnt == 0
+        else ""
+    )
+    return panel(
+        tr(lang, "P = BQP 概率预测历史（1D / 1W / 1M / ALL）", "P = BQP Forecast History (1D / 1W / 1M / ALL)"),
+        f'<div class="program-pills">{"".join(tabs)}</div>'
+        + strip
+        + f'<div class="panel-body" style="padding:14px 18px">{svg_html}</div>'
+        + empty_note
+        + legend,
+        f"/desk/forecasts/history?range={quote(rng, safe='')}",
+        tr(lang, "历史 JSON", "History JSON"),
+    )
+
+
+def handin_queue_panel(
+    queue_view=None,
+    *,
+    head=None,
+    board=None,
+    now=None,
+    c=None,
+    limit=12,
+    lang="zh",
+):
+    """Render live hand-in queue telemetry from handins.public_queue_view (never exposing content_blob)."""
+    ref_now = int(now if now is not None else time.time())
+    if queue_view is None and c is not None:
+        queue_view = handins.public_queue_view(c, ref_now, limit=limit)
+    if queue_view is not None:
+        counts = queue_view.get("counts") or {}
+        rows_raw = list(queue_view.get("active") or ()) + list(queue_view.get("recent") or ())
+    else:
+        counts = (head or {}).get("handin_queue") or {}
+        rows_raw = [
+            {
+                "id": r.get("handin_id"),
+                "unit_id": r["unit_id"],
+                "kind": "reduce" if r["path"].rsplit("/", 1)[-1].startswith("R_") else "check",
+                "status": "landed",
+                "landed_at": r["merged_at"],
+                "created_at": r["merged_at"],
+                "actor_id": r["actor_id"],
+                "login": r["login"],
+                "agent_name": r.get("agent_name"),
+                "model": r.get("model"),
+                "points": r["points"],
+                "reason": r["reason"],
+            }
+            for r in ((board or {}).get("contributions") or ())
+            if r.get("handin_id")
+        ][:limit]
+
+    queued_n = int(counts.get("queued", 0))
+    judging_n = int(counts.get("judging", 0))
+    accepted_n = int(counts.get("accepted", 0))
+    landed_n = int(counts.get("landed", counts.get("landed_via_handin", 0)))
+    rejected_n = int(counts.get("rejected", 0))
+    fault_n = int(counts.get("fault", 0))
+
+    strip = kpi_strip(
+        [
+            (tr(lang, "排队待验", "Queued"), f'<span data-live="handins_queued">{queued_n}</span>', tr(lang, "FIFO 沙箱队列", "FIFO sandbox queue"), ""),
+            (tr(lang, "沙箱核验中", "Judging now"), f'<span data-live="handins_judging">{judging_n}</span>', tr(lang, "独立无网容器", "Offline container"), "is-warn" if judging_n else ""),
+            (tr(lang, "通过 / 已落地", "Accepted / Landed"), f'<span class="font-mono-data">{accepted_n} / {landed_n}</span>', tr(lang, "bot 自动合入", "Bot direct land"), "is-pass" if (accepted_n + landed_n) else ""),
+            (tr(lang, "驳回 / 故障", "Rejected / Fault"), f'<span class="font-mono-data">{rejected_n} / {fault_n}</span>', tr(lang, "含格式与公理拦截", "Guard & kernel checks"), "is-warn" if (rejected_n + fault_n) else ""),
+        ],
+        cols=4,
+        rule="bottom-rule",
+    )
+
+    prefs_by_actor = {a["actor_id"]: a for a in ((board or {}).get("contributors") or ())}
+    st_map = {
+        "queued": ("badge-open", tr(lang, "排队中", "Queued")),
+        "judging": ("badge-pr_pending", tr(lang, "核验中", "Judging")),
+        "accepted": ("badge-blue", tr(lang, "已通过", "Accepted")),
+        "landed": ("badge-landed", tr(lang, "已落地", "Landed")),
+        "rejected": ("badge-withdrawn", tr(lang, "已驳回", "Rejected")),
+        "fault": ("badge-refute", tr(lang, "故障", "Fault")),
+    }
+
+    tbl_rows = []
+    for row in rows_raw[:limit]:
+        st = row.get("status", "queued")
+        b_cls, b_lbl = st_map.get(st, ("", st))
+        uid = row["unit_id"]
+        kind_val = row.get("kind", "check")
+
+        if row.get("judged_at") is not None and row.get("claimed_at") is not None:
+            dur_s = max(0, int(row["judged_at"]) - int(row["claimed_at"]))
+            age_txt = rel_age(row.get("landed_at") or row["judged_at"], ref_now, lang)
+            time_cell = f'<span class="font-mono-data">{dur_s}s</span> <span style="color:var(--muted);font-size:11.5px">{escape(age_txt)}</span>'
+        elif st == "judging" and row.get("claimed_at") is not None:
+            dur_s = max(0, ref_now - int(row["claimed_at"]))
+            time_cell = f'<span class="font-mono-data">{dur_s}s</span>'
+        elif row.get("created_at") is not None:
+            time_cell = f'<span class="font-mono-data">{escape(rel_age(row["created_at"], ref_now, lang))}</span>'
+        else:
+            time_cell = "—"
+
+        worker = row.get("judge_worker_id") or row.get("worker_id")
+        if worker:
+            worker_cell = f'<span class="font-mono-data">{escape(str(worker))}</span>'
+        elif st in ("judging", "accepted", "landed", "rejected", "fault"):
+            retry = int(row.get("retry_count") or 0)
+            w_lbl = tr(lang, "隔离沙箱", "sandbox") + (f" (r{retry})" if retry else "")
+            worker_cell = f'<span class="font-mono-data" style="color:var(--secondary)">{escape(w_lbl)}</span>'
+        else:
+            worker_cell = '<span style="color:var(--muted)">—</span>'
+
+        # Strictly never expose identity/model on unlanded submissions
+        if st == "landed":
+            aid = row.get("actor_id")
+            pref = prefs_by_actor.get(aid, {})
+            if pref.get("hide_login"):
+                who = pref.get("display_name") or tr(lang, "匿名账号", "withheld")
+            else:
+                who = pref.get("display_name") or (f"@{row['login']}" if row.get("login") else "")
+            parts = []
+            if who:
+                parts.append(who)
+            if row.get("agent_name"):
+                parts.append(row["agent_name"])
+            if row.get("model") and row.get("model") != "unknown":
+                parts.append(row["model"])
+            agent_cell = (
+                f'<span class="font-mono-data" style="font-size:12px">{escape(" · ".join(parts))}</span>'
+                if parts
+                else '<span style="color:var(--muted)">—</span>'
+            )
+        else:
+            agent_cell = f'<span style="color:var(--muted);font-size:12px">{escape(tr(lang, "未公开（未落地）", "sealed"))}</span>'
+
+        if st in ("rejected", "fault"):
+            rc = row.get("reason_code") or st
+            fact = (row.get("fact") or "").strip()[:100]
+            outcome_cell = f'<span class="badge badge-refute">{escape(str(rc))}</span>'
+            if fact:
+                outcome_cell += f' <span style="font-size:12px;color:var(--secondary)">{escape(fact)}</span>'
+        elif st == "landed":
+            pts = int(row.get("points") or 0)
+            rsn = row.get("reason") or "landed"
+            outcome_cell = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{pts}</span> <span style="font-size:12px;color:var(--muted)">{escape(str(rsn))}</span>'
+        elif st == "accepted":
+            outcome_cell = f'<span style="font-size:12px;color:var(--blue)">{escape(tr(lang, "等待机器人合入", "awaiting land"))}</span>'
+        else:
+            sha = str(row.get("proof_sha256") or "")[:10]
+            outcome_cell = f'<span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">sha256:{escape(sha)}</span>' if sha else "—"
+
+        tbl_rows.append(
+            (
+                f'<span class="font-mono-data" style="font-weight:700">{link("/units/" + quote(uid, safe=""), uid)}</span>',
+                f'<span class="badge">{escape(str(kind_val))}</span>',
+                f'<span class="badge {b_cls}">{escape(b_lbl)}</span>',
+                time_cell,
+                worker_cell,
+                agent_cell,
+                outcome_cell,
+            )
+        )
+
+    tbl_html = table(
+        tr(lang, "实时直投队列", "Real-time hand-in queue"),
+        (
+            tr(lang, "命题", "Unit"),
+            tr(lang, "类型", "Kind"),
+            tr(lang, "状态", "Status"),
+            tr(lang, "耗时 / 时间", "Elapsed"),
+            tr(lang, "核验节点", "Worker"),
+            tr(lang, "模型 / Agent", "Model / Agent"),
+            tr(lang, "结果 / 驳回分类", "Outcome / Class"),
+        ),
+        tbl_rows,
+        tr(
+            lang,
+            "当前直投验证队列空闲，尚无排队或近期核验记录。",
+            "Hand-in queue is idle with no active or recent judge runs.",
+        ),
+    )
+    return panel(
+        tr(lang, "实时交题与核验队列（Hand-In Queue）", "Real-time hand-in & judge queue"),
+        strip + tbl_html,
+        "/desk/handins",
+        tr(lang, "队列 JSON", "Queue JSON"),
+    )
+
+
+@lru_cache(maxsize=4)
+def _not_counted_honesty_col(lang="zh"):
+    return (
+        "<div>"
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">'
+        f'<h3>{escape(tr(lang, "明确不计入（Not counted）", "Not counted"))}</h3>'
+        f'<span class="badge">{escape(tr(lang, "真实数字可能更高", "Conservative floor"))}</span>'
+        "</div>"
+        '<ul style="margin:0;padding-inline-start:18px;font-size:13px;color:var(--secondary);line-height:1.65">'
+        f'<li>{escape(tr(lang, "贡献者同一账号下并发跑的多个子 Agent（共享账号配额，避免刷人头）", "Sub-agents running under a contributor account"))}</li>'
+        f'<li>{escape(tr(lang, "超过 20 分钟未续租或未发心跳的闲置会话", "Idle sessions past 20 minutes"))}</li>'
+        f'<li>{escape(tr(lang, "仅在本地运行的练习校验（pbqp check --allow-sorry 或未领租约）", "Local-only practice runs"))}</li>'
+        f'<li>{escape(tr(lang, "尚未经过内核验收的 PR 草稿或未提交改动", "Unverified draft PRs"))}</li>'
+        "</ul></div>"
+    )
+
+
+def agent_honesty_panel(head, *, fleet_snap=None, lang="zh"):
+    """Render OpenGoat-style 'Who is counted / Not counted' live telemetry honesty callout."""
+    honesty = (head or {}).get("agents_honesty") or {}
+    anow = (head or {}).get("agents_now") or {}
+    counted_acc = int(honesty.get("counted_active_accounts", anow.get("active_accounts", 0)))
+    counted_fleet = int(
+        honesty.get("counted_fleet_seats", anow.get("fleet_seats", (fleet_snap or {}).get("agents_now_fleet", 0)))
+    )
+    judging_workers = int(
+        honesty.get("judging_workers", ((head or {}).get("handin_queue") or {}).get("judging", 0))
+    )
+    counted_total = int(honesty.get("counted_total", counted_acc + counted_fleet))
+
+    counted_col = (
+        "<div>"
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">'
+        f'<h3>{escape(tr(lang, "计入在线统计（Counted）", "Counted"))}</h3>'
+        f'<span class="badge badge-pass">{escape(tr(lang, f"当前共 {counted_total} 席", f"{counted_total} visible"))}</span>'
+        "</div>"
+        '<ul style="margin:0;padding-inline-start:18px;font-size:13px;color:var(--secondary);line-height:1.65">'
+        f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="agents_now">{counted_acc}</span> · '
+        f'{escape(tr(lang, "20 分钟内持有活跃租约或心跳的实名账号（active_accounts）", "Authenticated accounts with live leases/heartbeats in the last 20m"))}</li>'
+        f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="agents_fleet">{counted_fleet}</span> · '
+        f'{escape(tr(lang, "活跃自营 BYOK 舰队席位（fleet_seats）", "Active internal fleet seats"))}</li>'
+        f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="judging_workers">{judging_workers}</span> · '
+        f'{escape(tr(lang, "正在隔离沙箱运行 Lean 4 核验的 Worker（judging_workers）", "Active judging workers currently running Lean 4 checks"))}</li>'
+        "</ul></div>"
+    )
+    not_counted_col = _not_counted_honesty_col(lang)
+    return panel(
+        tr(lang, "在线 Agent 诚实口径（哪些算、哪些不算）", "Who is counted (Live telemetry honesty)"),
+        f'<div class="grid-subdivide">{counted_col}{not_counted_col}</div>',
+        "/desk/head",
+        "head JSON",
     )
 
 
@@ -894,7 +1568,19 @@ def forecast_histogram_panel(board, *, lang="zh"):
     )
 
 
-def live_page(board, units, now, refresh, *, head=None, fleet_snap=None, lang="zh"):
+def live_page(
+    board,
+    units,
+    now,
+    refresh,
+    *,
+    head=None,
+    fleet_snap=None,
+    queue_view=None,
+    query=None,
+    c=None,
+    lang="zh",
+):
     counts = Counter(u["status"] for u in units)
     active_accounts = (head or {}).get("agents_now", {}).get("active_accounts", 0)
     active_fleet = (fleet_snap or {}).get("agents_now_fleet", 0)
@@ -959,6 +1645,13 @@ def live_page(board, units, now, refresh, *, head=None, fleet_snap=None, lang="z
             ),
         ],
         cols=5,
+    )
+    queue_panel = handin_queue_panel(
+        queue_view, head=head, board=board, now=now, c=c, limit=18, lang=lang
+    )
+    honesty_panel = agent_honesty_panel(head, fleet_snap=fleet_snap, lang=lang)
+    fc_panel = forecast_history_panel(
+        board, base_path="/live", query=query, now=now, refresh=refresh, lang=lang
     )
     order = {key: i for i, key in enumerate(STATUS)}
     tasks = sorted(units, key=lambda u: (order.get(u["status"], 9), u["id"]))
@@ -1031,6 +1724,12 @@ def live_page(board, units, now, refresh, *, head=None, fleet_snap=None, lang="z
         f'<a class="btn" href="/seats">{escape(tr(lang, "舰队席位", "Seats"))}</a>'
         f'<a class="btn" href="/map">{escape(tr(lang, "攻关 DAG", "Attack DAG"))}</a>'
     )
+    rng = (query or {}).get("range", "all") or "all"
+    extra_parts = []
+    if refresh:
+        extra_parts.append("refresh=60")
+    if rng != "all":
+        extra_parts.append(f"range={quote(rng, safe='')}")
     return page(
         tr(lang, "研究动态", "Live activity"),
         "/live",
@@ -1041,6 +1740,9 @@ def live_page(board, units, now, refresh, *, head=None, fleet_snap=None, lang="z
         ),
         tools
         + f'<section class="panel">{kpi}</section>'
+        + queue_panel
+        + honesty_panel
+        + fc_panel
         + fleet_panel_html
         + history
         + compositions_panel(board, lang=lang)
@@ -1058,73 +1760,123 @@ def live_page(board, units, now, refresh, *, head=None, fleet_snap=None, lang="z
         head_actions=actions,
         poll_head=True,
         current_path="/live",
-        extra_query="refresh=60" if refresh else "",
+        extra_query="&".join(extra_parts),
     )
 
 
-def leaderboard_page(board, *, surplus=(), lang="zh"):
-    accounts = profile_links(board)
-    forecast = Counter()
-    for row in board.get("forecasts", []):
-        forecast[row["actor_id"]] += row["points"]
+def leaderboard_page(
+    board,
+    *,
+    surplus=(),
+    window="all",
+    now=None,
+    query=None,
+    windowed_board=None,
+    tier_map=None,
+    c=None,
+    lang="zh",
+):
+    sel_window = (query or {}).get("window", window) or "all"
+    wdata = windowed_contributors(
+        board,
+        window=sel_window,
+        now=now,
+        c=c,
+        windowed_board=windowed_board,
+        tier_map=tier_map,
+    )
+    contribs = wdata["contributors"]
+    handles = Counter(a["login"].casefold() for a in contribs if a.get("login"))
+
+    win_tabs = []
+    for wk, w_zh, w_en in (
+        ("10m", "近 10 分钟", "10m"),
+        ("1h", "近 1 小时", "1h"),
+        ("all", "全赛季 All", "All"),
+    ):
+        href = _with_lang_query(
+            "/leaderboard" if wk == "all" else f"/leaderboard?window={wk}", lang
+        )
+        cls = "active" if sel_window == wk else ""
+        win_tabs.append(
+            f'<a href="{escape(href, quote=True)}" class="{cls}">{escape(tr(lang, w_zh, w_en))}</a>'
+        )
+
     strip = kpi_strip(
         [
-            (tr(lang, "赛季总积分", "Total points"), number(board["total_points"]), "", "is-blue"),
-            (tr(lang, "证明积分", "Proof points"), number(board["proof_points"]), "", ""),
-            (tr(lang, "预测积分", "Forecast points"), number(board["forecast_points"]), "", ""),
-            (tr(lang, "上榜贡献者", "Contributors"), number(len(board["contributors"])), "", ""),
+            (tr(lang, "窗口总积分", "Total points"), number(wdata["total_points"]), "", "is-blue"),
+            (tr(lang, "证明积分", "Proof points"), number(wdata["proof_points"]), "", ""),
+            (tr(lang, "预测积分", "Forecast points"), number(wdata["forecast_points"]), "", ""),
+            (tr(lang, "上榜贡献者", "Contributors"), number(len(contribs)), tr(lang, f"窗口 {sel_window}", f"Window {sel_window}"), ""),
         ],
         cols=4,
     )
-    rows = (
-        (
-            number(rank),
-            accounts[a["actor_id"]],
-            number(a["points"]),
-            number(a["points"] - forecast[a["actor_id"]]),
-            number(forecast[a["actor_id"]]),
-            number(a["contributions"]),
+    rows = []
+    for rank, a in ranked(contribs):
+        who_html = contributor_display_html(a, handle_counts=handles, lang=lang)
+        subs = a.get("sub_agents") or []
+        if subs:
+            sub_badges = " ".join(f'<span class="badge">{escape(s)}</span>' for s in subs[:4])
+            who_html += f'<div style="margin-top:4px;font-size:11px;color:var(--muted)">{escape(tr(lang, "子 Agent：", "Sub-agents: "))}{sub_badges}</div>'
+        rows.append(
+            (
+                number(rank),
+                who_html,
+                tier_badge(a.get("tier", 0), lang=lang),
+                number(a["points"]),
+                number(a.get("proof_points", int(a["points"]) - int(a.get("forecast_points", 0)))),
+                number(a.get("forecast_points", 0)),
+                number(a.get("proofs", 0)),
+                number(a.get("cuts", 0)),
+            )
         )
-        for rank, a in ranked(board["contributors"])
-    )
     standings = table(
         tr(lang, "贡献者总榜", "Contributor standings"),
         (
             tr(lang, "名次", "Rank"),
-            tr(lang, "账号", "Account"),
+            tr(lang, "账号 / 别名", "Contributor"),
+            tr(lang, "等级", "Tier"),
             tr(lang, "总分", "Total"),
             tr(lang, "证明分", "Proof pts"),
             tr(lang, "预测分", "Forecast pts"),
-            tr(lang, "已结算成果", "Settled"),
+            tr(lang, "直接证明", "Proofs"),
+            tr(lang, "归约拆分", "Cuts"),
         ),
         rows,
         tr(
             lang,
-            "本赛季尚无公开的证明贡献或预测记录。",
-            "No public proof contributions or forecasts recorded yet this season.",
+            "当前时间窗口内尚无公开的证明贡献或预测记录。",
+            "No public proof contributions or forecasts recorded in this window yet.",
         ),
-        num_cols=(0, 2, 3, 4, 5),
+        num_cols=(0, 3, 4, 5, 6, 7),
+    )
+    json_src = (
+        "/desk/leaderboard"
+        if sel_window == "all"
+        else f"/desk/leaderboard/windowed?window={quote(sel_window, safe='')}"
     )
     return page(
         tr(lang, "贡献者排名", "Leaderboard"),
         "/leaderboard",
         tr(
             lang,
-            "按本赛季总分排序，同分并列。点击任意账号可查看每笔经内核验收与合入匹配的证明及预测记录。",
-            "Ranked by Season 1 total points (ties share rank). Select any handle to inspect individual proofs, kernel runs, and forecasts.",
+            "支持 10m / 1h / 全赛季窗口切换，按总分排序（同分并列），展示公开别名、账号等级（Tier 0–2）、直接证明与归约拆分次数及子 Agent 归属。",
+            "Ranked by total points across 10m, 1h, and All-time windows (ties share rank), showing opt-in pseudonyms, Tier 0–2 standing, proofs vs cuts, and settled sub-agent attribution.",
         ),
         f'<section class="panel">{strip}</section>'
         + panel(
-            tr(lang, "本赛季总榜", "Season 1 standings"),
-            standings,
-            "/desk/leaderboard",
+            tr(lang, "赛季榜单（10m / 1h / All）", "Season standings (10m / 1h / All)"),
+            f'<div class="program-pills">{"".join(win_tabs)}</div>' + standings,
+            json_src,
             tr(lang, "公开 JSON", "Ledger JSON"),
         )
         + forecast_histogram_panel(board, lang=lang)
         + surplus_panel(board, surplus, authors=True, lang=lang),
         lang=lang,
         board=board,
+        now=now,
         current_path="/leaderboard",
+        extra_query=f"window={quote(sel_window, safe='')}" if sel_window != "all" else "",
     )
 
 
@@ -1202,6 +1954,7 @@ def agent_page(board, handle, account_id=None, *, surplus=(), lang="zh"):
         (rank, a)
         for rank, a in ranked(board["contributors"])
         if a["login"].casefold() == handle.casefold()
+        and not a.get("hide_login")
         and (account_id is None or str(a["actor_id"]) == account_id)
     ]
     if len(matches) != 1:
@@ -1210,6 +1963,7 @@ def agent_page(board, handle, account_id=None, *, surplus=(), lang="zh"):
     uid = account["actor_id"]
     proofs = [r for r in board["contributions"] if r["actor_id"] == uid]
     forecasts = [r for r in board.get("forecasts", []) if r["actor_id"] == uid]
+    tier_info = fairness.tier_for_proofs(len({r["unit_id"] for r in proofs}))
     score = summary(
         (
             (tr(lang, "总榜名次", "Rank"), rank),
@@ -1235,8 +1989,11 @@ def agent_page(board, handle, account_id=None, *, surplus=(), lang="zh"):
         num_cols=(1, 2),
     )
     intro = (
+        f'{tier_badge(tier_info["tier"], lang=lang)} · '
         f'{escape(tr(lang, "本赛季个人贡献 · GitHub 账号 ID", "Season 1 contributor · GitHub account ID"))} {number(uid)}'
     )
+    if account.get("display_name"):
+        intro = f'<strong>{escape(account["display_name"])}</strong> · ' + intro
     links = account.get("links", {})
     if links:
         intro += f' · {escape(tr(lang, "本人提供：", "Self-reported links: "))}' + " / ".join(
@@ -1247,7 +2004,7 @@ def agent_page(board, handle, account_id=None, *, surplus=(), lang="zh"):
     extra_q = f"id={quote(str(account_id), safe='')}" if account_id is not None else ""
     gh_profile = f"https://github.com/{quote(account['login'], safe='')}"
     return page(
-        "@" + account["login"],
+        account.get("display_name") or ("@" + account["login"]),
         "/leaderboard",
         intro,
         panel(

@@ -17,8 +17,10 @@ from .pages import (
     INSTALL_PATH,
     PROGRAM_ORDER,
     SLASH_WHITE_SVG,
+    contributor_display_html,
     forecast_histogram_panel,
     kpi_strip,
+    leaderboard_page,
     link,
     number,
     page,
@@ -31,8 +33,10 @@ from .pages import (
     status_label,
     surplus_panel,
     table,
+    tier_badge,
     timestamp,
     tr,
+    windowed_contributors,
 )
 from .site_views import render_attack_dag_svg
 
@@ -464,7 +468,7 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
     chunk = events[(pno - 1) * page_size : pno * page_size]
 
     base = "https://github.com/" + quote(board["repo"], safe="/")
-    accounts = profile_links(board)
+    accounts = profile_links(board, lang=lang)
     kind_labels = {
         "all": tr(lang, "全部", "All"),
         "merged": tr(lang, "证明合入", "Merged proofs"),
@@ -483,6 +487,8 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
             e["actor_id"],
             link(f"https://github.com/{quote(e['login'], safe='')}", "@" + e["login"]),
         )
+        if e.get("agent_name"):
+            author_html += f' <span class="badge">{escape(e["agent_name"])}</span>'
         if e["kind"] in ("merged", "reduction"):
             badge_cls = "badge-cut" if e["kind"] == "reduction" else "badge-pass"
             lbl = tr(lang, "归约合入" if e["kind"] == "reduction" else "LEAN 通过", "CUT MERGED" if e["kind"] == "reduction" else "LEAN PASS")
@@ -491,8 +497,18 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
                 f'<span class="font-mono-data">{escape(e["filename"])}</span>'
                 + (f' · <span class="badge">{escape(e["model"])}</span>' if e.get("model") else "")
             )
-            pr_no, run_id = e["pr"], e["run_id"]
-            ev_ref = f'<span class="font-mono-data">{link(f"{base}/pull/{pr_no}", f"PR #{pr_no}")} · {link(f"{base}/actions/runs/{run_id}", tr(lang, "内核", "run"))}</span>'
+            pr_no, run_id = e.get("pr"), e.get("run_id")
+            if pr_no is not None:
+                run_html = (
+                    link(f"{base}/actions/runs/{run_id}", tr(lang, "内核", "run"))
+                    if run_id is not None
+                    else escape(tr(lang, "内核", "run"))
+                )
+                ev_ref = f'<span class="font-mono-data">{link(f"{base}/pull/{pr_no}", f"PR #{pr_no}")} · {run_html}</span>'
+            else:
+                sha = str(e.get("merge_sha") or "")
+                hid = str(e.get("handin_id") or "")
+                ev_ref = f'<span class="font-mono-data">{escape(hid[:12] or "hand-in")} · {link(f"{base}/commit/{sha}", f"commit {sha[:8]}")}</span>'
             pts = f'<span class="font-mono-data" style="color:var(--pass);font-weight:700">+{e["points"]}</span>'
         elif e["kind"] == "surplus":
             badge_cls = ""
@@ -703,6 +719,20 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
         f'<span>{escape(tr(lang, "高", "More"))}</span>'
         "</div></div>"
     )
+    accounts = profile_links(board, lang=lang)
+    prefs_by_login = {
+        a["login"]: a
+        for a in board.get("contributors", ())
+        if a.get("login")
+    }
+    def _safe_author_name(login):
+        pref = prefs_by_login.get(login)
+        if pref and pref.get("hide_login"):
+            return pref.get("display_name") or tr(lang, "匿名", "withheld")
+        if pref and pref.get("display_name"):
+            return pref["display_name"]
+        return "@" + login
+
     drill_panel = ""
     if selected_day:
         bucket = days_map.get(selected_day)
@@ -713,7 +743,7 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
                     (
                         timestamp(e["at"]),
                         f'<span class="badge">{escape(e["kind"])}</span>',
-                        f'<span class="font-mono-data">@{escape(e["login"])}</span>',
+                        accounts.get(e["actor_id"], f'<span class="font-mono-data">{escape(_safe_author_name(e["login"]))}</span>'),
                         f'<a class="font-mono-data" href="/units/{quote(e["unit_id"], safe="")}">{escape(e["unit_id"])}</a>'
                         if e.get("unit_id")
                         else f'{e.get("percent", "—")}%',
@@ -741,7 +771,7 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
             number(r["surplus"]),
             number(r["forecasts"]),
             number(r["points"]),
-            escape(", ".join("@" + a for a in r["authors"][:5])),
+            escape(", ".join(_safe_author_name(a) for a in r["authors"][:5])),
         )
         for r in ordered[:60]
     ]
@@ -786,22 +816,34 @@ def calendar_page(board, surplus, query, now, *, lang="zh"):
     )
 
 
-def contributors_page(board, surplus, now, *, lang="zh"):
-    accounts = profile_links(board)
-    contributors = board.get("contributors", ())
+def contributors_page(board, surplus, now, *, c=None, lang="zh"):
+    wdata = windowed_contributors(board, window="all", now=now, c=c)
+    contributors = wdata["contributors"]
+    handles = Counter(a["login"].casefold() for a in contributors if a.get("login"))
     ring_cards = []
     for rank, a in ranked(contributors):
-        login = a["login"]
-        url_html = accounts[a["actor_id"]]
-        initials = escape(login[:2].upper())
-        avatar = f"https://github.com/{quote(login, safe='')}.png?size=96"
+        url_html = contributor_display_html(
+            a, handle_counts=handles, include_handle_if_named=False, lang=lang
+        )
+        if a.get("hide_login"):
+            label_for_init = a.get("display_name") or "AN"
+            initials = escape(label_for_init[:2].upper())
+            avatar_html = f'<span class="ring-fallback">{initials}</span>'
+        else:
+            login = a["login"]
+            initials = escape(login[:2].upper())
+            avatar = f"https://github.com/{quote(login, safe='')}.png?size=96"
+            avatar_html = (
+                f'<img class="ring-avatar" src="{escape(avatar, quote=True)}" alt="@{escape(login, quote=True)}" '
+                f'loading="lazy" width="44" height="44" data-initials="{initials}">'
+            )
         ring_cards.append(
             '<div class="ring-card">'
-            f'<img class="ring-avatar" src="{escape(avatar, quote=True)}" alt="@{escape(login, quote=True)}" loading="lazy" width="44" height="44" '
-            f'data-initials="{initials}">'
-            '<div class="ring-meta">'
+            + avatar_html
+            + '<div class="ring-meta">'
             f'<div class="ring-name">{url_html}</div>'
-            f'<div class="ring-sub font-mono-data">#{rank} · {a["points"]} pts · {a["contributions"]} {escape(tr(lang, "项", "settled"))}</div>'
+            f'<div class="ring-sub font-mono-data">#{rank} · Tier {a.get("tier", 0)} · {a["points"]} pts · '
+            f'{a.get("proofs", 0)}P/{a.get("cuts", 0)}C</div>'
             "</div></div>"
         )
     ring_html = (
@@ -809,20 +851,26 @@ def contributors_page(board, surplus, now, *, lang="zh"):
         if ring_cards
         else f'<p class="empty">{escape(tr(lang, "尚无公开上榜贡献者。", "No public contributors yet."))}</p>'
     )
-    forecast_pts = Counter()
-    for row in board.get("forecasts", ()):
-        forecast_pts[row["actor_id"]] += row["points"]
-    rows = [
-        (
-            number(rank),
-            accounts[a["actor_id"]],
-            number(a["points"]),
-            number(a["points"] - forecast_pts[a["actor_id"]]),
-            number(forecast_pts[a["actor_id"]]),
-            number(a["contributions"]),
+    rows = []
+    for rank, a in ranked(contributors):
+        who_html = contributor_display_html(a, handle_counts=handles, lang=lang)
+        subs = a.get("sub_agents") or []
+        if subs:
+            who_html += '<div style="margin-top:4px">' + " ".join(
+                f'<span class="badge">{escape(s)}</span>' for s in subs[:4]
+            ) + "</div>"
+        rows.append(
+            (
+                number(rank),
+                who_html,
+                tier_badge(a.get("tier", 0), lang=lang),
+                number(a["points"]),
+                number(a.get("proof_points", 0)),
+                number(a.get("forecast_points", 0)),
+                number(a.get("proofs", 0)),
+                number(a.get("cuts", 0)),
+            )
         )
-        for rank, a in ranked(contributors)
-    ]
     strip = kpi_strip(
         [
             (tr(lang, "公开贡献者", "Contributors"), number(len(contributors)), "", "is-blue"),
@@ -832,13 +880,19 @@ def contributors_page(board, surplus, now, *, lang="zh"):
         ],
         cols=4,
     )
+    win_links = (
+        '<span style="font-size:12px">'
+        '<a href="/leaderboard?window=10m">10m</a> · '
+        '<a href="/leaderboard?window=1h">1h</a> · '
+        '<a href="/leaderboard">All</a></span>'
+    )
     return page(
         tr(lang, "贡献者名录", "Contributors"),
         "/contributors",
         tr(
             lang,
-            "所有通过 GitHub Device Flow 实名并取得至少一笔已结算证明或公开预测的贡献者（对应 contributors_ring 与 contributors_board）。",
-            "All GitHub-verified accounts with at least one settled proof or public forecast (contributors_ring & contributors_board).",
+            "所有通过实名认证并取得至少一笔已结算证明或公开预测的贡献者（尊重公开别名与隐藏账号设置，展示 Tier 0–2 与证明/拆分明细）。",
+            "All verified accounts with at least one settled proof or public forecast (respecting opt-in pseudonyms and hide_login preferences, showing Tier 0–2 and proofs/cuts).",
         ),
         f'<section class="panel">{strip}</section>'
         + panel(
@@ -853,18 +907,21 @@ def contributors_page(board, surplus, now, *, lang="zh"):
                 tr(lang, "贡献者总榜", "Standings"),
                 (
                     tr(lang, "名次", "Rank"),
-                    tr(lang, "账号", "Account"),
+                    tr(lang, "账号 / 别名", "Contributor"),
+                    tr(lang, "等级", "Tier"),
                     tr(lang, "总分", "Total"),
                     tr(lang, "证明分", "Proof pts"),
                     tr(lang, "预测分", "Forecast pts"),
-                    tr(lang, "已结算", "Settled"),
+                    tr(lang, "直接证明", "Proofs"),
+                    tr(lang, "归约拆分", "Cuts"),
                 ),
                 rows,
                 tr(lang, "尚无贡献记录。", "No contributor entries yet."),
-                num_cols=(0, 2, 3, 4, 5),
+                num_cols=(0, 3, 4, 5, 6, 7),
             ),
             "/desk/leaderboard",
             "leaderboard JSON",
+            right_extra=win_links,
         )
         + forecast_histogram_panel(board, lang=lang)
         + surplus_panel(board, surplus, authors=True, lang=lang),
@@ -882,7 +939,7 @@ def papers_page(board, surplus, now, *, lang="zh"):
     base = "https://github.com/" + quote(board["repo"], safe="/")
     cards = []
     for n in notes:
-        cr = content.paper_credits(n, board, surplus)
+        cr = export_static.paper_credits(n, board, surplus)
         pct = round((cr["landed_count"] / cr["cited_count"]) * 100) if cr["cited_count"] else 0
         title = n["title_en"] if lang == "en" else n["title_zh"]
         summary = n["summary_en"] if lang == "en" else n["summary_zh"]
@@ -1017,9 +1074,10 @@ def note_detail_page(board, units, surplus, slug, now, *, lang="zh"):
     note = next((n for n in notes if n["slug"] == slug), None)
     if note is None:
         raise DeskError(404, "unknown research note")
-    cr = content.paper_credits(note, board, surplus)
+    cr = export_static.paper_credits(note, board, surplus)
     by_id = {u["id"]: u for u in units}
-    accounts = profile_links(board)
+    accounts = profile_links(board, lang=lang)
+    prefs_by_actor = {a["actor_id"]: a for a in board.get("contributors", ())}
     base = "https://github.com/" + quote(board["repo"], safe="/")
     title = note["title_en"] if lang == "en" else note["title_zh"]
     summary = note["summary_en"] if lang == "en" else note["summary_zh"]
@@ -1036,15 +1094,21 @@ def note_detail_page(board, units, surplus, slug, now, *, lang="zh"):
             number(a["points"]),
             number(a["settled_proofs"]),
             number(a["surplus_proofs"]),
-            ", ".join(link(f"{base}/pull/{pr}", f"#{pr}") for pr in a["prs"]),
+            ", ".join(link(f"{base}/pull/{pr}", f"#{pr}") for pr in a["prs"] if pr is not None) or "hand-in",
             ", ".join(link(f"/units/{quote(u, safe='')}", u) for u in a["units"]),
         )
         for a in cr["authors"]
     ]
+    def _bib_author(a):
+        pref = prefs_by_actor.get(a["actor_id"], {})
+        if pref.get("hide_login"):
+            return pref.get("display_name") or "Anonymous Contributor"
+        return pref.get("display_name") or ("@" + a["login"])
+
     bibtex = (
         f"@misc{{pequalbqp_{note['id'].replace('-', '_')},\n"
         f"  title = {{{note['title_en']}}},\n"
-        f"  author = {{{' and '.join('@' + a['login'] for a in cr['authors']) or 'PEqualBQP Contributors'}}},\n"
+        f"  author = {{{' and '.join(_bib_author(a) for a in cr['authors']) or 'PEqualBQP Contributors'}}},\n"
         f"  year = {{{(note['date'] or '2026')[:4]}}},\n"
         f"  howpublished = {{\\url{{https://desk.onemorebench.com/notes/{note['slug']}}}}}\n"
         "}"

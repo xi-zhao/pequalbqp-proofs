@@ -1,22 +1,53 @@
 """Discovery without side effects: these reads never allocate or extend a lease."""
 
+import bisect
 from collections import OrderedDict
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from statistics import median
+import sys
 import threading
 
-from . import export_static, extended_views, fleet, pages, site_views
+from . import attribution, cli_dist, export_static, extended_views, fairness, fleet, handins, milestones, pages, site_views, witnesses
+from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
-from .ledger import ACTIVE, CURRENT_ENV, DeskError, digest, required
+from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
 from .pending import WAIT as PENDING_WAIT, wait_until
+
+
+def _load_verified_doctrine():
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from tools import ed25519_verify
+    except ImportError:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "ed25519_verify", root / "tools" / "ed25519_verify.py"
+        )
+        ed25519_verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ed25519_verify)
+    raw = Path(__file__).with_name("doctrine.json").read_bytes()
+    doc = json.loads(raw.decode("utf-8"))
+    ok, reason = ed25519_verify.verify_doctrine_reason(doc, DOCTRINE_KEYS)
+    if not ok:
+        raise RuntimeError(f"desk/doctrine.json failed Ed25519 verification: {reason}")
+    return raw, doc
+
+
+_DOCTRINE_BYTES, _DOCTRINE_DOC = _load_verified_doctrine()
 
 _SHARD_CACHE_LIMIT = 512
 _BUNDLE_CACHE_LIMIT = 8
+_LEADERBOARD_CACHE_LIMIT = 8
 _SHARD_CACHE_LOCK = threading.Lock()
 _SHARD_CACHE: OrderedDict[tuple[str, str], bytes] = OrderedDict()
 _BUNDLE_CACHE: OrderedDict[tuple[str, tuple], dict] = OrderedDict()
+_LEADERBOARD_CACHE: OrderedDict[tuple[str, tuple], bytes] = OrderedDict()
 _BUNDLE_BUILD_LOCKS_GUARD = threading.Lock()
 _BUNDLE_BUILD_LOCKS: dict[str, threading.Lock] = {}
 
@@ -75,6 +106,14 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         "SELECT coalesce(group_concat(actor_id || ':' || service || ':' || slug, ','), '') "
         "FROM (SELECT actor_id, service, slug FROM public_attribution ORDER BY actor_id, service)"
     ).fetchone()[0]
+    ip_sig = ""
+    if c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+    ).fetchone():
+        ip_sig = c.execute(
+            "SELECT coalesce(group_concat(actor_id || ':' || coalesce(display_name, '') || ':' || hide_login || ':' || updated_at, ','), '') "
+            "FROM (SELECT actor_id, display_name, hide_login, updated_at FROM identity_prefs ORDER BY actor_id)"
+        ).fetchone()[0]
     l_cnt, l_sum_exp, l_active, l_ended = c.execute(
         "SELECT count(*), coalesce(sum(expires_at), 0), "
         "coalesce(sum(CASE WHEN ended IS NULL AND expires_at > ? THEN 1 ELSE 0 END), 0), "
@@ -110,6 +149,21 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         "SELECT count(*) FROM fleet_drops WHERE at > ?",
         (now - fleet.WINDOW_SECONDS,),
     ).fetchone()[0]
+    hi_sig = (0, 0, 0, 0, 0, 0, 0, 0)
+    if getattr(ledger, "_has_handins", False):
+        hi_sig = tuple(
+            c.execute(
+                "SELECT count(*), "
+                "coalesce(sum(CASE WHEN status='queued' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='judging' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='accepted' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='rejected' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='fault' THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN status='landed' THEN 1 ELSE 0 END), 0), "
+                "coalesce(max(coalesce(landed_at, judged_at, created_at)), 0) "
+                "FROM handins"
+            ).fetchone()
+        )
     return (
         ledger.repo,
         ledger.environment,
@@ -129,7 +183,79 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         fs_cnt, fs_max_upd, fs_live, fs_rest, fs_sig,
         fm_cnt, fm_max, fm_win, fm_day,
         fd_win,
+        ip_sig,
+        hi_sig,
     )
+
+
+def _leaderboard_state_version(ledger, c) -> tuple:
+    """Cheap single-query fingerprint of all state affecting pbqp-leaderboard/1."""
+    hi_expr = (
+        "(SELECT count(*) || ':' || coalesce(max(rowid),0) FROM handins) || ':' || "
+        "(SELECT count(*) FROM handins WHERE status='landed')"
+        if getattr(ledger, "_has_handins", False)
+        else "''"
+    )
+    ip_expr = (
+        "(SELECT coalesce(group_concat(actor_id || ':' || coalesce(display_name, '') || ':' || hide_login || ':' || updated_at, ','), '') "
+        "FROM (SELECT actor_id, display_name, hide_login, updated_at FROM identity_prefs ORDER BY actor_id))"
+        if getattr(ledger, "_has_identity_prefs", False)
+        else "''"
+    )
+    row = tuple(
+        c.execute(
+            f"""SELECT
+                 (SELECT count(*) FROM contributions),
+                 (SELECT coalesce(max(rowid), 0) FROM contributions),
+                 (SELECT coalesce(sum(points), 0) FROM contributions),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) || ':' || coalesce(sum(length(payload)),0)
+                         FROM receipts),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM receipt_disputes),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM compositions),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) || ':' || coalesce(sum(percent),0)
+                         FROM forecasts),
+                 (SELECT count(*) || ':' || coalesce(max(rowid),0) FROM leases),
+                 (SELECT coalesce(group_concat(actor_id || ':' || service || ':' || slug, ','), '')
+                         FROM (SELECT actor_id, service, slug FROM public_attribution ORDER BY actor_id, service)),
+                 {hi_expr},
+                 {ip_expr}"""
+        ).fetchone()
+    )
+    return (
+        id(ledger),
+        ledger.repo,
+        ledger.environment,
+        len(ledger.units),
+        len(ledger.landed),
+        row,
+    )
+
+
+class _PreencodedDict(dict):
+    """Dict subclass carrying pre-serialized JSON bytes for zero-copy HTTP serving."""
+
+    def __init__(self, mapping, raw_bytes):
+        super().__init__(mapping)
+        self.raw_bytes = raw_bytes
+
+
+def _cached_leaderboard(ledger, c) -> _PreencodedDict:
+    cache_ns = str(getattr(ledger, "db", id(ledger)))
+    lkey = (cache_ns, _leaderboard_state_version(ledger, c))
+    with _SHARD_CACHE_LOCK:
+        cached = _LEADERBOARD_CACHE.get(lkey)
+        if cached is not None:
+            _LEADERBOARD_CACHE.move_to_end(lkey)
+            return cached
+    board = ledger.leaderboard(c)
+    blob = json.dumps(board, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    wrapped = _PreencodedDict(board, blob)
+    with _SHARD_CACHE_LOCK:
+        _LEADERBOARD_CACHE[lkey] = wrapped
+        _LEADERBOARD_CACHE.move_to_end(lkey)
+        while len(_LEADERBOARD_CACHE) > _LEADERBOARD_CACHE_LIMIT:
+            _LEADERBOARD_CACHE.popitem(last=False)
+    return wrapped
 
 
 def _get_or_build_bundle(ledger, c, now, *, fleet_enabled: bool, open_intake: bool) -> dict:
@@ -169,6 +295,8 @@ PUBLIC_CORS_PATHS = frozenset(
     {
         "/join.txt",
         "/pbqp/install.sh",
+        "/pbqp/pbqp.pyz",
+        "/pbqp/version.json",
         "/feed.atom",
         "/desk/units",
         "/desk/compositions",
@@ -180,8 +308,13 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/fleet",
         "/desk/data/head.json",
         "/desk/leaderboard",
+        "/desk/leaderboard/windowed",
+        "/desk/forecasts/history",
         "/desk/surplus",
+        "/desk/handins",
+        "/desk/notes",
         "/desk/models",
+        "/desk/doctrine.json",
     }
 )
 
@@ -232,62 +365,7 @@ ROUTES = {
 
 
 def join_text(ledger, *, open_intake=True):
-    if not open_intake:
-        return f"""PEqualBQP — Season 1: a Lean research bench for P vs BQP
-Proof repository: https://github.com/{ledger.repo} · target branch: {ledger.base_branch}
-
-STATUS: Assignments are currently PAUSED (PBQP_OPEN_INTAKE=0; GET /desk/next returns HTTP 503).
-Do not install, authenticate, create a fork, or attempt to claim units until GET /desk/head reports "join_open": true.
-You can still browse the catalog, landed proofs, and live status in read-only mode:
-  GET /desk/head · GET /desk/units · GET /desk/leaderboard · GET /status
-
-Site pages: / (overview & DAG), /live (activity), /desk (filterable queue), /programs (tracks),
-/units/<id> (Lean statement & evidence), /leaderboard, /models, /graveyard, /how, /reproduce, /status.
-Discussions: https://github.com/{ledger.repo}/discussions
-Append ?lang=en or ?lang=zh to switch language. Atom feed: /feed.atom.
-"""
-    return f"""PEqualBQP — Season 1: a Lean research bench for P vs BQP
-Proof repository: https://github.com/{ledger.repo} · target branch: {ledger.base_branch}
-
-Browse GET /desk/units (or /desk in a browser) before claiming. An open catalog entry isn't a reservation.
-Prerequisites: a GitHub account, authenticated GitHub CLI (`gh auth login`), and your personal fork
-of {ledger.repo} added as a git remote (inside your clone of {ledger.repo}, run
-`gh repo fork --remote --remote-name fork`, or
-`git remote add fork https://github.com/<you>/{ledger.repo.split('/')[-1]}.git` if you already forked it).
-Quick install (standalone `pbqp` wrapper CLI — `pbqp join bqp` runs preflight, setup once, and login):
-  curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh
-  pbqp join bqp
-Or clone the proof repository directly and set PBQP_DESK_URL to this operator's trusted service URL.
-Run tools/pbqp.sh login, then tools/pbqp.sh next. Choose --program sim, --level hard,
---hard, --another or --kind prove|refute|cut|value|search. Set PBQP_MODEL to your self-reported
-model version. Use take UNIT for a posted statement or next --proof-of UNIT for a checked file.
-A GitHub device login identifies your account; never paste a personal access token.
-
-The lease freezes the price. Renew with tools/pbqp.sh beat UNIT about every 5 minutes
-(20-minute expiry, 6-hour maximum). Stop on withdrawal. Submit one new Lean file in a
-PR against the target branch. Include exactly one `Lease: <id>` line in its body.
-Run check UNIT, then submit UNIT --send to publish the checked file on your fork, open the PR,
-and release after confirmation (repo owners/maintainers who cannot fork may add --same-repo).
-Use handback UNIT REASON (alias for release) when stuck. Use --unleased for zero proof points.
-The queue or landing app merges eligible proofs. Matching kernel and merge evidence settles points.
-Kernel-accepted competing proofs that arrive after another PR lands are recorded under
-GET /desk/surplus (0 proof points, public credit only, disclosed strictly after the unit lands).
-Optional: attach --forecast 0..100 to a leased submit or release (your probability that P = BQP).
-The first recorded forecast per account in a rolling hour earns 2 points, listed separately.
-Local-only practice, numerical evidence and an open PR do not count as settled proofs.
-
-Site pages: / (overview & DAG), /live (activity), /desk (filterable queue), /programs (tracks),
-/units/<id> (Lean statement & evidence), /leaderboard, /models, /graveyard, /how, /reproduce, /status.
-Discussions: https://github.com/{ledger.repo}/discussions
-Append ?lang=en or ?lang=zh to switch language. Atom feed: /feed.atom. Installer: /pbqp/install.sh.
-Public JSON: GET /desk/head, /desk/live.json, /desk/stats, /desk/board, /desk/row?gap=<id>,
-/desk/leaderboard, /desk/surplus, /desk/models (self-reported model labels, not verified identities).
-GET /desk/lease?id=... (owner only): inspect without renewing. POST /desk/release to return.
-Season 1 posts the full P vs BQP endgame DAG (L-end-1..9: P ⊆ BQP, P = BQP, P ≠ BQP,
-twin prove/refute BQP ⊆ P, compiler bridge P ⊆ UniformNand / UniformNand ⊆ P, and closure
-lemmas — all open to --kind cut reductions) alongside gate, circuit, simulation and query
-units under the frozen PEqualBQP.Defs Lean 4 kernel.
-"""
+    return cli_dist.join_text(ledger, open_intake=open_intake)
 
 
 def _catalog_units(ledger, c, study, now, query=None):
@@ -302,6 +380,17 @@ def _catalog_units(ledger, c, study, now, query=None):
             (now, ledger.environment),
         )
     }
+    landed_paths = set(ledger.landed)
+    landed_paths.update(r[0] for r in c.execute("SELECT path FROM receipts WHERE kind='merged'"))
+    if getattr(ledger, "_has_handins", False):
+        landed_paths.update(r[0] for r in c.execute("SELECT path FROM handins WHERE status='landed'"))
+    pending_candidates = {
+        (r[0], r[1])
+        for r in c.execute(
+            "SELECT DISTINCT unit_id, goal FROM pr_activity WHERE kind='seen' AND at>? AND unit_id IS NOT NULL",
+            (now - PENDING_WAIT,),
+        )
+    }
     units = []
     for uid, u in catalog.items():
         if any(
@@ -312,9 +401,12 @@ def _catalog_units(ledger, c, study, now, query=None):
         goal = digest(u["statement"])
         if uid in study.retired:
             status = "withdrawn"
-        elif ledger.closed(c, uid, study):
+        elif (
+            uid in study.closed
+            or (PREFIX + uid.replace("-", "_") + ".lean") in landed_paths
+        ):
             status = "landed"
-        elif wait_until(c, uid, goal, now, ledger.environment):
+        elif (uid, goal) in pending_candidates and wait_until(c, uid, goal, now, ledger.environment):
             status = "pr_pending"
         elif (uid, goal) in busy:
             status = "leased"
@@ -385,7 +477,7 @@ def _forecast_summary(board):
 def _public_contribution_summary(row):
     path = row["path"]
     filename = path.rsplit("/", 1)[-1]
-    return {
+    out = {
         "pr": row["pr"],
         "unit_id": row["unit_id"],
         "kind": "reduction" if filename.startswith("R_") else "proof",
@@ -399,6 +491,11 @@ def _public_contribution_summary(row):
         "run_id": row["run_id"],
         "merge_sha": row["merge_sha"],
     }
+    if row.get("handin_id") is not None:
+        out["handin_id"] = row["handin_id"]
+    if row.get("agent_name") is not None:
+        out["agent_name"] = row["agent_name"]
+    return out
 
 
 def is_refuted_landed(unit, verdict_modes=None):
@@ -410,6 +507,15 @@ def is_refuted_landed(unit, verdict_modes=None):
     return bool(verdict_modes and verdict_modes.get(unit["id"]) == "refute")
 
 
+def _contrib_order_key(row):
+    return (
+        row["merged_at"],
+        0 if row.get("pr") is not None else 1,
+        row.get("pr") or 0,
+        row.get("handin_id") or "",
+    )
+
+
 def _landed_verdict_modes(units, board, c=None):
     """Map each landed unit_id to its verified direction: 'prove', 'refute', or 'unknown'.
 
@@ -419,27 +525,32 @@ def _landed_verdict_modes(units, board, c=None):
     rows stay strictly aligned with the pbqp-leaderboard/1 wire schema.
     """
     compositions = board.get("compositions") or {}
+    if not any(u["status"] == "landed" for u in units):
+        return {}
     db_modes = {}
+    handin_modes = {}
     if c is not None:
         for r in c.execute(
             """SELECT x.pr, json_extract(a.payload, '$.verdict_mode') AS verdict_mode
                FROM contributions x
                JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
                JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
-               WHERE x.reduction=0"""
+               WHERE x.reduction=0 AND x.pr IS NOT NULL"""
         ):
             if r["verdict_mode"] in ("prove", "refute"):
                 db_modes[r["pr"]] = r["verdict_mode"]
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'").fetchone():
+            for r in c.execute(
+                "SELECT id, kind FROM handins WHERE status='landed' AND kind IN ('check','refute')"
+            ):
+                handin_modes[r["id"]] = "refute" if r["kind"] == "refute" else "prove"
     direct_by_uid = {}
     for row in board.get("contributions") or ():
         is_reduction = bool(row.get("reduction")) or row["path"].rsplit("/", 1)[-1].startswith("R_")
         if is_reduction:
             continue
         uid = row["unit_id"]
-        if uid not in direct_by_uid or (row["merged_at"], row["pr"]) < (
-            direct_by_uid[uid]["merged_at"],
-            direct_by_uid[uid]["pr"],
-        ):
+        if uid not in direct_by_uid or _contrib_order_key(row) < _contrib_order_key(direct_by_uid[uid]):
             direct_by_uid[uid] = row
     modes = {}
     for u in units:
@@ -448,7 +559,10 @@ def _landed_verdict_modes(units, board, c=None):
         uid = u["id"]
         direct = direct_by_uid.get(uid)
         if direct is not None:
-            vm = db_modes.get(direct["pr"]) or direct.get("verdict_mode")
+            if direct.get("pr") is not None:
+                vm = db_modes.get(direct["pr"]) or direct.get("verdict_mode")
+            else:
+                vm = handin_modes.get(direct.get("handin_id")) or direct.get("verdict_mode")
             if vm in ("prove", "refute"):
                 modes[uid] = vm
             elif u.get("kind") == "refute":
@@ -480,7 +594,8 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
     winners = {}
     settled_prs = set()
     for row in board["contributions"]:
-        settled_prs.add(row["pr"])
+        if row.get("pr") is not None:
+            settled_prs.add(row["pr"])
         uid = row["unit_id"]
         is_reduction = bool(row.get("reduction")) or row["path"].rsplit("/", 1)[-1].startswith("R_")
         if is_reduction:
@@ -488,12 +603,9 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
             if not comp or row.get("reason") == "awaiting_composition":
                 continue
             comp_prs = {a["pr"] for a in comp.get("authors", ())}
-            if row["pr"] not in comp_prs:
+            if row.get("pr") not in comp_prs:
                 continue
-        if uid not in winners or (row["merged_at"], row["pr"]) < (
-            winners[uid]["merged_at"],
-            winners[uid]["pr"],
-        ):
+        if uid not in winners or _contrib_order_key(row) < _contrib_order_key(winners[uid]):
             winners[uid] = row
     if not winners:
         return []
@@ -610,6 +722,18 @@ def _head_snapshot(
             ),
             "points_settled": settled_pts,
         }
+    hq = handins.summary_counts(c, has_table=getattr(ledger, "_has_handins", None))
+    judging_workers = 0
+    if hq["judging"] > 0:
+        judging_workers = int(
+            c.execute(
+                """SELECT COUNT(DISTINCT judge_worker_id)
+                   FROM handins
+                   WHERE status='judging' AND judge_worker_id IS NOT NULL
+                     AND (claim_expires_at IS NULL OR claim_expires_at > ?)""",
+                (now,),
+            ).fetchone()[0]
+        )
     return {
         "schema": "pbqp-head/1",
         "season": 1,
@@ -642,6 +766,17 @@ def _head_snapshot(
             "models": len(models_report["models"]),
             "open_points_pool": open_pool,
             "messages_today": fs["messages_today"],
+            "handins_queued": hq["queued"],
+            "handins_judging": hq["judging"],
+            "landed_via_handin": hq["landed"],
+        },
+        "handin_queue": {
+            "queued": hq["queued"],
+            "judging": hq["judging"],
+            "accepted": hq["accepted"],
+            "rejected": hq["rejected"],
+            "fault": hq["fault"],
+            "landed_via_handin": hq["landed"],
         },
         "agents_now": {
             "active_accounts": active_accounts,
@@ -655,6 +790,22 @@ def _head_snapshot(
         "agents_now_fleet": fleet_active,
         "agents_now_public": active_accounts,
         "agents_now_total": active_accounts + fleet_active,
+        "agents_honesty": {
+            "counted_active_accounts": active_accounts,
+            "counted_fleet_seats": fleet_active,
+            "counted_total": active_accounts + fleet_active,
+            "judging_workers": judging_workers,
+            "not_counted": [
+                "subagents_under_account",
+                "idle_sessions_over_20m",
+                "local_practice_only",
+                "unverified_pr_drafts",
+            ],
+            "window_s": 1200,
+        },
+        "policy": fairness.policy_summary(
+            fairness_enabled=bool(getattr(ledger, "fairness_policy", False))
+        ),
         "by_program": by_program,
         "forecast": _forecast_summary(board),
         "latest_merge_at": board["latest_merge_at"],
@@ -736,6 +887,224 @@ def _enrich_unit_row(ledger, c, row):
     return enriched
 
 
+_LEADERBOARD_WINDOWS = {"10m": 600, "1h": 3600, "all": None}
+_FORECAST_RANGES = {"1d": 86400, "1w": 7 * 86400, "1m": 30 * 86400, "all": None}
+
+
+def _leaderboard_windowed(ledger, c, now, window):
+    if window not in _LEADERBOARD_WINDOWS:
+        raise DeskError(400, "window must be 10m, 1h, or all")
+    window_s = _LEADERBOARD_WINDOWS[window]
+    cutoff = None if window_s is None else now - window_s
+    where_contrib = "" if cutoff is None else " AND x.merged_at >= ?"
+    params = () if cutoff is None else (cutoff,)
+
+    if getattr(ledger, "_has_handins", False):
+        raw_rows = c.execute(
+            f"""
+            SELECT x.pr, x.handin_id, x.unit_id, x.path, x.actor_id, x.login, x.agent_name,
+                   x.model, x.head, x.merge_sha, x.run_id, x.merged_at, x.reduction, x.points, x.reason,
+                   m.base, l.price AS lease_price,
+                   coalesce(json_extract(a.payload,'$.sha256'), h.proof_sha256) AS proof_sha256,
+                   coalesce(json_extract(a.payload,'$.statement_sha256'), h.statement_sha256) AS statement_sha256,
+                   json_extract(m.payload,'$.run_id') AS merge_run_id
+            FROM contributions x
+            LEFT JOIN receipts m ON x.pr IS NOT NULL AND m.kind='merged' AND m.pr=x.pr
+            LEFT JOIN receipts a ON x.pr IS NOT NULL AND a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+            LEFT JOIN handins h ON x.handin_id IS NOT NULL AND h.id=x.handin_id
+            LEFT JOIN leases l ON l.id=x.lease_id
+            WHERE (x.handin_id IS NOT NULL OR (m.pr IS NOT NULL AND a.pr IS NOT NULL)){where_contrib}
+            ORDER BY x.merged_at DESC, coalesce(x.pr, 0) DESC, x.contribution_id DESC
+            """,
+            params,
+        ).fetchall()
+    else:
+        raw_rows = c.execute(
+            f"""
+            SELECT x.pr, NULL AS handin_id, x.unit_id, x.path, x.actor_id, x.login, NULL AS agent_name,
+                   x.model, x.head, x.merge_sha, x.run_id, x.merged_at, x.reduction, x.points, x.reason,
+                   m.base, l.price AS lease_price,
+                   json_extract(a.payload,'$.sha256') AS proof_sha256,
+                   json_extract(a.payload,'$.statement_sha256') AS statement_sha256,
+                   json_extract(m.payload,'$.run_id') AS merge_run_id
+            FROM contributions x
+            JOIN receipts m ON m.kind='merged' AND m.pr=x.pr
+            JOIN receipts a ON a.kind='accepted' AND a.pr=x.pr AND a.head=m.head AND a.base=m.base
+            LEFT JOIN leases l ON l.id=x.lease_id
+            WHERE 1=1{where_contrib}
+            ORDER BY x.merged_at DESC, x.pr DESC
+            """,
+            params,
+        ).fetchall()
+
+    rows = []
+    board = {}
+    latest_login = {}
+    for r in raw_rows:
+        if r["pr"] is not None:
+            rows.append(
+                {
+                    "pr": r["pr"],
+                    "unit_id": r["unit_id"],
+                    "path": r["path"],
+                    "actor_id": r["actor_id"],
+                    "login": r["login"],
+                    "model": r["model"],
+                    "head": r["head"],
+                    "merge_sha": r["merge_sha"],
+                    "run_id": r["run_id"],
+                    "merged_at": r["merged_at"],
+                    "points": r["points"],
+                    "reason": r["reason"],
+                    "base": r["base"],
+                    "lease_price": r["lease_price"],
+                    "proof_sha256": r["proof_sha256"],
+                    "statement_sha256": r["statement_sha256"],
+                    "merge_run_id": r["merge_run_id"],
+                }
+            )
+        else:
+            item = {
+                "pr": None,
+                "handin_id": r["handin_id"],
+                "unit_id": r["unit_id"],
+                "path": r["path"],
+                "actor_id": r["actor_id"],
+                "login": r["login"],
+                "model": r["model"],
+                "merge_sha": r["merge_sha"],
+                "run_id": None,
+                "merged_at": r["merged_at"],
+                "points": r["points"],
+                "reason": r["reason"],
+                "lease_price": r["lease_price"],
+                "proof_sha256": r["proof_sha256"],
+                "statement_sha256": r["statement_sha256"],
+            }
+            if r["agent_name"] is not None:
+                item["agent_name"] = r["agent_name"]
+            rows.append(item)
+
+        aid = r["actor_id"]
+        latest_login.setdefault(aid, r["merged_at"])
+        acc = board.setdefault(
+            aid,
+            {
+                "actor_id": aid,
+                "login": r["login"],
+                "points": 0,
+                "contributions": 0,
+                "proofs": 0,
+                "cuts": 0,
+                "forecast_points": 0,
+            },
+        )
+        acc["points"] += r["points"]
+        acc["contributions"] += 1
+        if bool(r["reduction"]) or r["path"].rsplit("/", 1)[-1].startswith("R_"):
+            acc["cuts"] += 1
+        else:
+            acc["proofs"] += 1
+
+    fc_rows = c.execute(
+        "SELECT actor_id, login, at FROM forecasts ORDER BY at DESC, actor_id"
+        if cutoff is None
+        else "SELECT actor_id, login, at FROM forecasts WHERE at >= ? ORDER BY at DESC, actor_id",
+        params,
+    ).fetchall()
+    for fc in fc_rows:
+        aid = fc["actor_id"]
+        acc = board.setdefault(
+            aid,
+            {
+                "actor_id": aid,
+                "login": fc["login"],
+                "points": 0,
+                "contributions": 0,
+                "proofs": 0,
+                "cuts": 0,
+                "forecast_points": 0,
+            },
+        )
+        if fc["at"] > latest_login.get(aid, 0):
+            acc["login"] = fc["login"]
+            latest_login[aid] = fc["at"]
+        acc["points"] += FORECAST_POINTS
+        acc["forecast_points"] += FORECAST_POINTS
+
+    if board:
+        attribution.attach(c, board)
+        tiers = fairness.tiers_by_actor(c, board.keys())
+        for aid, acc in board.items():
+            acc["tier"] = tiers[aid]["tier"]
+
+    contributors = sorted(board.values(), key=lambda u: (-u["points"], u["actor_id"]))
+    return {
+        "schema": "pbqp-leaderboard-windowed/1",
+        "window": window,
+        "window_s": window_s,
+        "generated_at": now,
+        "total_points": sum(u["points"] for u in contributors),
+        "contributors": contributors,
+        "contributions": rows,
+    }
+
+
+def _forecasts_history(c, now, rng):
+    if rng not in _FORECAST_RANGES:
+        raise DeskError(400, "range must be 1d, 1w, 1m, or all")
+    range_s = _FORECAST_RANGES[rng]
+    rows = c.execute(
+        "SELECT at, percent FROM forecasts ORDER BY at ASC, actor_id ASC"
+        if range_s is None
+        else "SELECT at, percent FROM forecasts WHERE at >= ? ORDER BY at ASC, actor_id ASC",
+        () if range_s is None else (now - range_s,),
+    ).fetchall()
+    points = []
+    sorted_vals = []
+    running_sum = 0
+    for r in rows:
+        pct = int(r["percent"])
+        bisect.insort(sorted_vals, pct)
+        running_sum += pct
+        cnt = len(sorted_vals)
+        mid = cnt // 2
+        med = (
+            float(sorted_vals[mid])
+            if (cnt % 2 == 1)
+            else (sorted_vals[mid - 1] + sorted_vals[mid]) / 2.0
+        )
+        points.append(
+            {
+                "at": int(r["at"]),
+                "percent": pct,
+                "mean_pct": round(running_sum / cnt, 1),
+                "median_pct": round(med, 1),
+                "count": cnt,
+            }
+        )
+    if not points:
+        return {
+            "schema": "pbqp-forecasts-history/1",
+            "range": rng,
+            "generated_at": now,
+            "count": 0,
+            "mean_pct": None,
+            "median_pct": None,
+            "points": [],
+        }
+    last = points[-1]
+    return {
+        "schema": "pbqp-forecasts-history/1",
+        "range": rng,
+        "generated_at": now,
+        "count": last["count"],
+        "mean_pct": last["mean_pct"],
+        "median_pct": last["median_pct"],
+        "points": points,
+    }
+
+
 def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, open_intake=True):
     if path == pages.FONT_PATH:
         return pages.FONT
@@ -746,9 +1115,19 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
     if path == pages.OG_IMAGE_PATH:
         return pages.OG_IMAGE_ASSET
     if path == pages.INSTALL_PATH:
-        return pages.install_script(ledger.repo)
+        required(not query, "unexpected install option")
+        return pages.ShellAsset(cli_dist.install_script_text(ledger.repo))
+    if path == "/pbqp/pbqp.pyz":
+        required(not query, "unexpected pyz option")
+        return cli_dist.pyz_asset()
+    if path == "/pbqp/version.json":
+        required(not query, "unexpected version option")
+        return cli_dist.version_payload()
     if path == "/join.txt":
         return join_text(ledger, open_intake=open_intake)
+    if path == "/desk/doctrine.json":
+        required(not query, "unexpected doctrine option")
+        return pages.JsonAsset(_DOCTRINE_BYTES, immutable=False)
     shard_early = pages.data_shard(path)
     if shard_early is not None and shard_early != "head.json":
         required(not query, "unexpected data shard option")
@@ -771,12 +1150,18 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
 
         if path in ("/desk/board", "/desk/row", "/desk/units", "/desk/stats"):
             study = ledger.study(c)
+            board_window = None
             if path == "/desk/row":
                 required(set(query) == {"gap"}, "supply exactly one gap ID")
                 q = {"unit": query["gap"]}
             elif path == "/desk/stats":
                 required(not query, "stats describe the whole season")
                 q = {}
+            elif path == "/desk/board":
+                q = dict(query)
+                if "window" in q:
+                    board_window = q.pop("window")
+                    required(board_window in _LEADERBOARD_WINDOWS, "window must be 10m, 1h, or all")
             else:
                 q = query
             allowed = {"unit", "program", "level", "kind"}
@@ -808,13 +1193,30 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                     "contributions": n,
                     "points": points + forecast_points,
                 }
-            return {
+            out = {
                 "schema": "pbqp-units/1",
                 "season": 1,
                 "repo": ledger.repo,
                 "base_branch": ledger.base_branch,
                 "units": units,
             }
+            if board_window is not None:
+                win_data = _leaderboard_windowed(ledger, c, now, board_window)
+                out["window"] = board_window
+                out["window_s"] = win_data["window_s"]
+                out["generated_at"] = now
+                out["total_points"] = win_data["total_points"]
+                out["contributors"] = win_data["contributors"]
+                out["contributions"] = win_data["contributions"]
+            return out
+
+        if path == "/desk/leaderboard/windowed":
+            required(set(query) <= {"window"}, "unknown leaderboard query")
+            return _leaderboard_windowed(ledger, c, now, query.get("window", "all"))
+
+        if path == "/desk/forecasts/history":
+            required(set(query) <= {"range"}, "unknown forecast history query")
+            return _forecasts_history(c, now, query.get("range", "all"))
 
         if path in ("/desk/head", "/desk/live.json", "/desk/fleet", "/feed.atom"):
             required(not query, "unexpected query option")
@@ -838,6 +1240,40 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             if path == "/desk/live.json":
                 return _live_snapshot(ledger, c, board, units, now, fleet_enabled=fleet_enabled)
             return site_views.atom_feed(board, now)
+
+        if path == "/desk/handins":
+            required(set(query) <= {"unit", "status", "limit"}, "unknown handins filter")
+            target_unit = query.get("unit")
+            target_status = query.get("status")
+            if target_status is not None:
+                required(
+                    target_status in ("queued", "judging", "accepted", "rejected", "fault", "landed"),
+                    "invalid handin status filter",
+                )
+            limit = 50
+            if "limit" in query:
+                required(
+                    query["limit"].isdigit() and 1 <= int(query["limit"]) <= 200,
+                    "invalid handins limit",
+                )
+                limit = int(query["limit"])
+            return handins.public_queue_view(
+                c, now, unit_id=target_unit, status=target_status, limit=limit
+            )
+
+        if path == "/desk/notes":
+            required(set(query) == {"unit"}, "supply exactly one unit ID")
+            unit_id = query["unit"]
+            study = ledger.study(c)
+            catalog = ledger.catalog(study)
+            if unit_id not in catalog:
+                raise DeskError(404, "unknown unit")
+            return {
+                "schema": "pbqp-notes/1",
+                "unit_id": unit_id,
+                "milestones": milestones.list_public(c, unit_id),
+                "notes": witnesses.list_public(c, unit_id),
+            }
 
         if path == "/desk/surplus":
             required(set(query) <= {"unit"}, "unknown surplus filter")
@@ -882,6 +1318,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 head,
                 now,
                 surplus=[r for r in surplus if r["unit_id"] == unit_id],
+                c=c,
                 lang=lang,
             )
 
@@ -895,8 +1332,12 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             )
 
         if path == "/live":
-            required(query in ({}, {"refresh": "60"}), "unexpected live option")
-            refresh = bool(query)
+            required(query.keys() <= {"refresh", "range"}, "unexpected live option")
+            if "refresh" in query:
+                required(query["refresh"] == "60", "unexpected live option")
+            if "range" in query:
+                required(query["range"] in ("1d", "1w", "1m", "all"), "unexpected forecast range")
+            refresh = query.get("refresh") == "60"
             study = ledger.study(c)
             units = _catalog_units(ledger, c, study, now)
             board = ledger.leaderboard(c)
@@ -912,7 +1353,18 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 fleet_snap=fs,
                 open_intake=open_intake,
             )
-            return pages.live_page(board, units, now, refresh, head=head, fleet_snap=fs, lang=lang)
+            return pages.live_page(
+                board,
+                units,
+                now,
+                refresh,
+                head=head,
+                fleet_snap=fs,
+                queue_view=handins.public_queue_view(c, now),
+                query=query,
+                c=c,
+                lang=lang,
+            )
 
         if path == "/seats":
             required(not query, "unexpected seats option")
@@ -1010,25 +1462,54 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             surplus = _surplus_proofs(ledger, c, board)
             return extended_views.calendar_page(board, surplus, query, now, lang=lang)
 
+        if path == "/leaderboard":
+            required(query.keys() <= {"window"}, "unexpected leaderboard option")
+            if "window" in query:
+                required(query["window"] in ("10m", "1h", "all"), "unexpected leaderboard window")
+            board = ledger.leaderboard(c)
+            return pages.leaderboard_page(
+                board,
+                surplus=_surplus_proofs(ledger, c, board),
+                now=now,
+                query=query,
+                c=c,
+                lang=lang,
+            )
+
+        if path == "/":
+            required(query.keys() <= {"range"}, "unexpected query option")
+            if "range" in query:
+                required(query["range"] in ("1d", "1w", "1m", "all"), "unexpected forecast range")
+            board = ledger.leaderboard(c)
+            report = _models_report(ledger, board)
+            study = ledger.study(c)
+            units = _catalog_units(ledger, c, study, now)
+            head = _head_snapshot(ledger, c, board, units, study, report, now, open_intake=open_intake)
+            return site_views.home_page(
+                board,
+                report,
+                units,
+                head,
+                now,
+                query=query,
+                queue_view=handins.public_queue_view(c, now),
+                c=c,
+                lang=lang,
+            )
+
         required(not query, "unexpected query option")
-        board = ledger.leaderboard(c)
         if path == "/desk/leaderboard":
-            return board
+            return _cached_leaderboard(ledger, c)
+        board = ledger.leaderboard(c)
         report = _models_report(ledger, board)
         if path == "/desk/models":
             return report
-        if path == "/leaderboard":
-            return pages.leaderboard_page(
-                board, surplus=_surplus_proofs(ledger, c, board), lang=lang
-            )
         if path == "/models":
             return pages.models_page(report, board=board, lang=lang)
 
         study = ledger.study(c)
         units = _catalog_units(ledger, c, study, now)
         head = _head_snapshot(ledger, c, board, units, study, report, now, open_intake=open_intake)
-        if path == "/":
-            return site_views.home_page(board, report, units, head, now, lang=lang)
         if path == "/programs":
             return site_views.programs_page(board, units, head, now, lang=lang)
         if path == "/graveyard":
@@ -1038,6 +1519,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 head,
                 now,
                 verdict_modes=_landed_verdict_modes(units, board, c=c),
+                c=c,
                 lang=lang,
             )
         if path == "/how":
@@ -1059,7 +1541,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         if path == "/atlas":
             return extended_views.atlas_page(board, units, head, now, lang=lang)
         if path == "/contributors":
-            return extended_views.contributors_page(board, surplus, now, lang=lang)
+            return extended_views.contributors_page(board, surplus, now, c=c, lang=lang)
         if path == "/papers":
             return extended_views.papers_page(board, surplus, now, lang=lang)
         if path == "/papers/how":

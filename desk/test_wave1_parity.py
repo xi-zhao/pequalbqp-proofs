@@ -41,40 +41,73 @@ class Wave1DeskTests(unittest.TestCase):
         return *response[0], b"".join(body).decode("utf-8")
 
     def test_installer_route_and_execution(self):
+        import hashlib
+
         code, headers, script = self.request("/pbqp/install.sh")
         self.assertEqual(code, 200)
         self.assertIn("text/x-shellscript", headers["Content-Type"])
         self.assertEqual(headers.get("Access-Control-Allow-Origin"), "*")
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
-        self.assertIn(self.fixture.ledger.repo, script)
-        self.assertNotIn("__PBQP_REPO__", script)
+        self.assertNotIn("__PBQP_VERSION__", script)
+        self.assertNotIn("__PBQP_SHA256__", script)
+        self.assertNotIn("git clone", script)
+
+        v_code, v_hdrs, v_raw = self.request("/pbqp/version.json")
+        self.assertEqual(v_code, 200)
+        self.assertEqual(v_hdrs.get("Access-Control-Allow-Origin"), "*")
+        version_meta = json.loads(v_raw)
+        self.assertEqual(version_meta["schema"], "pbqp-cli-version/1")
+        self.assertIn(version_meta["sha256"], script)
+
+        # Serve pbqp.pyz as application/octet-stream with 1h public cache
+        resp_hdrs = []
+        pyz_raw = b"".join(
+            self.app(
+                {"REQUEST_METHOD": "GET", "PATH_INFO": "/pbqp/pbqp.pyz", "QUERY_STRING": ""},
+                lambda status, hdrs: resp_hdrs.append((int(status[:3]), dict(hdrs))),
+            )
+        )
+        p_code, p_hdrs = resp_hdrs[0]
+        self.assertEqual(p_code, 200)
+        self.assertEqual(p_hdrs["Content-Type"], "application/octet-stream")
+        self.assertEqual(p_hdrs.get("Cache-Control"), "public, max-age=3600")
+        self.assertEqual(p_hdrs.get("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(hashlib.sha256(pyz_raw).hexdigest(), version_meta["sha256"])
+        self.assertEqual(len(pyz_raw), version_meta["bytes"])
+        self.assertLess(len(pyz_raw), 300 * 1024)
 
         with tempfile.TemporaryDirectory() as tmp:
             installer = Path(tmp) / "install.sh"
+            pyz_file = Path(tmp) / "pbqp.pyz"
+            prefix_dir = Path(tmp) / "prefix"
             bin_dir = Path(tmp) / "bin"
-            home_dir = Path(tmp) / "checkout"
             installer.write_text(script, encoding="utf-8")
+            pyz_file.write_bytes(pyz_raw)
             subprocess.run(["sh", "-n", str(installer)], check=True)
             env = {
                 **os.environ,
+                "HOME": tmp,
+                "PBQP_PREFIX": str(prefix_dir),
                 "PBQP_BIN_DIR": str(bin_dir),
-                "PBQP_HOME": str(home_dir),
+                "PBQP_PYZ_FILE": str(pyz_file),
                 "PBQP_DESK_URL": "https://desk.example.test",
             }
             out = subprocess.check_output(["sh", str(installer)], env=env, text=True)
-            self.assertIn("Installed pbqp to", out)
-            wrapper = bin_dir / "pbqp"
-            self.assertTrue(wrapper.is_file())
-            self.assertTrue(os.access(wrapper, os.X_OK))
-            subprocess.run(["bash", "-n", str(wrapper)], check=True)
-            self.assertEqual(
-                subprocess.check_output([str(wrapper), "path"], env=env, text=True).strip(),
-                str(home_dir),
-            )
-            help_out = subprocess.check_output([str(wrapper), "--help"], env=env, text=True)
-            self.assertIn("pbqp handback", help_out)
-            self.assertIn("--same-repo", help_out)
-            self.assertIn("pbqp surplus", help_out)
+            self.assertIn("installed:", out)
+            launcher = bin_dir / "pbqp"
+            installed_pyz = prefix_dir / "share" / "pbqp" / "pbqp.pyz"
+            self.assertTrue(launcher.is_file())
+            self.assertTrue(installed_pyz.is_file())
+            self.assertTrue(os.access(launcher, os.X_OK))
+            subprocess.run(["sh", "-n", str(launcher)], check=True)
+            ver_out = json.loads(subprocess.check_output([str(launcher), "--version", "--json"], env=env, text=True))
+            self.assertTrue(ver_out["ok"])
+            self.assertEqual(ver_out["verb"], "version")
+            self.assertEqual(ver_out["data"]["version"], version_meta["version"])
+            help_out = subprocess.check_output([str(launcher), "--help"], env=env, text=True)
+            self.assertIn("doctrine", help_out)
+            self.assertIn("wait", help_out)
+            self.assertIn("papercut", help_out)
 
     def test_checked_surplus_privacy_credit_dispute_and_retraction(self):
         fx = self.fixture
