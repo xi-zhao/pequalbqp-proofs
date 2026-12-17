@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 ENV ELAN_HOME=/opt/elan \
-    PATH="/opt/elan/bin:/usr/local/bin:/usr/bin:/bin"
+    PATH="/opt/elan/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 WORKDIR /opt/pequalbqp
 
@@ -59,8 +59,8 @@ RUN rm -rf /opt/pequalbqp/.git \
     && git -C /opt/pequalbqp config user.email "builder@pequalbqp.invalid" \
     && git -C /opt/pequalbqp add lean/lean-toolchain lean/lakefile.toml lean/lake-manifest.json \
     && git -C /opt/pequalbqp commit -qm "Pinned PEqualBQP Lean checker environment" \
-    && groupadd -r -g 10001 pbqp \
-    && useradd -r -u 10001 -g pbqp -d /tmp -s /usr/sbin/nologin pbqp \
+    && /usr/sbin/groupadd -r -g 10001 pbqp \
+    && /usr/sbin/useradd -r -u 10001 -g pbqp -d /tmp -s /usr/sbin/nologin pbqp \
     && mkdir -p /work \
     && chown -R root:root /opt/pequalbqp /opt/elan \
     && chmod -R a+rX /opt/pequalbqp /opt/elan \
