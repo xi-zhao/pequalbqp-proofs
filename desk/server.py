@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
+from . import attribution, auth, cli_dist, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -508,6 +508,12 @@ class Application:
             out, content_type, cache = (
                 result.encode("utf-8"),
                 "text/x-shellscript; charset=utf-8",
+                "public, max-age=3600",
+            )
+        elif isinstance(result, cli_dist.PyzAsset):
+            out, content_type, cache = (
+                bytes(result),
+                "application/octet-stream",
                 "public, max-age=3600",
             )
         elif isinstance(result, public.pages.JsonAsset):

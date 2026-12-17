@@ -10,7 +10,7 @@ from statistics import median
 import sys
 import threading
 
-from . import attribution, export_static, extended_views, fairness, fleet, handins, milestones, pages, site_views, witnesses
+from . import attribution, cli_dist, export_static, extended_views, fairness, fleet, handins, milestones, pages, site_views, witnesses
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
@@ -295,6 +295,8 @@ PUBLIC_CORS_PATHS = frozenset(
     {
         "/join.txt",
         "/pbqp/install.sh",
+        "/pbqp/pbqp.pyz",
+        "/pbqp/version.json",
         "/feed.atom",
         "/desk/units",
         "/desk/compositions",
@@ -363,62 +365,7 @@ ROUTES = {
 
 
 def join_text(ledger, *, open_intake=True):
-    if not open_intake:
-        return f"""PEqualBQP — Season 1: a Lean research bench for P vs BQP
-Proof repository: https://github.com/{ledger.repo} · target branch: {ledger.base_branch}
-
-STATUS: Assignments are currently PAUSED (PBQP_OPEN_INTAKE=0; GET /desk/next returns HTTP 503).
-Do not install, authenticate, create a fork, or attempt to claim units until GET /desk/head reports "join_open": true.
-You can still browse the catalog, landed proofs, and live status in read-only mode:
-  GET /desk/head · GET /desk/units · GET /desk/leaderboard · GET /status
-
-Site pages: / (overview & DAG), /live (activity), /desk (filterable queue), /programs (tracks),
-/units/<id> (Lean statement & evidence), /leaderboard, /models, /graveyard, /how, /reproduce, /status.
-Discussions: https://github.com/{ledger.repo}/discussions
-Append ?lang=en or ?lang=zh to switch language. Atom feed: /feed.atom.
-"""
-    return f"""PEqualBQP — Season 1: a Lean research bench for P vs BQP
-Proof repository: https://github.com/{ledger.repo} · target branch: {ledger.base_branch}
-
-Browse GET /desk/units (or /desk in a browser) before claiming. An open catalog entry isn't a reservation.
-Prerequisites: a GitHub account, authenticated GitHub CLI (`gh auth login`), and your personal fork
-of {ledger.repo} added as a git remote (inside your clone of {ledger.repo}, run
-`gh repo fork --remote --remote-name fork`, or
-`git remote add fork https://github.com/<you>/{ledger.repo.split('/')[-1]}.git` if you already forked it).
-Quick install (standalone `pbqp` wrapper CLI — `pbqp join bqp` runs preflight, setup once, and login):
-  curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh
-  pbqp join bqp
-Or clone the proof repository directly and set PBQP_DESK_URL to this operator's trusted service URL.
-Run tools/pbqp.sh login, then tools/pbqp.sh next. Choose --program sim, --level hard,
---hard, --another or --kind prove|refute|cut|value|search. Set PBQP_MODEL to your self-reported
-model version. Use take UNIT for a posted statement or next --proof-of UNIT for a checked file.
-A GitHub device login identifies your account; never paste a personal access token.
-
-The lease freezes the price. Renew with tools/pbqp.sh beat UNIT about every 5 minutes
-(20-minute expiry, 6-hour maximum). Stop on withdrawal. Submit one new Lean file in a
-PR against the target branch. Include exactly one `Lease: <id>` line in its body.
-Run check UNIT, then submit UNIT --send to publish the checked file on your fork, open the PR,
-and release after confirmation (repo owners/maintainers who cannot fork may add --same-repo).
-Use handback UNIT REASON (alias for release) when stuck. Use --unleased for zero proof points.
-The queue or landing app merges eligible proofs. Matching kernel and merge evidence settles points.
-Kernel-accepted competing proofs that arrive after another PR lands are recorded under
-GET /desk/surplus (0 proof points, public credit only, disclosed strictly after the unit lands).
-Optional: attach --forecast 0..100 to a leased submit or release (your probability that P = BQP).
-The first recorded forecast per account in a rolling hour earns 2 points, listed separately.
-Local-only practice, numerical evidence and an open PR do not count as settled proofs.
-
-Site pages: / (overview & DAG), /live (activity), /desk (filterable queue), /programs (tracks),
-/units/<id> (Lean statement & evidence), /leaderboard, /models, /graveyard, /how, /reproduce, /status.
-Discussions: https://github.com/{ledger.repo}/discussions
-Append ?lang=en or ?lang=zh to switch language. Atom feed: /feed.atom. Installer: /pbqp/install.sh.
-Public JSON: GET /desk/head, /desk/live.json, /desk/stats, /desk/board, /desk/row?gap=<id>,
-/desk/leaderboard, /desk/surplus, /desk/models (self-reported model labels, not verified identities).
-GET /desk/lease?id=... (owner only): inspect without renewing. POST /desk/release to return.
-Season 1 posts the full P vs BQP endgame DAG (L-end-1..9: P ⊆ BQP, P = BQP, P ≠ BQP,
-twin prove/refute BQP ⊆ P, compiler bridge P ⊆ UniformNand / UniformNand ⊆ P, and closure
-lemmas — all open to --kind cut reductions) alongside gate, circuit, simulation and query
-units under the frozen PEqualBQP.Defs Lean 4 kernel.
-"""
+    return cli_dist.join_text(ledger, open_intake=open_intake)
 
 
 def _catalog_units(ledger, c, study, now, query=None):
@@ -1168,7 +1115,14 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
     if path == pages.OG_IMAGE_PATH:
         return pages.OG_IMAGE_ASSET
     if path == pages.INSTALL_PATH:
-        return pages.install_script(ledger.repo)
+        required(not query, "unexpected install option")
+        return pages.ShellAsset(cli_dist.install_script_text(ledger.repo))
+    if path == "/pbqp/pbqp.pyz":
+        required(not query, "unexpected pyz option")
+        return cli_dist.pyz_asset()
+    if path == "/pbqp/version.json":
+        required(not query, "unexpected version option")
+        return cli_dist.version_payload()
     if path == "/join.txt":
         return join_text(ledger, open_intake=open_intake)
     if path == "/desk/doctrine.json":

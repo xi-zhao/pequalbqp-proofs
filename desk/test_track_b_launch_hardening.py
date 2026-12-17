@@ -1022,105 +1022,72 @@ class TrackBLaunchHardeningTests(unittest.TestCase):
                 # Original corrupted file MUST stay intact (never silently reset to 0!)
                 self.assertEqual(bpath.read_bytes(), bad_raw)
 
-    # Post-launch critique: pbqp join bqp preflights gh/fork ancestry via check_fork BEFORE slow setup
+    # Post-launch critique: v2 pbqp.pyz installer verifies SHA-256 before install and requires zero git clone
     def test_post_launch_pbqp_join_preflight_and_single_setup(self):
-        repo_root = Path(__file__).resolve().parents[1]
+        app = Application(self.fx.ledger, "cid", test_ledger.KEY, lambda: self.fx.now + 30)
+        _, _, script_raw = _call_app(app, "/pbqp/install.sh")
+        _, _, pyz_raw = _call_app(app, "/pbqp/pbqp.pyz")
+        _, _, ver_raw = _call_app(app, "/pbqp/version.json")
+        ver = json.loads(ver_raw)
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            installer = root / "install.sh"
+            installer.write_bytes(script_raw)
+            bad_pyz = root / "bad.pyz"
+            bad_pyz.write_bytes(pyz_raw[:-1] + bytes([pyz_raw[-1] ^ 0xFF]))
+            good_pyz = root / "good.pyz"
+            good_pyz.write_bytes(pyz_raw)
+
+            prefix_dir = root / "prefix"
             bin_dir = root / "bin"
-            home_dir = root / "clone"
-            bin_dir.mkdir()
-            # Install standalone wrapper into temp bin_dir
-            env_install = dict(
-                os.environ,
-                PBQP_BIN_DIR=str(bin_dir),
-                PBQP_HOME=str(home_dir),
-                PBQP_REPO="example/proofs",
-                PBQP_DESK_URL="https://desk.example.test",
-            )
-            r_inst = subprocess.run(["sh", str(repo_root / "tools" / "install-pbqp.sh")], env=env_install, capture_output=True, text=True)
-            self.assertEqual(r_inst.returncode, 0, r_inst.stderr)
-            self.assertNotIn("pbqp setup && pbqp join", r_inst.stdout)
-            pbqp = bin_dir / "pbqp"
-
-            # Create local clone wired to real desk_client.py for check-fork, while logging setup/login
-            subprocess.run(["git", "init", "-q", str(home_dir)], check=True)
-            subprocess.run(["git", "-C", str(home_dir), "remote", "add", "origin", "https://github.com/example/proofs.git"], check=True)
-            (home_dir / "tools").mkdir()
-            (home_dir / "desk").mkdir()
-            for mod in ("tools/desk_client.py", "desk/base_refresh.py", "desk/frozen.py", "desk/quantum_claim.py"):
-                (home_dir / mod).write_bytes((repo_root / mod).read_bytes())
-            log_file = root / "pbqp_calls.log"
-            (home_dir / "tools" / "pbqp.sh").write_text(
-                "#!/bin/sh\n"
-                'if [ "$1" = "check-fork" ]; then\n'
-                f'  exec "{sys.executable}" -I "{home_dir}/tools/desk_client.py" check-fork\n'
-                "fi\n"
-                f'echo "$*" >> "{log_file}"\n',
-                encoding="utf-8",
-            )
-            (home_dir / "tools" / "pbqp.sh").chmod(0o755)
-
-            # Stub `gh` CLI matching real desk_client._github() invocations
-            gh_stub = bin_dir / "gh"
-            gh_stub.write_text(
-                "#!/bin/sh\n"
-                'case "$*" in\n'
-                '  *" user"*) printf \'{"login":"alice"}\\n\' ;;\n'
-                '  *" repos/alice/proofs"*) printf "%s\\n" "$FAKE_FORK_JSON" ;;\n'
-                '  *" repos/alice/unrelated"*) printf \'{"full_name":"alice/unrelated","fork":false,"owner":{"login":"alice"}}\\n\' ;;\n'
-                '  *) exit 1 ;;\n'
-                "esac\n",
-                encoding="utf-8",
-            )
-            gh_stub.chmod(0o755)
             base_env = dict(
                 os.environ,
-                PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                PBQP_HOME=str(home_dir),
-                PBQP_REPO="example/proofs",
-                FAKE_FORK_JSON='{"full_name":"alice/proofs","fork":true,"owner":{"login":"alice"},"parent":{"full_name":"example/proofs"}}',
+                HOME=tmp,
+                PBQP_PREFIX=str(prefix_dir),
+                PBQP_BIN_DIR=str(bin_dir),
+                PBQP_DESK_URL="https://desk.example.test",
             )
 
-            # Case 1: no fork remote yet -> fails fast BEFORE setup, prints valid `gh repo fork --remote --remote-name fork` (no repo arg)
-            r_none = subprocess.run([str(pbqp), "join", "bqp"], env=base_env, capture_output=True, text=True)
-            self.assertNotEqual(r_none.returncode, 0)
-            self.assertIn("gh repo fork --remote --remote-name fork", r_none.stderr)
-            self.assertNotIn("gh repo fork example/proofs --remote", r_none.stderr)
-            self.assertNotIn('gh repo fork "example/proofs" --remote', r_none.stderr)
-            self.assertIn("git remote add fork https://github.com/alice/proofs.git", r_none.stderr)
-            self.assertFalse(log_file.exists())
+            # Case 1: Tampered pbqp.pyz MUST be rejected before creating launcher or pbqp.pyz
+            r_bad = subprocess.run(
+                ["sh", str(installer)],
+                env={**base_env, "PBQP_PYZ_FILE": str(bad_pyz)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertIn("REFUSED:", r_bad.stderr)
+            self.assertFalse((prefix_dir / "share" / "pbqp" / "pbqp.pyz").exists())
+            self.assertFalse((bin_dir / "pbqp").exists())
 
-            # Case 2: non-fork repo under alice's account -> rejected BEFORE setup by real fork ancestry check
-            subprocess.run(["git", "-C", str(home_dir), "remote", "add", "fork", "https://github.com/alice/unrelated.git"], check=True)
-            r_bad_ancestry = subprocess.run([str(pbqp), "join", "bqp"], env=base_env, capture_output=True, text=True)
-            self.assertNotEqual(r_bad_ancestry.returncode, 0)
-            self.assertIn("own fork", r_bad_ancestry.stderr)
-            self.assertFalse(log_file.exists())
-
-            # Case 3: valid fork remote with matching parent ancestry -> runs setup ONCE then login --check-fork
-            subprocess.run(["git", "-C", str(home_dir), "remote", "set-url", "fork", "https://github.com/alice/proofs.git"], check=True)
-            r_ok = subprocess.run([str(pbqp), "join", "bqp"], env=base_env, capture_output=True, text=True)
+            # Case 2: Valid pbqp.pyz installs cleanly without git clone and runs via python3 -I
+            r_ok = subprocess.run(
+                ["sh", str(installer)],
+                env={**base_env, "PBQP_PYZ_FILE": str(good_pyz)},
+                capture_output=True,
+                text=True,
+            )
             self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
-            calls = log_file.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(calls, ["setup", "login --check-fork"])
+            self.assertIn(ver["sha256"], r_ok.stdout)
+            pbqp = bin_dir / "pbqp"
+            r_ver = subprocess.run([str(pbqp), "--version", "--json"], env=base_env, capture_output=True, text=True, check=True)
+            out_json = json.loads(r_ver.stdout)
+            self.assertTrue(out_json["ok"])
+            self.assertEqual(out_json["data"]["version"], ver["version"])
 
-            # Case 4: --same-repo skips fork preflight and prints --same-repo in Next steps
-            log_file.unlink()
-            r_same = subprocess.run([str(pbqp), "join", "bqp", "--same-repo", "--skip-setup"], env=base_env, capture_output=True, text=True)
-            self.assertEqual(r_same.returncode, 0, r_same.stderr)
-            self.assertIn("pbqp next --same-repo", r_same.stdout)
-            self.assertIn("pbqp submit <UNIT> --send --same-repo", r_same.stdout)
-
-    # Post-launch critique: /units/<id> links open GitHub PRs; /join.txt & / drop duplicate setup
+    # Post-launch critique: /units/<id> links open GitHub PRs; /join.txt & / present clean v2 onboarding
     def test_post_launch_unit_open_pr_link_and_clean_join_instructions(self):
         app = Application(self.fx.ledger, "cid", test_ledger.KEY, lambda: self.fx.now + 30)
         _, _, join_raw = _call_app(app, "/join.txt")
-        self.assertNotIn(b"pbqp setup && pbqp join", join_raw)
-        self.assertIn(b"pbqp join bqp", join_raw)
-        self.assertIn(b"gh auth login", join_raw)
-        self.assertIn(b"gh repo fork --remote --remote-name fork", join_raw)
-        self.assertNotIn(b"gh repo fork example/proofs --remote", join_raw)
+        self.assertIn(b"curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh", join_raw)
+        self.assertIn(b"pbqp auth login", join_raw)
+        self.assertIn(b"pbqp doctrine", join_raw)
+        self.assertIn(b"pbqp next", join_raw)
+        self.assertIn(b"pbqp check", join_raw)
+        self.assertIn(b"pbqp submit", join_raw)
+        self.assertIn(b"pbqp wait", join_raw)
+        self.assertNotIn(b"gh repo fork", join_raw)
         _, _, home_raw = _call_app(app, "/")
         self.assertNotIn(b"pbqp setup && pbqp join", home_raw)
         _, _, unit_raw = _call_app(app, "/units/L-fnd-7")

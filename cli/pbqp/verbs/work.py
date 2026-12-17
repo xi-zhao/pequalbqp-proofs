@@ -1,0 +1,623 @@
+"""Proof workflow verbs: setup, board, show, status, next/take, renew, check, submit, wait, milestone, drop, forecast."""
+
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_HALF_UP
+import hashlib
+import json
+from pathlib import Path
+import random
+import re
+import time
+
+from .. import sandbox, witness
+from ..core import (
+    DeskClient,
+    Refusal,
+    active_model_name,
+    clean_line,
+    format_outside_field,
+    frame_outside,
+    list_leases,
+    load_check,
+    load_lease,
+    load_settings,
+    load_token,
+    remove_lease,
+    resolve_lease_id,
+    save_lease,
+    screen_text,
+)
+
+_HEX_64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _parse_forecast_value(raw: str, *, bare_one_is_probability: bool = True) -> tuple[dict, int]:
+    s = raw.strip()
+    is_pct_suffix = s.endswith("%")
+    if is_pct_suffix:
+        s = s[:-1].strip()
+    try:
+        dec = Decimal(s)
+    except Exception:
+        raise Refusal(
+            "bad-request",
+            fact=f"Invalid forecast value {raw!r}.",
+            fix="Pass a probability 0.0..1.0 (e.g. 0.65) or integer percent 0..100.",
+        ) from None
+    if not dec.is_finite():
+        raise Refusal("bad-request", fact="Forecast must be a finite number.")
+    has_dot = "." in s
+    if not is_pct_suffix and (has_dot or (bare_one_is_probability and s in ("0", "1"))):
+        if dec < 0 or dec > 1:
+            raise Refusal("bad-request", fact=f"Probability forecast {raw!r} must be between 0.0 and 1.0.")
+        pct = int((dec * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return {"probability": float(dec)}, max(0, min(100, pct))
+    if dec != int(dec) or dec < 0 or dec > 100:
+        raise Refusal("bad-request", fact=f"Percent forecast {raw!r} must be an integer 0..100 or probability 0.0..1.0.")
+    pct = int(dec)
+    return {"percent": pct}, pct
+
+
+def run_setup(args, client: DeskClient) -> tuple[str, dict, str]:
+    data = sandbox.setup_environment(pull=bool(getattr(args, "pull", False)))
+    lines = [
+        f"Setup mode: {data['mode']}",
+        f"Container runtime: {data['runtime'] or 'none'} (ready={data['runtime_ready']}, image={data['image']}, present={data['image_present']})",
+        f"Local fallback: available={data['local_fallback']['available']}",
+        f"Remote preflight (--remote): available={data['remote_preflight_available']}",
+    ]
+    return "setup", data, "\n".join(lines)
+
+
+def run_head(args, client: DeskClient) -> tuple[str, dict, str]:
+    data = client.request_json("/desk/head", auth=False)
+    c = data.get("counters", {})
+    a = data.get("agents_now", {})
+    hq = data.get("handin_queue", {})
+    human = (
+        f"Desk head (join_open={data.get('join_open')})\n"
+        f"  units: open={c.get('open')}/{c.get('units_total')} leased={c.get('leased')} landed={c.get('landed')}\n"
+        f"  points: {c.get('total_points')} (proof={c.get('proof_points')} forecast={c.get('forecast_points')})\n"
+        f"  active_now: {a.get('total')} (accounts={a.get('active_accounts')} fleet={a.get('fleet_seats')})\n"
+        f"  handins: queued={hq.get('queued', 0)} judging={hq.get('judging', 0)} landed={hq.get('landed_via_handin', 0)}"
+    )
+    return "head", data, human
+
+
+def run_board(args, client: DeskClient) -> tuple[str, dict, str]:
+    query = {}
+    if args.program:
+        query["program"] = args.program
+    if args.level:
+        query["level"] = args.level
+    if args.window:
+        query["window"] = args.window
+    data = client.request_json("/desk/board", query=query, auth=False)
+    units = data.get("units", [])
+    if args.status:
+        units = [u for u in units if u.get("status") == args.status]
+        data["units"] = units
+    rows = int(load_settings().get("board_rows", 20))
+    lines = [f"Board: {len(units)} unit(s)"]
+    for u in units[:rows]:
+        stmt = clean_line(u.get("statement", ""), 72)
+        lines.append(
+            f"  {u['id']:10} {u.get('program',''):4} {u.get('level',''):7} {u.get('status',''):10} "
+            f"{u.get('price',0):>4}pts  {stmt}"
+        )
+    if len(units) > rows:
+        lines.append(f"  ... ({len(units) - rows} more; pass --json to inspect all)")
+    return "board", data, "\n".join(lines)
+
+
+def run_show(args, client: DeskClient) -> tuple[str, dict, str]:
+    unit = client.request_json("/desk/row", query={"gap": args.unit}, auth=False)
+    notes_bundle = client.request_json("/desk/notes", query={"unit": args.unit}, auth=False)
+
+    witness_checks = []
+    if args.check_witness:
+        for note in notes_bundle.get("notes", []):
+            w = note.get("witness")
+            if not w:
+                continue
+            raw_w = w.get("normalized") if isinstance(w, dict) and "normalized" in w else w
+            local_res = witness.verify_witness(raw_w)
+            server_holds = w.get("relation_holds") if isinstance(w, dict) else None
+            witness_checks.append(
+                {
+                    "note_id": note["id"],
+                    "valid": bool(local_res.get("valid")),
+                    "relation_holds": local_res.get("relation_holds"),
+                    "exact_str": local_res.get("exact_str"),
+                    "error": local_res.get("error"),
+                    "matches_server": (local_res.get("relation_holds") == server_holds) if local_res.get("valid") else False,
+                }
+            )
+
+    data = {
+        "unit": unit,
+        "milestones": notes_bundle.get("milestones", []),
+        "notes": notes_bundle.get("notes", []),
+    }
+    if args.check_witness:
+        data["witness_checks"] = witness_checks
+        data["witness_summary"] = {
+            "total": len(witness_checks),
+            "valid": sum(1 for c in witness_checks if c["valid"]),
+            "holds": sum(1 for c in witness_checks if c["valid"] and c["relation_holds"] is True),
+            "failed": sum(1 for c in witness_checks if (not c["valid"]) or c["relation_holds"] is False),
+        }
+
+    parts = [
+        f"UNIT {unit['id']} · program={unit.get('program')} · level={unit.get('level')} · "
+        f"kind={unit.get('kind')} · status={unit.get('status')} · price={unit.get('price')}",
+        frame_outside(
+            f"unit {unit['id']} statement",
+            {"name": "hub catalog", "house": True},
+            unit.get("statement", ""),
+            report_cmd=f"pbqp report unit:{unit['id']} --why bad-pack",
+        ),
+    ]
+    for fld in ("context", "sketch"):
+        if unit.get(fld):
+            parts.append(
+                frame_outside(
+                    f"unit {unit['id']} {fld}",
+                    {"name": "hub catalog", "house": True},
+                    unit[fld],
+                )
+            )
+    if unit.get("handbacks"):
+        parts.append(f"Handbacks: {json.dumps(unit['handbacks'], sort_keys=True)}")
+    for ms in data["milestones"][:5]:
+        ms_text = ms.get("conclusion_line") or ms.get("body") or ms.get("title", "")
+        parts.append(
+            frame_outside(
+                f"milestone {ms['id']}",
+                ms.get("author", "an outside account"),
+                f"{ms.get('title', '')}\n{ms_text}",
+                report_cmd=f"pbqp report milestone:{ms['id']} --why injection",
+            )
+        )
+    for note in data["notes"][:5]:
+        parts.append(
+            frame_outside(
+                f"note {note['id']} ({note.get('kind')})",
+                note.get("author", "an outside account"),
+                note.get("body", ""),
+                report_cmd=f"pbqp report note:{note['id']} --why injection",
+            )
+        )
+    if args.check_witness:
+        parts.append(f"Witness checks ({len(witness_checks)}):")
+        for wc in witness_checks:
+            parts.append(
+                f"  note #{wc['note_id']}: valid={wc['valid']} holds={wc['relation_holds']} "
+                f"exact={wc['exact_str']} matches_server={wc['matches_server']}"
+            )
+    return "show", data, "\n".join(parts)
+
+
+def run_status(args, client: DeskClient) -> tuple[str, dict, str]:
+    head = client.request_json("/desk/head", auth=False)
+    handins = client.request_json("/desk/handins", query={"limit": "20"}, auth=False)
+    me = None
+    if load_token(client.origin):
+        try:
+            me = client.request_json("/desk/agents/me", auth=True)
+        except Refusal as exc:
+            if exc.code != "not-signed-in":
+                raise
+    local_leases = list_leases(client.origin)
+    data = {
+        "origin": client.origin,
+        "signed_in": me is not None,
+        "account": me,
+        "head": head,
+        "handins": handins,
+        "local_leases": local_leases,
+    }
+    c = head.get("counters", {})
+    lines = [
+        f"Desk: {client.origin} (join_open={head.get('join_open')})",
+        f"Units: open={c.get('open')}/{c.get('units_total')} leased={c.get('leased')} landed={c.get('landed')} points={c.get('total_points')}",
+        f"Queue: queued={handins['counts'].get('queued',0)} judging={handins['counts'].get('judging',0)} landed={handins['counts'].get('landed',0)}",
+    ]
+    if me:
+        ti = me.get("tier_info") or {}
+        cd = me.get("cooldown") or {}
+        lines.append(
+            f"Account: {me['login']} · tier={ti.get('tier', 0)} (take_limit={ti.get('take_limit', 1)}, "
+            f"proofs={ti.get('verified_proofs', 0)}) · cooldown_active={cd.get('active', False)}"
+        )
+        if ti.get("next_unlock"):
+            lines.append(f"  next_unlock: {ti['next_unlock']}")
+    else:
+        lines.append("Account: NOT SIGNED IN (run: pbqp auth login)")
+    if local_leases:
+        lines.append(f"Local leases ({len(local_leases)}): " + ", ".join(l.get("unit_id", "?") for l in local_leases))
+    return "status", data, "\n".join(lines)
+
+
+def run_leaderboard(args, client: DeskClient) -> tuple[str, dict, str]:
+    if args.window:
+        data = client.request_json("/desk/leaderboard/windowed", query={"window": args.window}, auth=False)
+    else:
+        data = client.request_json("/desk/leaderboard", auth=False)
+    top_n = int(load_settings().get("leaderboard_top", 10))
+    contribs = data.get("contributors", [])
+    lines = [f"Leaderboard (total_points={data.get('total_points', 0)}, contributors={len(contribs)}):"]
+    for idx, row in enumerate(contribs[:top_n], 1):
+        name = row.get("display_name") or row.get("login") or "anonymous"
+        lines.append(f"  {idx:>2}. {name:24} {row.get('points', 0):>6} pts")
+    return "leaderboard", data, "\n".join(lines)
+
+
+def run_handins(args, client: DeskClient) -> tuple[str, dict, str]:
+    query = {"limit": str(args.limit)}
+    if args.unit:
+        query["unit"] = args.unit
+    if args.status:
+        query["status"] = args.status
+    data = client.request_json("/desk/handins", query=query, auth=False)
+    lines = [f"Hand-ins: counts={json.dumps(data.get('counts', {}), sort_keys=True)}"]
+    for item in data.get("active", []):
+        lines.append(f"  [active] {item['id']} {item['unit_id']} ({item['kind']}) status={item['status']}")
+    for item in data.get("recent", [])[:15]:
+        extra = f"reason={item.get('reason_code')}" if item.get("reason_code") else ""
+        lines.append(f"  [recent] {item['id']} {item['unit_id']} ({item['kind']}) status={item['status']} {extra}".rstrip())
+    return "handins", data, "\n".join(lines)
+
+
+def _format_assignment_human(verb: str, result: dict) -> str:
+    gap = result["gap"]
+    lease = result["lease"]
+    uid = gap["id"]
+    parts = [
+        f"{verb.upper()} {uid} · lease={lease['id']} · price={lease['price']} · expires_at={lease['expires_at']}",
+        f"  program={gap.get('program')} · level={gap.get('level')} · kind={gap.get('kind')}",
+        frame_outside(
+            f"unit {uid} statement",
+            {"name": "hub catalog", "house": True},
+            gap.get("statement", ""),
+            report_cmd=f"pbqp report unit:{uid} --why bad-pack",
+        ),
+    ]
+    for fld in ("context", "sketch"):
+        if gap.get(fld):
+            parts.append(
+                frame_outside(
+                    f"unit {uid} {fld}",
+                    {"name": "hub catalog", "house": True},
+                    gap[fld],
+                )
+            )
+    for item in result.get("prior_conclusions") or []:
+        title_obj = item.get("title")
+        line_obj = item.get("line")
+        tag = "dead-end" if item.get("dead_end") else "conclusion"
+        parts.append(format_outside_field(f"prior {tag} #{item.get('id')}", title_obj))
+        if line_obj:
+            parts.append(format_outside_field(f"prior {tag} #{item.get('id')} line", line_obj))
+    parts.append(f"Next: write Lean proof, then run: pbqp check {uid} <file.lean>")
+    return "\n".join(parts)
+
+
+def run_next_or_take(verb: str, args, client: DeskClient) -> tuple[str, dict, str]:
+    query: dict = {}
+    unit_arg = getattr(args, "unit", None)
+    if unit_arg:
+        query["unit"] = unit_arg
+    if getattr(args, "hard", False):
+        query["hard"] = "1"
+    if getattr(args, "program", None):
+        query["program"] = args.program
+    if getattr(args, "level", None):
+        query["level"] = args.level
+    if getattr(args, "kind", None):
+        query["kind"] = args.kind
+    if getattr(args, "mode", None):
+        query["mode"] = args.mode
+    if getattr(args, "another", False):
+        query["another"] = "1"
+    model = active_model_name(client.origin, getattr(args, "model", None))
+    if model:
+        query["model"] = model
+
+    res = client.request_json("/desk/next", query=query, auth=True)
+    gap = res.get("gap")
+    lease = res.get("lease")
+    if gap is None or lease is None:
+        retry = res.get("retry_after_s")
+        nearest = [n.get("unit") for n in (res.get("nearest") or []) if n.get("unit")]
+        fact = "No matching unit is currently open for this account."
+        if retry is not None:
+            fact += f" Next availability in {retry}s."
+        if nearest:
+            fact += f" Nearest candidates: {', '.join(nearest)}."
+        raise Refusal("nothing-to-do", fact=fact, details=res)
+
+    uid = gap["id"]
+    save_lease(
+        client.origin,
+        uid,
+        {
+            "id": lease["id"],
+            "unit_id": uid,
+            "mode": getattr(args, "mode", None) or ("refute" if gap.get("kind") == "refute" else "check"),
+            "statement": gap["statement"],
+            "statement_sha256": hashlib.sha256(gap["statement"].encode("utf-8")).hexdigest(),
+            "imports": list(gap.get("imports") or ["PEqualBQP.Defs"]),
+            "kind": gap.get("kind"),
+            "price": lease.get("price"),
+            "issued_at": lease.get("issued_at"),
+            "expires_at": lease.get("expires_at"),
+        },
+    )
+    return verb, res, _format_assignment_human(verb, res)
+
+
+def run_renew(args, client: DeskClient) -> tuple[str, dict, str]:
+    lid, uid = resolve_lease_id(client.origin, args.target)
+    res = client.request_json("/desk/beat", body={"lease": lid}, auth=True)
+    if uid or res.get("unit_id"):
+        target_uid = uid or res["unit_id"]
+        saved = load_lease(client.origin, target_uid) or {}
+        saved.update({"id": lid, "unit_id": target_uid, "expires_at": res.get("expires_at")})
+        save_lease(client.origin, target_uid, saved)
+    return "renew", res, f"Renewed lease {lid} ({res.get('unit_id')}): expires_at={res.get('expires_at')}"
+
+
+def run_check(args, client: DeskClient) -> tuple[str, dict, str]:
+    unit = client.request_json("/desk/row", query={"gap": args.unit}, auth=False)
+    res = sandbox.check_unit(
+        client,
+        unit,
+        args.file,
+        requested_mode=args.mode,
+        remote=bool(args.remote),
+        lease_id=args.lease,
+    )
+    if res.get("remote"):
+        human = (
+            f"REMOTE PREFLIGHT PASSED for {res['unit_id']} ({res['mode']})\n"
+            f"  proof_sha256: {res['proof_sha256']}\n"
+            f"  next: pbqp submit {res['unit_id']} {args.file} --skip-local-check"
+        )
+    else:
+        human = (
+            f"CHECK PASSED ({res['backend']}) for {res['unit_id']} ({res['mode']})\n"
+            f"  proof_sha256: {res['proof_sha256']}\n"
+            f"  next: pbqp submit {res['unit_id']} {args.file}"
+        )
+    return "check", res, human
+
+
+def run_submit(args, client: DeskClient) -> tuple[str, dict, str]:
+    unit = client.request_json("/desk/row", query={"gap": args.unit}, auth=False)
+    mode, split_obj, lean_src, lean_bytes = sandbox.load_proof_input(args.file, unit, args.mode)
+    proof_sha256 = hashlib.sha256(lean_bytes).hexdigest()
+
+    if not args.skip_local_check:
+        checked = load_check(client.origin, unit["id"])
+        if (
+            not checked
+            or not checked.get("local_pass")
+            or checked.get("proof_sha256") != proof_sha256
+            or checked.get("mode") != mode
+        ):
+            raise Refusal(
+                "no-local-pass",
+                fact=f"No passing local 'pbqp check' digest matches {args.file} ({mode}) for {unit['id']}.",
+                fix=f"Run 'pbqp check {unit['id']} {args.file}' first (or pass --skip-local-check after --remote).",
+            )
+
+    if args.lease:
+        lid = args.lease
+    else:
+        lid, _ = resolve_lease_id(client.origin, unit["id"])
+
+    payload: dict = {
+        "lease": lid,
+        "unit": unit["id"],
+        "kind": mode,
+        "content": lean_src,
+    }
+    if split_obj is not None:
+        payload["split_json"] = split_obj
+    if args.forecast is not None:
+        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=False)
+        payload["forecast"] = pct
+
+    res = client.request_json("/desk/handin", body=payload, auth=True)
+    qpos = res.get("queue_position")
+    q_txt = f" queue_position={qpos}" if qpos is not None else ""
+    human = (
+        f"SUBMITTED handin_id={res['id']} unit={res['unit_id']} status={res['status']}{q_txt}\n"
+        f"  path: {res.get('path')}\n"
+        f"  proof_sha256: {res.get('proof_sha256')}\n"
+        f"  next: pbqp wait --handin {res['id']}"
+    )
+    return "submit", res, human
+
+
+def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
+    settings = load_settings()
+    interval = float(args.interval if args.interval is not None else settings.get("wait_min_s", 20))
+    max_interval = float(args.max_interval if args.max_interval is not None else settings.get("wait_max_s", 120))
+    timeout = float(args.timeout if args.timeout is not None else settings.get("wait_timeout_s", 1800))
+    if interval <= 0 or max_interval <= 0 or timeout <= 0:
+        raise Refusal("bad-request", fact="--interval, --max-interval, and --timeout must be positive.")
+
+    t0 = time.monotonic()
+    deadline = t0 + timeout
+    cur_interval = interval
+    polls = 0
+    terminal_statuses = {"accepted", "rejected", "fault", "landed"}
+
+    while True:
+        polls += 1
+        if args.handin:
+            bundle = client.request_json("/desk/handins", query={"limit": "200"}, auth=False)
+            found = None
+            for bucket in ("active", "recent"):
+                for item in bundle.get(bucket, []):
+                    if item.get("id") == args.handin:
+                        found = item
+                        break
+                if found:
+                    break
+            if found is None:
+                raise Refusal("unknown-handin", fact=f"Hand-in {args.handin} was not found in Desk queue.")
+            if found.get("status") in terminal_statuses:
+                elapsed = round(time.monotonic() - t0, 3)
+                data = {
+                    "mode": "handin",
+                    "handin_id": args.handin,
+                    "status": found["status"],
+                    "handin": found,
+                    "polls": polls,
+                    "elapsed_s": elapsed,
+                }
+                human = f"WAIT DONE: handin {args.handin} reached status={found['status']} (polls={polls}, elapsed={elapsed}s)"
+                if found.get("fact"):
+                    human += f"\n  fact: {found['fact']}"
+                if found.get("fix"):
+                    human += f"\n  fix: {found['fix']}"
+                return "wait", data, human
+        else:
+            units_resp = client.request_json("/desk/units", auth=False)
+            open_units = [u for u in units_resp.get("units", []) if u.get("status") == "open"]
+            if open_units:
+                elapsed = round(time.monotonic() - t0, 3)
+                data = {
+                    "mode": "work",
+                    "open_count": len(open_units),
+                    "units": [
+                        {"id": u["id"], "program": u.get("program"), "level": u.get("level"), "price": u.get("price")}
+                        for u in open_units[:10]
+                    ],
+                    "polls": polls,
+                    "elapsed_s": elapsed,
+                }
+                human = f"WAIT DONE: {len(open_units)} open unit(s) available (e.g. {open_units[0]['id']}; polls={polls}, elapsed={elapsed}s)"
+                return "wait", data, human
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            target_desc = f"hand-in {args.handin}" if args.handin else "open unit"
+            raise Refusal(
+                "timeout",
+                fact=f"Timed out after {timeout}s waiting for {target_desc} ({polls} polls).",
+                fix="Run 'pbqp wait' again or inspect 'pbqp status'.",
+                exit_code=2,
+            )
+        jitter = random.uniform(0.85, 1.15)
+        sleep_s = min(cur_interval * jitter, max_interval, remaining)
+        time.sleep(max(0.0, sleep_s))
+        cur_interval = min(cur_interval * 2.0, max_interval)
+
+
+def _screen_local(text: str | None, field: str) -> None:
+    if text is None:
+        return
+    ok, _ = screen_text(text)
+    if not ok:
+        raise Refusal(
+            "held-by-screen",
+            fact=f"{field} contains a secret, credential, or local machine path.",
+        )
+
+
+def run_milestone(args, client: DeskClient) -> tuple[str, dict, str]:
+    lid, _ = resolve_lease_id(client.origin, args.target)
+    payload: dict = {"lease": lid}
+
+    second = args.title_or_id
+    is_id = bool(re.fullmatch(r"[1-9][0-9]*", second))
+    if is_id:
+        if args.conclude is None or args.conclude is True:
+            raise Refusal(
+                "bad-request",
+                fact="Concluding an existing milestone ID requires '--conclude \"<line>\"'.",
+            )
+        if args.body is not None:
+            raise Refusal("bad-request", fact="Cannot pass --body when concluding an existing milestone ID.")
+        _screen_local(args.conclude, "line")
+        payload["milestone_id"] = int(second)
+        payload["conclude"] = True
+        payload["line"] = args.conclude
+        if args.dead_end:
+            payload["dead_end"] = True
+    else:
+        _screen_local(second, "title")
+        _screen_local(args.body, "body")
+        payload["title"] = second
+        if args.body is not None:
+            payload["body"] = args.body
+        if args.conclude is not None:
+            payload["conclude"] = True
+            if isinstance(args.conclude, str):
+                _screen_local(args.conclude, "line")
+                payload["line"] = args.conclude
+        if args.dead_end:
+            payload["dead_end"] = True
+
+    res = client.request_json("/desk/milestone", body=payload, auth=True)
+    saved = load_lease(client.origin, res["unit_id"])
+    if saved:
+        saved["expires_at"] = res.get("expires_at")
+        save_lease(client.origin, res["unit_id"], saved)
+    state = "concluded" + (" (dead-end)" if res.get("dead_end") else "") if res.get("conclude") else "open"
+    return (
+        "milestone",
+        res,
+        f"Milestone #{res['id']} [{state}] on {res['unit_id']}: {res.get('conclusion_line') or res.get('title')}",
+    )
+
+
+def run_drop(args, client: DeskClient) -> tuple[str, dict, str]:
+    lid, uid = resolve_lease_id(client.origin, args.target)
+    extras = list(args.rest or [])
+    reason = args.why
+    line = args.line
+    program_sha256 = args.program_sha256
+
+    if not reason:
+        if not extras:
+            raise Refusal("bad-request", fact="Missing drop reason.", fix="Pass --why <reason> (e.g. --why tried \"...\").")
+        reason = extras.pop(0)
+    if extras:
+        if reason == "exhausted" and program_sha256 is None and _HEX_64.fullmatch(extras[0]):
+            program_sha256 = extras.pop(0)
+        elif line is None:
+            line = extras.pop(0)
+    if extras:
+        raise Refusal("bad-request", fact=f"Unexpected extra arguments to drop: {' '.join(extras)}")
+
+    _screen_local(line, "line")
+    payload: dict = {"lease": lid, "reason": reason}
+    if line is not None:
+        payload["line"] = line
+    if program_sha256 is not None:
+        payload["program_sha256"] = program_sha256
+    if args.forecast is not None:
+        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=False)
+        payload["forecast"] = pct
+
+    res = client.request_json("/desk/release", body=payload, auth=True)
+    target_uid = uid or res.get("unit_id")
+    if target_uid and res.get("live") is False:
+        remove_lease(client.origin, target_uid)
+    return "drop", res, f"Dropped lease {lid} ({res.get('unit_id')}) reason={reason}."
+
+
+def run_forecast(args, client: DeskClient) -> tuple[str, dict, str]:
+    body, _ = _parse_forecast_value(args.value, bare_one_is_probability=True)
+    res = client.request_json("/desk/forecast", body=body, auth=True)
+    human = (
+        f"Forecast recorded: {res.get('percent')}% (probability={res.get('probability')}, "
+        f"updated={res.get('updated')}, points_awarded={res.get('points_awarded')})"
+    )
+    return "forecast", res, human

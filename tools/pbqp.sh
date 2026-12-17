@@ -10,6 +10,10 @@ export PATH="$HOME/.elan/bin:$PATH"
 
 usage() {
   cat <<'USAGE'
+DEPRECATION NOTICE: tools/pbqp.sh (v1 bash/git wrapper) is deprecated.
+Install the standalone pbqp.pyz v2 CLI instead (no git clone or fork required):
+  curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh
+
 tools/pbqp.sh setup | list [--program PROGRAM] [--level LEVEL]
 tools/pbqp.sh next [--unit UNIT | --proof-of UNIT] [--hard] [--program PROGRAM] [--level LEVEL]
                    [--kind prove|refute|cut|value|search] [--refute|--reduce]

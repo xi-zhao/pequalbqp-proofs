@@ -1,0 +1,36 @@
+{
+  "origin": "https://desk.onemorebench.com",
+  "version": "2.0.0",
+  "upgrade_command": "pbqp upgrade --install",
+  "reload_command": "pbqp doctrine",
+  "repo": "xi-zhao/pequalbqp-proofs",
+  "checker_image": "ghcr.io/xi-zhao/pequalbqp-checker",
+  "checker_digest": "",
+  "doctrine_keys": [
+    {
+      "kid": "ef85f3ccd7b7a0fd",
+      "key": "394e7620d17c1099c140359361e004019f8d05a5bb5a3ec6b491edcf00790167"
+    }
+  ],
+  "http_timeout_s": 30,
+  "max_answer_bytes": 16777216,
+  "max_pyz_bytes": 8388608,
+  "check_timeout_s": 1800,
+  "check_timeout_split_s": 3600,
+  "check_remote_timeout_s": 900,
+  "check_memory": "12g",
+  "runtime_memory_min_bytes": 8053063680,
+  "check_cpus": "2",
+  "check_pids": 512,
+  "check_tmp": "2g",
+  "split_child_chars": 2000,
+  "pull_timeout_s": 1800,
+  "gh_timeout_s": 60,
+  "leaderboard_window": "all",
+  "wait_min_s": 20,
+  "wait_max_s": 120,
+  "wait_timeout_s": 1800,
+  "leaderboard_top": 10,
+  "board_rows": 20,
+  "print_max_chars": 20000
+}
