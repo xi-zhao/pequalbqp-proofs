@@ -1,12 +1,19 @@
 # Decoupled Direct Hand-In Queue judge and bot-direct landing workflow (PR-04).
-# Split-privilege architecture:
-#   1. `judge` runs read-only with ZERO write tokens, claims 1 queued hand-in via HMAC
-#      PBQP_JUDGE_KEY, runs the pinned OCI checker image with --network=none --read-only,
-#      and reports accepted/rejected/fault back to the Desk.
-#   2. `land` runs only inside `environment: land-by-push` when verdict == 'accepted' and
-#      vars.PBQP_AUTO_LAND == 'true', mints a short-lived GitHub App token scoped to
-#      contents:write on this one repo, commits the single verified file via Contents API
-#      (zero untrusted checkout), reports status=landed, and revokes the token on exit.
+# Split-privilege architecture with a bounded parallel judge pool:
+#   1. `judge` is a 4-slot matrix (fail-fast: false). Every slot runs read-only with ZERO
+#      write tokens, claims at most 1 queued hand-in via HMAC PBQP_JUDGE_KEY under its own
+#      worker id (the Desk claim is an atomic SQLite transaction, so parallel slots receive
+#      distinct hand-ins or claimed=false), runs the pinned OCI checker image with
+#      --network=none --read-only, and reports accepted/rejected/fault back to the Desk.
+#      Each accepted slot uploads its own accepted-handin-<run>-<attempt>-s<slot> artifact.
+#   2. `collect` (no permissions, no secrets) counts accepted artifacts so `land` only
+#      requests the protected environment when something is actually landable.
+#   3. `land` runs only inside `environment: land-by-push` when >= 1 slot was accepted and
+#      vars.PBQP_AUTO_LAND == 'true'. It serializes landing (concurrency: land-proof),
+#      mints ONE short-lived GitHub App token scoped to contents:write on this one repo,
+#      commits each verified file via Contents API in deterministic slot order (zero
+#      untrusted checkout), reports status=landed per hand-in, and revokes the token on exit.
+#      A fault in one slot never strands another slot's accepted hand-in.
 name: Judge direct hand-ins
 
 on:
@@ -38,13 +45,14 @@ jobs:
     if: vars.PBQP_DESK_URL != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        slot: [1, 2, 3, 4]
     permissions:
       contents: read
       packages: read
-    outputs:
-      claimed: ${{ steps.claim.outputs.claimed }}
-      handin_id: ${{ steps.claim.outputs.handin_id }}
-      verdict: ${{ steps.report.outputs.status }}
     steps:
       - name: Refuse a run from another branch
         env:
@@ -92,11 +100,13 @@ jobs:
         id: claim
         env:
           PBQP_JUDGE_KEY: ${{ secrets.PBQP_JUDGE_KEY }}
+          JUDGE_WORKER_ID: gh-judge-${{ github.run_id }}-a${{ github.run_attempt }}-s${{ matrix.slot }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -m 700 "$RUNNER_TEMP/handin"
           python3 -I .github/scripts/judge_worker.py claim \
+            --worker-id "$JUDGE_WORKER_ID" \
             --lease-s 4200 \
             --out-dir "$RUNNER_TEMP/handin" \
             --github-output "$GITHUB_OUTPUT"
@@ -152,7 +162,7 @@ jobs:
         if: steps.report.outputs.status == 'accepted'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}
+          name: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.slot }}
           path: |
             ${{ runner.temp }}/handin/handin.json
             ${{ runner.temp }}/handin/proof.lean
@@ -160,11 +170,36 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  land:
+  collect:
     needs: judge
-    if: needs.judge.outputs.verdict == 'accepted' && vars.PBQP_AUTO_LAND == 'true'
+    if: always() && (needs.judge.result == 'success' || needs.judge.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions: {}
+    outputs:
+      accepted_count: ${{ steps.count.outputs.accepted_count }}
+    steps:
+      - name: Download accepted hand-in artifacts from every judge slot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}-s*
+          path: ${{ runner.temp }}/accepted-handins
+
+      - name: Count accepted hand-ins
+        id: count
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          found=("$RUNNER_TEMP/accepted-handins"/*/handin.json)
+          echo "Accepted hand-ins in this run: ${#found[@]}"
+          echo "accepted_count=${#found[@]}" >> "$GITHUB_OUTPUT"
+
+  land:
+    needs: [judge, collect]
+    if: always() && needs.judge.result != 'cancelled' && needs.collect.result == 'success' && fromJSON(needs.collect.outputs.accepted_count || '0') > 0 && vars.PBQP_AUTO_LAND == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: land-by-push
     permissions:
       contents: read
@@ -186,13 +221,13 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - name: Download verified hand-in artifact
+      - name: Download verified hand-in artifacts from every judge slot
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/accepted-handin
+          pattern: accepted-handin-${{ github.run_id }}-${{ github.run_attempt }}-s*
+          path: ${{ runner.temp }}/accepted-handins
 
-      - name: Mint scoped Landing App token, land verified proof, and revoke token
+      - name: Mint scoped Landing App token, land verified proofs, and revoke token
         env:
           LAND_APP_ID: ${{ secrets.LAND_APP_ID }}
           LAND_APP_KEY: ${{ secrets.LAND_APP_KEY }}
@@ -203,15 +238,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LC_ALL=C
+          shopt -s nullglob
+          base="$RUNNER_TEMP/accepted-handins"
+          expect_re="^accepted-handin-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-s[1-4]\$"
+          dirs=()
+          for f in "$base"/*/handin.json; do
+            d="${f%/handin.json}"
+            name="${d##*/}"
+            if [[ ! "$name" =~ $expect_re ]]; then
+              unset LAND_APP_ID LAND_APP_KEY
+              echo "::error::REFUSED: unexpected accepted hand-in artifact directory: $name"
+              exit 1
+            fi
+            if [ ! -f "$d/proof.lean" ] || [ ! -f "$d/verdict.json" ]; then
+              unset LAND_APP_ID LAND_APP_KEY
+              echo "::error::REFUSED: incomplete accepted hand-in artifact: $name"
+              exit 1
+            fi
+            dirs+=("$d")
+          done
+          if [ "${#dirs[@]}" -eq 0 ]; then
+            unset LAND_APP_ID LAND_APP_KEY
+            echo "No accepted hand-ins in this run; nothing to land."
+            exit 0
+          fi
+          echo "Landing ${#dirs[@]} accepted hand-in(s) in slot order."
+          rc=0
           if [ "${DRY_RUN_LAND:-false}" = "true" ]; then
             unset LAND_APP_ID LAND_APP_KEY
-            python3 -I .github/scripts/judge_worker.py land \
-              --handin-json "$RUNNER_TEMP/accepted-handin/handin.json" \
-              --proof-file "$RUNNER_TEMP/accepted-handin/proof.lean" \
-              --verdict-file "$RUNNER_TEMP/accepted-handin/verdict.json" \
-              --branch "$TARGET_BRANCH" \
-              --dry-run-land
-            exit 0
+            for d in "${dirs[@]}"; do
+              if ! python3 -I .github/scripts/judge_worker.py land \
+                --handin-json "$d/handin.json" \
+                --proof-file "$d/proof.lean" \
+                --verdict-file "$d/verdict.json" \
+                --branch "$TARGET_BRANCH" \
+                --dry-run-land; then
+                echo "::error::dry-run landing failed for ${d##*/}"
+                rc=1
+              fi
+            done
+            exit "$rc"
           fi
           TOKEN="$(node .github/scripts/land-app-token.mjs)"
           printf '::add-mask::%s\n' "$TOKEN"
@@ -223,8 +290,20 @@ jobs:
           }
           trap cleanup EXIT
           unset LAND_APP_ID LAND_APP_KEY
-          GH_TOKEN="$TOKEN" python3 -I .github/scripts/judge_worker.py land \
-            --handin-json "$RUNNER_TEMP/accepted-handin/handin.json" \
-            --proof-file "$RUNNER_TEMP/accepted-handin/proof.lean" \
-            --verdict-file "$RUNNER_TEMP/accepted-handin/verdict.json" \
-            --branch "$TARGET_BRANCH"
+          done_count=0
+          for d in "${dirs[@]}"; do
+            echo "::group::Landing ${d##*/}"
+            if GH_TOKEN="$TOKEN" python3 -I .github/scripts/judge_worker.py land \
+              --handin-json "$d/handin.json" \
+              --proof-file "$d/proof.lean" \
+              --verdict-file "$d/verdict.json" \
+              --branch "$TARGET_BRANCH"; then
+              done_count=$((done_count + 1))
+            else
+              echo "::error::landing failed for ${d##*/}; continuing with remaining slots"
+              rc=1
+            fi
+            echo "::endgroup::"
+          done
+          echo "Processed ${#dirs[@]} accepted hand-in(s); ${done_count} completed without error."
+          exit "$rc"
