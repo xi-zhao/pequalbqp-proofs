@@ -4,7 +4,7 @@ import sqlite3
 
 FRESH_WINDOW_S = 15 * 60
 COOLDOWN_SCHEDULE_S = (0, 0, 5 * 60, 15 * 60, 60 * 60)
-INFLIGHT_LIMIT_BY_TIER = {0: 3, 1: 6, 2: 12}
+INFLIGHT_LIMIT_BY_TIER = {0: 3, 1: 6, 2: 12, 3: 24, 4: 48}
 
 TIER_DEFS = (
     {
@@ -27,6 +27,22 @@ TIER_DEFS = (
         "tier": 2,
         "min_proofs": 3,
         "take_limit": 4,
+        "split_fanout": 4,
+        "levels": ("warmup", "solid", "hard", "open"),
+        "next_unlock": "6 verified proofs unlock Tier 3 Swarm Commander (8 concurrent leases, 24 in-flight hand-ins)",
+    },
+    {
+        "tier": 3,
+        "min_proofs": 6,
+        "take_limit": 8,
+        "split_fanout": 4,
+        "levels": ("warmup", "solid", "hard", "open"),
+        "next_unlock": "12 verified proofs unlock Tier 4 Swarm Fleet (16 concurrent leases, 48 in-flight hand-ins)",
+    },
+    {
+        "tier": 4,
+        "min_proofs": 12,
+        "take_limit": 16,
         "split_fanout": 4,
         "levels": ("warmup", "solid", "hard", "open"),
         "next_unlock": None,
@@ -64,12 +80,11 @@ def required_tier_for_level(level):
 def tier_for_proofs(verified_proofs):
     """Build deterministic tier metadata dictionary from a verified proof count."""
     count = max(0, int(verified_proofs))
-    if count >= 3:
-        td = TIER_DEFS[2]
-    elif count >= 1:
-        td = TIER_DEFS[1]
-    else:
-        td = TIER_DEFS[0]
+    td = TIER_DEFS[0]
+    for candidate in reversed(TIER_DEFS):
+        if count >= candidate["min_proofs"]:
+            td = candidate
+            break
     return {
         "tier": td["tier"],
         "verified_proofs": count,
@@ -174,7 +189,9 @@ def cooldown_info(c, actor_id, now):
             ).fetchone()[0]
         )
         tier = tier_info(c, actor_id)["tier"]
-        inflight_limit = INFLIGHT_LIMIT_BY_TIER.get(tier, INFLIGHT_LIMIT_BY_TIER[2])
+        inflight_limit = INFLIGHT_LIMIT_BY_TIER.get(
+            tier, INFLIGHT_LIMIT_BY_TIER[TIER_DEFS[-1]["tier"]]
+        )
     except sqlite3.OperationalError:
         pass
     penalty_s = cooldown_penalty_s(consecutive)
