@@ -422,6 +422,8 @@ class Application:
             if path == "/desk/profile":
                 try:
                     return attribution.update(c, actor["id"], args, now=now)
+                except attribution.DisplayNameConflictError as exc:
+                    raise DeskError(409, str(exc), refused="display_name_conflict") from None
                 except ValueError as exc:
                     raise DeskError(400, str(exc)) from None
             if path == "/desk/agents":
@@ -613,6 +615,11 @@ class Application:
                 cache = "public, max-age=3600"
             else:
                 cache = "public, max-age=31536000, immutable" if result.immutable else "no-store"
+        elif isinstance(result, public.SitemapXml):
+            out, content_type = (
+                result.encode("utf-8"),
+                "application/xml; charset=utf-8",
+            )
         elif isinstance(result, public.pages.Xml):
             out, content_type = (
                 result.encode("utf-8"),

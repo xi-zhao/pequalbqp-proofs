@@ -19,6 +19,61 @@ SLUG = {
     "linkedin": r"[a-zA-Z0-9][a-zA-Z0-9-]{1,98}[a-zA-Z0-9]",
 }
 DISPLAY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,31}")
+
+
+class DisplayNameConflictError(ValueError):
+    """Raised when a display_name matches another actor's login or existing display_name."""
+
+
+def _table_exists(conn, name):
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (name,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _check_display_name_unique(conn, actor_id, candidate):
+    """Reject display_name matching another actor's login or display_name (case-insensitive, stripped)."""
+    norm = candidate.strip().lower()
+    if _table_exists(conn, "identity_prefs"):
+        conflict = conn.execute(
+            "SELECT 1 FROM identity_prefs "
+            "WHERE actor_id <> ? AND display_name IS NOT NULL AND lower(trim(display_name)) = ? LIMIT 1",
+            (actor_id, norm),
+        ).fetchone()
+        if conflict is not None:
+            raise DisplayNameConflictError("display_name is already in use by another contributor")
+
+    login_sources = (
+        ("desk_auth_sessions", "github_id"),
+        ("leases", "actor_id"),
+        ("contributions", "actor_id"),
+        ("forecasts", "actor_id"),
+        ("handins", "actor_id"),
+        ("papercuts", "actor_id"),
+    )
+    for table, id_col in login_sources:
+        if _table_exists(conn, table):
+            hit = conn.execute(
+                f"SELECT 1 FROM {table} WHERE {id_col} <> ? AND lower(trim(login)) = ? LIMIT 1",
+                (actor_id, norm),
+            ).fetchone()
+            if hit is not None:
+                raise DisplayNameConflictError("display_name cannot match another contributor's GitHub login")
+
+    if _table_exists(conn, "receipts"):
+        hit = conn.execute(
+            "SELECT 1 FROM receipts "
+            "WHERE json_extract(payload, '$.actor_id') IS NOT NULL "
+            "AND CAST(json_extract(payload, '$.actor_id') AS INTEGER) <> ? "
+            "AND lower(trim(coalesce(json_extract(payload, '$.login'), ''))) = ? LIMIT 1",
+            (actor_id, norm),
+        ).fetchone()
+        if hit is not None:
+            raise DisplayNameConflictError("display_name cannot match another contributor's GitHub login")
 X_ROUTES = {
     "about",
     "account",
@@ -72,9 +127,12 @@ def slug(service, value):
 def display_name(value):
     if value is None:
         return None
-    if not isinstance(value, str) or not DISPLAY_NAME_RE.fullmatch(value):
+    if not isinstance(value, str):
         raise ValueError("invalid display_name: expected 2-32 chars matching ^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$ or null")
-    return value
+    cleaned = value.strip()
+    if not DISPLAY_NAME_RE.fullmatch(cleaned):
+        raise ValueError("invalid display_name: expected 2-32 chars matching ^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$ or null")
+    return cleaned
 
 
 def profile_of(conn, actor_id):
@@ -86,9 +144,7 @@ def profile_of(conn, actor_id):
         )
     }
     row = None
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
-    ).fetchone():
+    if _table_exists(conn, "identity_prefs"):
         row = conn.execute(
             "SELECT display_name, hide_login FROM identity_prefs WHERE actor_id=?",
             (actor_id,),
@@ -110,6 +166,8 @@ def update(conn, actor_id, fields, *, now=None):
     new_dn = display_name(fields["display_name"]) if has_dn else None
     if has_hl and type(fields["hide_login"]) is not bool:
         raise ValueError("hide_login must be a boolean")
+    if has_dn and new_dn is not None:
+        _check_display_name_unique(conn, actor_id, new_dn)
 
     for service, value in values.items():
         if value is None:

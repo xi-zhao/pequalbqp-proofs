@@ -5,12 +5,15 @@ from collections import OrderedDict
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 from statistics import median
 import sys
 import threading
+from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
 
-from . import attribution, cli_dist, export_static, extended_views, fairness, fleet, handins, milestones, pages, quantum_claim, site_views, witnesses
+from . import attribution, cli_dist, content, export_static, extended_views, fairness, fleet, handins, milestones, pages, quantum_claim, site_views, witnesses
 from .doctrine_keys import DOCTRINE_KEYS
 from .forecasts import POINTS as FORECAST_POINTS
 from .ledger import ACTIVE, CURRENT_ENV, PREFIX, DeskError, digest, required
@@ -87,9 +90,12 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         .replace(hour=0, minute=0, second=0, microsecond=0)
         .timestamp()
     )
-    r_cnt, r_max, r_len, r_modes = c.execute(
+    r_cnt, r_max, r_len, r_prove, r_refute, r_reduce, r_modes_n = c.execute(
         "SELECT count(*), coalesce(max(rowid), 0), coalesce(sum(length(payload)), 0), "
-        "coalesce(group_concat(coalesce(json_extract(payload,'$.verdict_mode'), '')), '') "
+        "coalesce(sum(CASE WHEN json_extract(payload,'$.verdict_mode')='prove' THEN 1 ELSE 0 END), 0), "
+        "coalesce(sum(CASE WHEN json_extract(payload,'$.verdict_mode')='refute' THEN 1 ELSE 0 END), 0), "
+        "coalesce(sum(CASE WHEN json_extract(payload,'$.verdict_mode')='reduce' THEN 1 ELSE 0 END), 0), "
+        "coalesce(sum(CASE WHEN json_extract(payload,'$.verdict_mode') IS NOT NULL THEN 1 ELSE 0 END), 0) "
         "FROM receipts"
     ).fetchone()
     d_cnt, d_max = c.execute("SELECT count(*), coalesce(max(rowid), 0) FROM receipt_disputes").fetchone()
@@ -127,17 +133,24 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         "FROM pr_activity",
         (now - PENDING_WAIT, now - PENDING_WAIT),
     ).fetchone()
-    fs_cnt, fs_max_upd, fs_live, fs_rest, fs_sig = c.execute(
-        "SELECT count(*), coalesce(max(updated_at), 0), "
+    fs_cnt, fs_max_upd, fs_sum_upd, fs_max_exp, fs_sum_exp, fs_live, fs_rest, fs_act, fs_work, fs_sub, fs_seq, fs_meta = c.execute(
+        "SELECT count(*), coalesce(max(updated_at), 0), coalesce(sum(updated_at), 0), "
+        "coalesce(max(expires_at), 0), coalesce(sum(expires_at), 0), "
         "coalesce(sum(CASE WHEN expires_at > ? AND status != 'offline' THEN 1 ELSE 0 END), 0), "
         "coalesce(sum(CASE WHEN expires_at > ? AND status = 'resting' THEN 1 ELSE 0 END), 0), "
-        "coalesce(group_concat("
-        "seat_id || '|' || name || '|' || role || '|' || model || '|' || status || '|' || "
-        "sub_lead || '|' || coalesce(current_unit, '') || '|' || coalesce(planned_work, '') || '|' || "
-        "coalesce(note, '') || '|' || expires_at || '|' || coalesce(sent_seq, 0)"
-        "), '') "
+        "coalesce(sum(CASE WHEN expires_at > ? AND status = 'active' THEN 1 ELSE 0 END), 0), "
+        "coalesce(sum(CASE WHEN expires_at > ? AND status = 'working' THEN 1 ELSE 0 END), 0), "
+        "coalesce(sum(sub_lead), 0), "
+        "coalesce(sum(coalesce(sent_seq, 0)), 0), "
+        "coalesce(sum("
+        "length(name) + length(role) + length(model) + length(status) + "
+        "length(coalesce(current_unit, '')) + length(coalesce(planned_work, '')) + length(coalesce(note, '')) + "
+        "coalesce(unicode(substr(coalesce(current_unit, ''), -1)), 0) + "
+        "coalesce(unicode(substr(coalesce(planned_work, ''), -1)), 0) + "
+        "coalesce(unicode(substr(coalesce(note, ''), -1)), 0)"
+        "), 0) "
         "FROM fleet_seats",
-        (now, now),
+        (now, now, now, now),
     ).fetchone()
     fm_cnt, fm_max, fm_win, fm_day = c.execute(
         "SELECT count(*), coalesce(max(id), 0), "
@@ -172,7 +185,7 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         bool(fleet_enabled),
         bool(open_intake),
         day_start,
-        r_cnt, r_max, r_len, r_modes,
+        r_cnt, r_max, r_len, r_prove, r_refute, r_reduce, r_modes_n,
         d_cnt, d_max,
         c_cnt, c_max, c_pts, c_1h, c_24h,
         comp_cnt, comp_max,
@@ -180,7 +193,7 @@ def _bundle_state_version(ledger, c, now, *, fleet_enabled: bool, open_intake: b
         a_sig,
         l_cnt, l_sum_exp, l_active, l_ended,
         p_cnt, p_max_at, p_recent, p_sig,
-        fs_cnt, fs_max_upd, fs_live, fs_rest, fs_sig,
+        fs_cnt, fs_max_upd, fs_sum_upd, fs_max_exp, fs_sum_exp, fs_live, fs_rest, fs_act, fs_work, fs_sub, fs_seq, fs_meta,
         fm_cnt, fm_max, fm_win, fm_day,
         fd_win,
         ip_sig,
@@ -351,11 +364,74 @@ HTML_STATIC_PATHS = frozenset(
     }
 )
 
+class SitemapXml(str):
+    """A rendered Sitemap 0.9 XML document."""
+
+
+_SITEMAP_HTML_PATHS = (
+    "/",
+    "/live",
+    "/seats",
+    "/desk",
+    "/programs",
+    "/leaderboard",
+    "/models",
+    "/how",
+    "/map",
+    "/plan",
+    "/atlas",
+    "/vocabulary",
+    "/papers",
+    "/papers/how",
+    "/calendar",
+    "/feed",
+    "/contributors",
+    "/graveyard",
+    "/news",
+    "/letters",
+    "/prize",
+    "/about",
+    "/sponsors",
+    "/follow",
+    "/reproduce",
+    "/status",
+)
+
+
+def _public_origin() -> str:
+    raw = os.environ.get("PBQP_DESK_PUBLIC_URL", pages.DEFAULT_PUBLIC_ORIGIN)
+    return raw.rstrip("/") or pages.DEFAULT_PUBLIC_ORIGIN
+
+
+def _robots_txt() -> str:
+    return f"User-agent: *\nAllow: /\nSitemap: {_public_origin()}/sitemap.xml\n"
+
+
+def _sitemap_xml(ledger, c) -> SitemapXml:
+    origin = _public_origin()
+    study = ledger.study(c)
+    catalog = ledger.catalog(study)
+    paths = list(_SITEMAP_HTML_PATHS)
+    paths.extend(f"/notes/{quote(n['slug'], safe='')}" for n in content.load_notes())
+    paths.extend(f"/units/{quote(uid, safe='')}" for uid in sorted(catalog))
+    entries = "\n".join(
+        f"  <url><loc>{xml_escape(origin + p)}</loc></url>" for p in paths
+    )
+    return SitemapXml(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}\n"
+        "</urlset>\n"
+    )
+
+
 ROUTES = {
     path: "GET"
     for path in (
         *HTML_STATIC_PATHS,
         *PUBLIC_CORS_PATHS,
+        "/robots.txt",
+        "/sitemap.xml",
         pages.FONT_PATH,
         pages.JS_PATH,
         pages.FAVICON_PATH,
@@ -1189,6 +1265,9 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         return cli_dist.version_payload()
     if path == "/join.txt":
         return join_text(ledger, open_intake=open_intake)
+    if path == "/robots.txt":
+        required(not query, "unexpected robots.txt option")
+        return _robots_txt()
     if path == "/desk/doctrine.json":
         required(not query, "unexpected doctrine option")
         return pages.JsonAsset(_DOCTRINE_BYTES, immutable=False)
@@ -1203,6 +1282,9 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         c.execute(
             "BEGIN"
         )  # Catalog status and the score snapshot use a consistent read, not a writer lock.
+        if path == "/sitemap.xml":
+            required(not query, "unexpected sitemap option")
+            return _sitemap_xml(ledger, c)
         if path == "/desk/compositions":
             required(set(query) <= {"plan"}, "unknown composition query")
             ready = ledger.study(c).ready
