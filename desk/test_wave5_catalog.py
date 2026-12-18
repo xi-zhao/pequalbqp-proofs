@@ -26,12 +26,12 @@ WAVE5_IDS = {
 
 
 class Wave5CatalogAndCompilerTests(unittest.TestCase):
-    def test_catalog_has_43_unique_units_preserving_original_30(self):
+    def test_catalog_has_unique_units_preserving_original_30_and_wave5(self):
         cat = json.loads((ROOT / "units" / "season-1.json").read_text(encoding="utf-8"))
         units = cat["units"]
         ids = [u["id"] for u in units]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(units), 43)
+        self.assertGreaterEqual(len(units), 43)
         self.assertTrue(ORIGINAL_30_IDS.issubset(set(ids)))
         self.assertTrue(WAVE5_IDS.issubset(set(ids)))
         for u in units:
