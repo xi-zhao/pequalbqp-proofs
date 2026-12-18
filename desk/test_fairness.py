@@ -380,7 +380,10 @@ class FairnessStateMachineTests(unittest.TestCase):
         self.assertEqual(set(me2["tier_info"]["allowed_levels"]), {"warmup", "solid", "hard", "open"})
         self.assertEqual(me2["tier_info"]["take_limit"], 4)
         self.assertEqual(me2["tier_info"]["split_fanout"], 4)
-        self.assertIsNone(me2["tier_info"]["next_unlock"])
+        self.assertEqual(
+            me2["tier_info"]["next_unlock"],
+            "6 verified proofs unlock Tier 3 Swarm Commander (8 concurrent leases, 24 in-flight hand-ins)",
+        )
 
         # Tier 2 allows open unit L-end-2, 4-child split, and 4 concurrent leases (5th refused)
         st_open2, _, n_open2 = self._call("GET", "/desk/next?unit=L-end-2&another=1", token=tok_a, agent="agent-beta")
@@ -707,7 +710,7 @@ class FairnessStateMachineTests(unittest.TestCase):
         self.assertTrue(head["policy"]["fairness_enabled"])
         self.assertEqual(head["policy"]["fresh_window_s"], 900)
         self.assertEqual(head["policy"]["cooldown_schedule_s"], [0, 0, 300, 900, 3600])
-        self.assertEqual(len(head["policy"]["tiers"]), 3)
+        self.assertEqual([t["tier"] for t in head["policy"]["tiers"]], [0, 1, 2, 3, 4])
 
         # Test /desk/leaderboard/windowed?window=10m|1h|all
         st_w10, hdr_w10, w10 = self._call("GET", "/desk/leaderboard/windowed?window=10m")
