@@ -20,6 +20,7 @@ DEFAULT_CLAIM_LEASE_S = 4200
 MIN_CLAIM_LEASE_S = 60
 MAX_CLAIM_LEASE_S = 5400
 MAX_FAULT_RETRIES = 2
+DEFAULT_TERMINAL_PAYLOAD_RETAIN_S = 7 * 86400
 
 HANDIN_ID_RE = re.compile(r"[a-z0-9_-]{8,64}")
 LEASE_ID_RE = re.compile(r"[a-f0-9]{32}")
@@ -348,6 +349,23 @@ def _submit_summary(c, row):
     return out
 
 
+def prune_terminal_payloads(c, now, retain_s=DEFAULT_TERMINAL_PAYLOAD_RETAIN_S):
+    """Clear source and split payloads on old terminal rejected/fault hand-ins while keeping audit metadata."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'").fetchone():
+        return 0
+    window = max(0, int(retain_s))
+    cutoff = int(now) - window
+    cur = c.execute(
+        """UPDATE handins
+           SET content_blob = '', split_json = NULL
+           WHERE status IN ('rejected', 'fault')
+             AND coalesce(judged_at, created_at) <= ?
+             AND (content_blob != '' OR split_json IS NOT NULL)""",
+        (cutoff,),
+    )
+    return int(cur.rowcount)
+
+
 def submit(c, ledger, actor, body, now):
     """Validate, file-guard, and enqueue a direct Lean proof hand-in (or run dry_run preflight)."""
     _req(
@@ -519,6 +537,8 @@ def submit(c, ledger, actor, body, now):
             out["children_count"] = len(split_obj["children"])
         return out, False
 
+    prune_terminal_payloads(c, now)
+
     hid = "hi_" + secrets.token_hex(12)
     cur = c.execute(
         """INSERT INTO handins (
@@ -586,6 +606,7 @@ def claim(c, ledger, body, now):
            WHERE status='judging' AND claim_expires_at <= ? AND retry_count < ?""",
         (now, now, MAX_FAULT_RETRIES),
     )
+    prune_terminal_payloads(c, now)
 
     study = ledger.study(c)
     catalog = ledger.catalog(study)
