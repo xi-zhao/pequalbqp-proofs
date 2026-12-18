@@ -626,6 +626,15 @@ class JudgeLeaseAndRaceTests(unittest.TestCase):
             )[0],
             200,
         )
+        self.assertEqual(
+            self._call(
+                "POST",
+                "/desk/judge/verdict",
+                {"handin_id": hw["id"], "status": "landed", "landed_commit_sha": "a" * 40},
+                judge=True,
+            )[0],
+            200,
+        )
 
         # Now Tier 1 accepts the 3-child reduce verdict on L-fnd-1
         st_ok3, _ = self._call(
