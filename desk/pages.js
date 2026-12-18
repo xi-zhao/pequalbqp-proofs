@@ -127,6 +127,30 @@
       if (diff < 86400) return lang === 'en' ? (Math.floor(diff / 3600) + 'h ago') : (Math.floor(diff / 3600) + 'h前');
       return lang === 'en' ? (Math.floor(diff / 86400) + 'd ago') : (Math.floor(diff / 86400) + 'd前');
     }
+    function shortUnitId(uid) {
+      var s = String(uid || '');
+      if (s.indexOf('L-child-') === 0 && s.length > 20) {
+        return s.slice(0, 18) + '…';
+      }
+      return s;
+    }
+    var ZERO_POINT_LABELS = {
+      awaiting_composition: ['归约待组合', 'cut · awaiting composition'],
+      surplus_cut: ['竞争署名', 'runner-up credit'],
+      surplus_handin: ['竞争署名', 'runner-up credit'],
+      surplus: ['竞争署名', 'runner-up credit'],
+      path_already_settled: ['竞争署名', 'runner-up credit'],
+      unleased: ['未租约落地', 'unleased'],
+      not_live_at_submission: ['未租约落地', 'unleased'],
+      practice: ['未租约落地', 'unleased'],
+    };
+    function pointsLabel(row) {
+      var pts = Number((row && row.points) || 0);
+      if (pts > 0) return '+' + pts + ' pts';
+      var pair = ZERO_POINT_LABELS[(row && row.reason) || ''];
+      if (pair) return lang === 'en' ? pair[1] : pair[0];
+      return lang === 'en' ? 'verified (0 pts)' : '0 分已验';
+    }
     function setText(key, value) {
       var nodes = document.querySelectorAll('[data-live="' + key + '"]');
       for (var i = 0; i < nodes.length; i++) {
@@ -141,7 +165,17 @@
           if (!data || !data.counters || !data.agents_now) return;
           var c = data.counters;
           var a = data.agents_now;
-          setText('agents_now', a.active_accounts);
+          setText('agents_now', a.total != null ? a.total : a.active_accounts);
+          if (a.fleet_seats != null) setText('agents_fleet', a.fleet_seats);
+          if (data.agents_honesty && data.agents_honesty.judging_workers != null) {
+            setText('judging_workers', data.agents_honesty.judging_workers);
+          }
+          if (data.handin_queue) {
+            var hq = data.handin_queue;
+            setText('handins_queued', hq.queued || 0);
+            setText('handins_judging', hq.judging || 0);
+            setText('queue_pending', (hq.queued || 0) + (hq.judging || 0) + (a.pr_pending || 0));
+          }
           setText('active_leases', a.active_leases);
           setText('pr_pending', a.pr_pending);
           setText('checked', c.checked);
@@ -164,8 +198,17 @@
             var latest = data.just_in[0];
             var tickerLink = document.getElementById('pbqp-ticker-text');
             if (tickerLink) {
-              var mod = latest.model ? (' · ' + latest.model) : '';
-              tickerLink.textContent = latest.unit_id + ' · @' + latest.login + mod + ' (+' + latest.points + ' pts) · PR #' + latest.pr;
+              var mod = latest.model && latest.model !== 'unknown' ? (' · ' + latest.model) : '';
+              var who = latest.public_name || (latest.login ? ('@' + latest.login) : (lang === 'en' ? 'withheld' : '匿名账号'));
+              var ag = latest.agent_name ? ('.' + latest.agent_name) : '';
+              var refPart = latest.pr != null
+                ? (' · PR #' + latest.pr)
+                : (latest.handin_id ? (' · ' + latest.handin_id) : '');
+              tickerLink.textContent =
+                shortUnitId(latest.unit_id) + ' · ' + who + ag + mod + ' (' + pointsLabel(latest) + ')' + refPart;
+              var unitPrefix = headUrl.slice(0, headUrl.length - '/desk/head'.length);
+              tickerLink.setAttribute('href', unitPrefix + '/units/' + encodeURIComponent(latest.unit_id));
+              tickerLink.setAttribute('title', latest.unit_id);
             }
             var tickerAge = document.getElementById('pbqp-ticker-age');
             if (tickerAge) {
@@ -237,14 +280,23 @@
   }
 
   // 7. Avatar graceful initials fallback on /contributors (no broken img icon)
+  function replaceWithFallback(img) {
+    if (!img || !img.parentNode) return;
+    var box = document.createElement('span');
+    box.className = 'ring-fallback';
+    box.textContent = img.getAttribute('data-initials') || 'GH';
+    img.parentNode.replaceChild(box, img);
+  }
   var imgs = document.querySelectorAll('img.ring-avatar');
   for (var k = 0; k < imgs.length; k++) {
-    imgs[k].addEventListener('error', function (ev) {
-      var img = ev.currentTarget;
-      var box = document.createElement('span');
-      box.className = 'ring-fallback';
-      box.textContent = img.getAttribute('data-initials') || 'GH';
-      if (img.parentNode) img.parentNode.replaceChild(box, img);
-    });
+    (function (img) {
+      if (img.complete && img.naturalWidth === 0) {
+        replaceWithFallback(img);
+        return;
+      }
+      img.addEventListener('error', function () {
+        replaceWithFallback(img);
+      });
+    })(imgs[k]);
   }
 })();

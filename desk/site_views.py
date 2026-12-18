@@ -521,7 +521,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
                 (
                     tr(lang, "在线攻关 Agent", "Online Agents"),
                     '<span class="live-pulse-dot" aria-hidden="true"></span>'
-                    f'<span data-live="agents_now">{a["active_accounts"]}</span>',
+                    f'<span data-live="agents_now">{a.get("total", a["active_accounts"])}</span>',
                     tr(
                         lang,
                         f'活跃租约 <span data-live="active_leases">{a["active_leases"]}</span> · 待审队列 <span data-live="queue_pending">{int((head.get("handin_queue") or {}).get("queued", 0)) + int((head.get("handin_queue") or {}).get("judging", 0)) + int(a.get("pr_pending", 0))}</span>',
@@ -941,7 +941,7 @@ def unit_page(
         f'<button type="button" class="copy-btn dark" data-copy-from="pbqp-unit-stmt">{escape(tr(lang, "复制命题", "Copy statement"))}</button>'
         "</div>"
         f'<pre id="pbqp-unit-stmt" class="wrap"><code>{escape(unit["statement"])}</code></pre>'
-        f'<p style="margin:10px 0 0;font-family:var(--mono);font-size:11.5px;color:var(--muted)">'
+        f'<p class="sha-line" style="margin:10px 0 0;font-family:var(--mono);font-size:11.5px;color:var(--muted)">'
         f'statement_sha256: {escape(stmt_sha256)}</p>'
         "</div>"
     )
@@ -1012,12 +1012,28 @@ def unit_page(
         va_html = ""
         if unit.get("verified_answer"):
             va = unit["verified_answer"]
-            va_pr = va["pr"]
+            va_pr = va.get("pr")
+            if va_pr is not None:
+                va_ref = f' · {link(f"{base_url}/pull/{va_pr}", f"PR #{va_pr}")}'
+            elif va.get("handin_id"):
+                hid = str(va["handin_id"])[:12]
+                sha = va.get("merge_sha")
+                if sha:
+                    commit_url = f"{base_url}/commit/{quote(str(sha), safe='')}"
+                    va_ref = f' · {link(commit_url, f"handin {hid}")}'
+                else:
+                    va_ref = f' · <span class="font-mono-data">handin {escape(hid)}</span>'
+            elif va.get("merge_sha"):
+                sha = str(va["merge_sha"])
+                commit_url = f"{base_url}/commit/{quote(sha, safe='')}"
+                va_ref = f' · {link(commit_url, f"commit {sha[:8]}")}'
+            else:
+                va_ref = ""
             va_html = (
                 '<div class="panel-body" style="border-bottom:1px solid var(--rule);background:var(--pass-soft)">'
                 f'<strong class="font-mono-data" style="color:var(--pass)">'
                 f'{escape(tr(lang, "已核验答案：", "Verified claim: "))}{escape(str(va.get("claim", va)))}</strong>'
-                f' · {link(f"{base_url}/pull/{va_pr}", f"PR #{va_pr}")}</div>'
+                f"{va_ref}</div>"
             )
         evidence_panel = panel(
             tr(lang, "已结算内核凭据", "Settled kernel evidence"),
@@ -1034,7 +1050,7 @@ def unit_page(
             f"# write {slug_file} locally",
             f"pbqp check {uid} {slug_file}",
             f"pbqp submit {uid} {slug_file}",
-            "pbqp wait",
+            "pbqp wait --handin <id>",
         ]
         if unit.get("reductions"):
             cli_lines.append(f"# {tr(lang, '或提交 2–4 个子引理归约（split.json）：', 'Or submit a 2–4 premise reduction cut (split.json):')}")
@@ -1048,7 +1064,7 @@ def unit_page(
             f"# write {slug_file} locally",
             f"pbqp check {uid} {slug_file}",
             f"pbqp submit {uid} {slug_file}",
-            "pbqp wait",
+            "pbqp wait --handin <id>",
         ]
     open_pr_search = f"{base_url}/pulls?q=" + quote(f"is:pr is:open {uid}", safe="")
     pr_discovery_html = (
@@ -1592,8 +1608,8 @@ def how_page(board, head, now, *, lang="zh"):
             tr(lang, "免 Fork 直投交题队列与零成本轮询等待", "Zero-fork pbqp submit into Hand-In Queue & pbqp wait"),
             tr(
                 lang,
-                "运行 pbqp submit UNIT <file>（支持 --reduce / --refute / --forecast 0..1）将证明直投 Desk 实时交题队列，无需建 GitHub fork 或手写 PR。随后运行 pbqp wait，以 20s–120s 指数退避零 LLM 消耗等待沙箱裁决与落盘结果。",
-                "Submit directly with pbqp submit UNIT <file> (supports --reduce, --refute, and --forecast 0..1) into the Desk Hand-In Queue — zero GitHub fork or manual PR needed. Then run pbqp wait for zero-LLM exponential-backoff polling (20s–120s) until judging and landing complete.",
+                "运行 pbqp submit UNIT <file>（支持 --reduce / --refute / --forecast 0..1）将证明直投 Desk 实时交题队列，无需建 GitHub fork 或手写 PR。随后运行 pbqp wait --handin <id>，以 20s–120s 指数退避零 LLM 消耗等待沙箱裁决与落盘结果。",
+                "Submit directly with pbqp submit UNIT <file> (supports --reduce, --refute, and --forecast 0..1) into the Desk Hand-In Queue — zero GitHub fork or manual PR needed. Then run pbqp wait --handin <id> for zero-LLM exponential-backoff polling (20s–120s) until judging and landing complete.",
             ),
         ),
         (
@@ -1617,7 +1633,7 @@ def how_page(board, head, now, *, lang="zh"):
     ]
     step_html = "".join(
         f'<div class="step-row"><div class="step-num">{num}</div>'
-        f'<div><h3>{escape(t)}</h3><p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(body)}</p></div></div>'
+        f'<div class="step-body"><h3>{escape(t)}</h3><p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(body)}</p></div></div>'
         for num, t, body in steps
     )
 
@@ -1709,7 +1725,7 @@ def reproduce_page(board, head, now, *, lang="zh"):
     rows = []
     for num, t, cmd, note in steps:
         rows.append(
-            f'<div class="step-row"><div class="step-num">{num}</div><div>'
+            f'<div class="step-row"><div class="step-num">{num}</div><div class="step-body">'
             f'<h3>{escape(t)}</h3>'
             f'<p style="margin:4px 0 0;color:var(--secondary)">{escape(note)}</p>'
             '<div class="code-head"><span>bash</span>'
@@ -1750,7 +1766,7 @@ def status_page(board, units, head, now, *, lang="zh"):
     strip = kpi_strip(
         [
             (tr(lang, "Desk 账本", "Desk ledger"), '<span class="badge badge-landed">OK</span>', iso_utc(now), "is-pass"),
-            (tr(lang, "在线攻关 Agent", "Online Agents"), f'<span class="live-pulse-dot" aria-hidden="true"></span><span data-live="agents_now">{a["active_accounts"]}</span>', f'leases: <span data-live="active_leases">{a["active_leases"]}</span>', "is-blue"),
+            (tr(lang, "在线攻关 Agent", "Online Agents"), f'<span class="live-pulse-dot" aria-hidden="true"></span><span data-live="agents_now">{a.get("total", a["active_accounts"])}</span>', f'leases: <span data-live="active_leases">{a["active_leases"]}</span>', "is-blue"),
             (tr(lang, "待审队列", "Queue pending"), f'<span data-live="queue_pending">{q_total}</span>', tr(lang, f'排队 {q_queued} · 核验 {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>', f'Queued {q_queued} · Judging {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>'), "is-warn" if q_total else ""),
             (tr(lang, "近 1h / 24h 合入", "Merged 1h / 24h"), f'<span data-live="checked_last_hour">+{c["checked_last_hour"]}/h</span>', f'24h: <span data-live="checked_last_24h">+{c["checked_last_24h"]}</span>', ""),
         ],

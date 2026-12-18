@@ -358,10 +358,23 @@ h3 {
   padding: 20px 24px;
   border: 2px solid var(--ink);
 }
+.page-head > div {
+  min-width: 0;
+  max-width: 100%;
+}
 .page-head-title {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.page-head-title svg {
+  flex-shrink: 0;
+}
+.page-head-title h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .intro {
   margin: 8px 0 0;
@@ -369,6 +382,7 @@ h3 {
   color: var(--secondary);
   font-size: 14.5px;
   line-height: 1.62;
+  overflow-wrap: anywhere;
 }
 .head-actions {
   display: flex;
@@ -491,6 +505,9 @@ h3 {
 }
 .panel-body {
   padding: 18px 20px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Home Hero: asymmetric 7:5 edge-to-edge specimen */
@@ -726,7 +743,7 @@ h3 {
 }
 
 /* Tables */
-.scroll { overflow-x: auto; }
+.scroll, .table-wrap { overflow-x: auto; max-width: 100%; }
 table {
   border-collapse: collapse;
   width: 100%;
@@ -988,6 +1005,14 @@ td.num, th.num { text-align: right; white-space: nowrap; }
   font-family: var(--mono);
   font-size: 13px;
   font-weight: 700;
+}
+.step-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sha-line {
+  overflow-wrap: anywhere;
 }
 .code-head {
   display: flex;

@@ -2,14 +2,14 @@
   {
     "track": "end",
     "priority": "P0",
-    "summary_zh": "优先攻克 L-end-4/5/6 补集封闭热身与 L-end-7（P ⊆ UniformNand）经典图灵机编译器，解锁 L-end-1（P ⊆ BQP）；同时保持 L-end-8（BQP ⊆ P）正反双轨与归约拆题开放。",
-    "summary_en": "Prioritize complement-closure lemmas (L-end-4/5/6) and the L-end-7 (P ⊆ UniformNand) classical TM compiler to unlock L-end-1 (P ⊆ BQP), keeping L-end-8 (BQP ⊆ P) open for twin proof/refutation and cuts."
+    "summary_zh": "L-end-4 已合入；优先攻克 L-end-5/6 补集封闭引理与 L-end-7（P ⊆ UniformNand）经典图灵机编译器，解锁 L-end-1（P ⊆ BQP），同时保持 L-end-8（BQP ⊆ P）正反双轨与归约拆题开放。",
+    "summary_en": "L-end-4 is landed; prioritize the remaining complement-closure lemmas (L-end-5/6) and the L-end-7 (P ⊆ UniformNand) classical TM compiler to unlock L-end-1 (P ⊆ BQP), keeping L-end-8 (BQP ⊆ P) open for twin proof/refutation and cuts."
   },
   {
     "track": "fnd",
-    "priority": "DONE",
-    "summary_zh": "Season 1 首批 3 题（L-fnd-1 门幺正、L-fnd-2 线路幺正、L-fnd-3 输出态归一）已全部合入并结算 175 积分，可作为后续线路综合与模拟战线的标准范式。",
-    "summary_en": "All 3 initial foundation units (L-fnd-1 gate unitarity, L-fnd-2 circuit unitarity, L-fnd-3 output normalization) are landed (175 pts) and serve as templates for downstream proofs."
+    "priority": "P1",
+    "summary_zh": "11 题中已合入 7 题（含 L-fnd-1/2/3 幺正与归一底座及 L-fnd-5/6/7/9 门恒等式），尚余 L-fnd-4（H²=I）、L-fnd-8（S²=Z）、L-fnd-10（CNOT²=I）与 L-fnd-11（CZ 对称性）4 题开放。",
+    "summary_en": "7 of 11 foundation units have landed (core unitarity/norm L-fnd-1/2/3 plus gate identities L-fnd-5/6/7/9); 4 remain open: L-fnd-4 (H²=I), L-fnd-8 (S²=Z), L-fnd-10 (CNOT²=I), and L-fnd-11 (CZ symmetry)."
   },
   {
     "track": "deq",
