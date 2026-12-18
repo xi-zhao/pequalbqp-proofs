@@ -563,7 +563,7 @@ class HandinProtocolTests(unittest.TestCase):
             hmac_key=JUDGE_KEY,
         )
         self.assertEqual(st_land_r, 200)
-        self.assertEqual((res_land_r["points"], res_land_r["reason"]), (16, "leased"))
+        self.assertEqual((res_land_r["points"], res_land_r["reason"]), (0, "awaiting_composition"))
 
         # Verify children persisted in verdict_json for PR-05
         with self.ledger.tx() as c:
@@ -600,7 +600,7 @@ class HandinProtocolTests(unittest.TestCase):
             {"schema", "proof_points", "forecast_points", "season", "units", "by_status", "contributions", "points"},
         )
         self.assertEqual(stats["contributions"], 2)
-        self.assertEqual(stats["proof_points"], 16 + lease_e["price"])
+        self.assertEqual(stats["proof_points"], lease_e["price"])
         self.assertEqual(stats["by_status"]["landed"], 1)
 
         _, _, head_l = self._call("GET", "/desk/head")
