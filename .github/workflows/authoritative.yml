@@ -246,7 +246,7 @@ jobs:
             success)
               verdict=ACCEPTED
               note=$(printf '%s\n\n%s' \
-                "Next: eligible single-file PRs on the current \`${base_ref}\` base auto-merge via \`land-proof\`. If \`${base_ref}\` advances only with unrelated proof additions, rerun \`pbqp submit <UNIT> --send\` to fast-forward refresh and preserve your lease. If \`${base_ref}\` received maintenance changes outside \`Outside/\`, do not use GitHub's merge-style Update branch; from a clean checkout, rebuild a single linear proof commit on current \`${GITHUB_REPOSITORY}\` \`${base_ref}\` and update this PR's branch (\`${head_repo}\` \`${head_ref}\`):" \
+                "Next: eligible single-file PRs on the current \`${base_ref}\` base auto-merge via \`land-proof\`. If \`${base_ref}\` advances only with unrelated proof additions, rerun \`pbqp submit <UNIT> <file.lean>\` to fast-forward refresh and preserve your lease. If \`${base_ref}\` received maintenance changes outside \`Outside/\`, do not use GitHub's merge-style Update branch; from a clean checkout, rebuild a single linear proof commit on current \`${GITHUB_REPOSITORY}\` \`${base_ref}\` and update this PR's branch (\`${head_repo}\` \`${head_ref}\`):" \
                 "$rebase_cmd"$'\n\n'"Unleased PRs settle with 0 proof points and full public attribution.")
               ;;
             failure)

@@ -21,15 +21,36 @@ from ..core import (
     list_leases,
     load_check,
     load_lease,
+    load_origin_state,
     load_settings,
     load_token,
     remove_lease,
     resolve_lease_id,
     save_lease,
+    save_origin_state,
     screen_text,
 )
 
 _HEX_64 = re.compile(r"[0-9a-f]{64}")
+_TERMINAL_HANDIN_STATUSES = frozenset({"accepted", "rejected", "fault", "landed"})
+
+
+def _fetch_account_me(client: DeskClient) -> dict | None:
+    if not load_token(client.origin):
+        return None
+    try:
+        return client.request_json("/desk/agents/me", auth=True)
+    except Refusal as exc:
+        if exc.code == "not-signed-in":
+            return None
+        raise
+
+
+def _record_last_handin(origin: str, handin_id: str, status: str | None) -> None:
+    st = load_origin_state(origin)
+    st["last_handin_id"] = handin_id
+    st["last_handin_status"] = status
+    save_origin_state(origin, st)
 
 
 def _parse_forecast_value(raw: str, *, bare_one_is_probability: bool = True) -> tuple[dict, int]:
@@ -202,13 +223,7 @@ def run_show(args, client: DeskClient) -> tuple[str, dict, str]:
 def run_status(args, client: DeskClient) -> tuple[str, dict, str]:
     head = client.request_json("/desk/head", auth=False)
     handins = client.request_json("/desk/handins", query={"limit": "20"}, auth=False)
-    me = None
-    if load_token(client.origin):
-        try:
-            me = client.request_json("/desk/agents/me", auth=True)
-        except Refusal as exc:
-            if exc.code != "not-signed-in":
-                raise
+    me = _fetch_account_me(client)
     local_leases = list_leases(client.origin)
     data = {
         "origin": client.origin,
@@ -431,6 +446,8 @@ def run_submit(args, client: DeskClient) -> tuple[str, dict, str]:
         payload["forecast"] = pct
 
     res = client.request_json("/desk/handin", body=payload, auth=True)
+    if res.get("id"):
+        _record_last_handin(client.origin, res["id"], res.get("status"))
     qpos = res.get("queue_position")
     q_txt = f" queue_position={qpos}" if qpos is not None else ""
     human = (
@@ -442,6 +459,85 @@ def run_submit(args, client: DeskClient) -> tuple[str, dict, str]:
     return "submit", res, human
 
 
+def _resolve_wait_target(args, client: DeskClient) -> str | None:
+    if args.handin:
+        return args.handin
+    if args.work:
+        return None
+    st = load_origin_state(client.origin)
+    saved_id = st.get("last_handin_id")
+    saved_status = st.get("last_handin_status")
+    if isinstance(saved_id, str) and saved_id and saved_status not in _TERMINAL_HANDIN_STATUSES:
+        return saved_id
+    if isinstance(saved_id, str) and saved_id:
+        fact = f"Last submitted hand-in {saved_id} already reached status={saved_status}; no pending hand-in saved."
+    else:
+        fact = "No pending hand-in saved and neither --handin nor --work was specified."
+    raise Refusal(
+        "bad-request",
+        fact=fact,
+        fix="Pass --handin <id> to wait on a hand-in, or pass --work to wait for an open unit.",
+    )
+
+
+def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: bool) -> dict | None:
+    bundle = client.request_json("/desk/handins", query={"limit": "200"}, auth=False)
+    found = None
+    for bucket in ("active", "recent"):
+        for item in bundle.get(bucket, []):
+            if item.get("id") == handin_id:
+                found = item
+                break
+        if found:
+            break
+    if found is None:
+        if clear_missing_saved:
+            st = load_origin_state(client.origin)
+            if st.get("last_handin_id") == handin_id:
+                st.pop("last_handin_id", None)
+                st.pop("last_handin_status", None)
+                save_origin_state(client.origin, st)
+        raise Refusal("unknown-handin", fact=f"Hand-in {handin_id} was not found in Desk queue.")
+    if found.get("status") in _TERMINAL_HANDIN_STATUSES:
+        st = load_origin_state(client.origin)
+        if st.get("last_handin_id") == handin_id:
+            _record_last_handin(client.origin, handin_id, found["status"])
+        return found
+    return None
+
+
+def _poll_claimable_work(client: DeskClient) -> tuple[list[dict] | None, str | None, list[str] | None]:
+    head = client.request_json("/desk/head", auth=False)
+    if not head.get("join_open", True):
+        return None, "assignments are paused (join_open=false)", None
+
+    me = _fetch_account_me(client)
+    allowed_levels: set[str] | None = None
+    if me is not None:
+        cd = me.get("cooldown") or {}
+        if cd.get("active") or me.get("cooldown_until") is not None:
+            retry_s = cd.get("retry_after_s")
+            reason = f"account cool-down active (retry_after_s={retry_s})" if retry_s else "account cool-down active"
+            return None, reason, None
+        fairness_enabled = bool((head.get("policy") or {}).get("fairness_enabled", True))
+        raw_levels = (me.get("tier_info") or {}).get("allowed_levels")
+        if fairness_enabled and isinstance(raw_levels, list):
+            allowed_levels = set(raw_levels)
+
+    units_resp = client.request_json("/desk/units", auth=False)
+    all_open = [u for u in units_resp.get("units", []) if u.get("status") == "open"]
+    if not all_open:
+        return None, "no open units available", sorted(allowed_levels) if allowed_levels is not None else None
+    if allowed_levels is not None:
+        eligible = [u for u in all_open if u.get("level") in allowed_levels]
+        if eligible:
+            return eligible, None, sorted(allowed_levels)
+        tier = (me.get("tier_info") or {}).get("tier")
+        levels_str = ", ".join(sorted(allowed_levels))
+        return None, f"{len(all_open)} open unit(s) outside Tier {tier} allowed levels ({levels_str})", sorted(allowed_levels)
+    return all_open, None, None
+
+
 def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
     settings = load_settings()
     interval = float(args.interval if args.interval is not None else settings.get("wait_min_s", 20))
@@ -450,45 +546,37 @@ def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
     if interval <= 0 or max_interval <= 0 or timeout <= 0:
         raise Refusal("bad-request", fact="--interval, --max-interval, and --timeout must be positive.")
 
+    handin_id = _resolve_wait_target(args, client)
+    clear_missing_saved = handin_id is not None and not args.handin
+
     t0 = time.monotonic()
     deadline = t0 + timeout
     cur_interval = interval
     polls = 0
-    terminal_statuses = {"accepted", "rejected", "fault", "landed"}
+    block_reason: str | None = None
 
     while True:
         polls += 1
-        if args.handin:
-            bundle = client.request_json("/desk/handins", query={"limit": "200"}, auth=False)
-            found = None
-            for bucket in ("active", "recent"):
-                for item in bundle.get(bucket, []):
-                    if item.get("id") == args.handin:
-                        found = item
-                        break
-                if found:
-                    break
-            if found is None:
-                raise Refusal("unknown-handin", fact=f"Hand-in {args.handin} was not found in Desk queue.")
-            if found.get("status") in terminal_statuses:
+        if handin_id:
+            found = _poll_handin(client, handin_id, clear_missing_saved=clear_missing_saved)
+            if found is not None:
                 elapsed = round(time.monotonic() - t0, 3)
                 data = {
                     "mode": "handin",
-                    "handin_id": args.handin,
+                    "handin_id": handin_id,
                     "status": found["status"],
                     "handin": found,
                     "polls": polls,
                     "elapsed_s": elapsed,
                 }
-                human = f"WAIT DONE: handin {args.handin} reached status={found['status']} (polls={polls}, elapsed={elapsed}s)"
+                human = f"WAIT DONE: handin {handin_id} reached status={found['status']} (polls={polls}, elapsed={elapsed}s)"
                 if found.get("fact"):
                     human += f"\n  fact: {found['fact']}"
                 if found.get("fix"):
                     human += f"\n  fix: {found['fix']}"
                 return "wait", data, human
         else:
-            units_resp = client.request_json("/desk/units", auth=False)
-            open_units = [u for u in units_resp.get("units", []) if u.get("status") == "open"]
+            open_units, block_reason, allowed_levels = _poll_claimable_work(client)
             if open_units:
                 elapsed = round(time.monotonic() - t0, 3)
                 data = {
@@ -501,12 +589,17 @@ def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
                     "polls": polls,
                     "elapsed_s": elapsed,
                 }
+                if allowed_levels is not None:
+                    data["allowed_levels"] = allowed_levels
                 human = f"WAIT DONE: {len(open_units)} open unit(s) available (e.g. {open_units[0]['id']}; polls={polls}, elapsed={elapsed}s)"
                 return "wait", data, human
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            target_desc = f"hand-in {args.handin}" if args.handin else "open unit"
+            if handin_id:
+                target_desc = f"hand-in {handin_id}"
+            else:
+                target_desc = "claimable open unit" + (f" ({block_reason})" if block_reason else "")
             raise Refusal(
                 "timeout",
                 fact=f"Timed out after {timeout}s waiting for {target_desc} ({polls} polls).",
