@@ -39,7 +39,40 @@ def check_evidence(evidence):
     )
 
 
-def input_ref(a, m):
+def _parse_handin_children(raw_v):
+    if not raw_v:
+        return None
+    try:
+        verdict = json.loads(raw_v) if isinstance(raw_v, str) else raw_v
+    except (ValueError, RecursionError):
+        return None
+    kids_text = verdict.get("children") if isinstance(verdict, dict) else None
+    if (
+        not isinstance(kids_text, list)
+        or not 2 <= len(kids_text) <= 4
+        or not all(frozen.valid_text(k) for k in kids_text)
+        or len(set(kids_text)) != len(kids_text)
+    ):
+        return None
+    return kids_text
+
+
+def _direct_sort_ts(is_cut, landed_at, created_at, direct_pr_min):
+    if is_cut or (direct_pr_min is not None and landed_at >= direct_pr_min):
+        return landed_at
+    return created_at
+
+
+def input_ref(a, m=None):
+    if m is None:
+        return {
+            "pr": None,
+            "handin_id": a["id"],
+            "path": a["path"],
+            "sha256": a["proof_sha256"],
+            "unit": a["unit_id"],
+            "merge_sha": a["landed_commit_sha"],
+        }
     return {k: a[k] for k in ("pr", "head", "base", "path", "sha256", "unit")} | {"merge_sha": m["merge_sha"]}
 
 
@@ -56,148 +89,189 @@ def composition(plan, statement):
 
 
 class Study:
-    def __init__(self, pairs, units, env, certificates, *, handin_reductions=()):
+    def __init__(self, pairs, units, env, certificates, *, handin_reductions=(), handin_proofs=()):
         self.children, self.origins, self.ready, self.closed = {}, defaultdict(list), {}, {}
         self.surplus, self.retired = set(), set()
         self.earned, self.admitted, self.archived = set(), {}, {}
         self._units_by_id = dict(units)
         direct, paths, cuts, current = {}, set(), defaultdict(dict), set()
-        version_authors, version_sigs = defaultdict(set), defaultdict(set)
+        version_authors = defaultdict(set)
         support, finished_versions = defaultdict(set), {}
+
+        events = []
+        direct_pr_min = {}
         for a, m, _ in pairs:
             uid, path = a["unit"], a["path"]
-            if path in paths:
-                continue
-            paths.add(path)
-            if not path.startswith(frozen.OUTSIDE + "R_"):
-                direct[uid] = (a, m)
-                continue
-            evidence = a.get("reduction")
-            if not evidence or a["statement_sha256"] != frozen.sha(evidence["statement"].encode()):
-                continue
-            version = (
-                uid,
-                a["statement_sha256"],
-                evidence["environment"],
-                tuple(sorted(set(evidence['imports']))),
-                evidence["practice_only"],
+            is_cut = path.startswith(frozen.OUTSIDE + "R_")
+            if not is_cut:
+                prev = direct_pr_min.get(uid)
+                if prev is None or m["merged_at"] < prev:
+                    direct_pr_min[uid] = m["merged_at"]
+            events.append(
+                {
+                    "is_handin": False,
+                    "key": a["pr"],
+                    "uid": uid,
+                    "path": path,
+                    "cut": is_cut,
+                    "actor_id": m["actor_id"],
+                    "environment": a.get("environment"),
+                    "statement_sha256": a["statement_sha256"],
+                    "landing": (m["merged_at"], 0, m["pr"], ""),
+                    "sort_key": (m["merged_at"], 0, m["pr"], 0, ""),
+                    "ref": input_ref(a, m),
+                    "author": dict(pr=m["pr"], actor_id=m["actor_id"], login=m["login"]),
+                    "raw": a,
+                }
             )
-            parent = units.get(uid)
-            if (
-                parent
-                and parent.get("reductions")
-                and parent["kind"] == "prove"
-                and parent["statement"] == evidence["statement"]
-                and set(parent['imports']) == set(evidence['imports'])
-                and env == evidence["environment"]
-                and bool(parent.get("practice_only")) == evidence["practice_only"]
-            ):
-                current.add(version)
-            kids = [
-                frozen.child(s, evidence["imports"], evidence["environment"], evidence["practice_only"])
-                for s in evidence["children"]
-            ]
-            signature = tuple(sorted(k["id"] for k in kids))
-            same_author = any(
-                previous["actor_id"] == m["actor_id"] for _, previous, _ in cuts[version].values()
-            )
-            if uid in direct or same_author or signature in cuts[version] or len(cuts[version]) >= 3:
-                self.surplus.add(a["pr"])
-                continue
-            cuts[version][signature] = (a, m, kids)
-            version_authors[version].add(m["actor_id"])
-            version_sigs[version].add(signature)
-            for k in kids:
-                self.admitted[k["id"]] = k
-                support[k['id']].add(version)
-                if version not in current:
-                    continue
-                self.children[k["id"]] = k
-                self._units_by_id[k["id"]] = k
-                self.origins[k["id"]].append(
-                    dict(parent=uid, path=path, sha256=a["sha256"], goal=a["statement_sha256"])
+        for is_cut, rows in ((False, handin_proofs), (True, handin_reductions)):
+            for h in rows:
+                uid = h["unit_id"]
+                landed_at = h.get("landed_at") or 0
+                sort_ts = _direct_sort_ts(is_cut, landed_at, h["created_at"], direct_pr_min.get(uid))
+                events.append(
+                    {
+                        "is_handin": True,
+                        "key": h["id"],
+                        "uid": uid,
+                        "path": h["path"],
+                        "cut": is_cut,
+                        "actor_id": h["actor_id"],
+                        "environment": h.get("environment") or env,
+                        "statement_sha256": h["statement_sha256"],
+                        "landing": (landed_at, 1, 0, h["id"]),
+                        "sort_key": (sort_ts, 1, landed_at, h["created_at"], h["id"]),
+                        "ref": input_ref(h),
+                        "author": dict(pr=None, handin_id=h["id"], actor_id=h["actor_id"], login=h["login"]),
+                        "raw": h,
+                    }
                 )
 
-        # Feed landed direct reduce hand-ins into the dynamic cut DAG (allowing nested cuts up to MAX_DEPTH).
-        pending_handins = list(handin_reductions)
+        pending = sorted(events, key=lambda ev: ev["landing"])
         for _ in range(MAX_DEPTH + 1):
-            if not pending_handins:
+            if not pending:
                 break
             progressed = False
             remaining = []
-            for h in pending_handins:
-                uid = h.get("unit_id")
-                parent = units.get(uid) or self.children.get(uid)
-                if parent is None:
-                    remaining.append(h)
+            for ev in pending:
+                uid, path = ev["uid"], ev["path"]
+                if not ev["cut"]:
+                    prev = direct.get(uid)
+                    if prev is None:
+                        paths.add(path)
+                        direct[uid] = ev
+                    elif ev["sort_key"] < prev["sort_key"]:
+                        self.surplus.add(prev["key"])
+                        paths.add(path)
+                        direct[uid] = ev
+                    else:
+                        self.surplus.add(ev["key"])
+                    progressed = True
                     continue
-                if (
-                    not parent.get("reductions")
-                    or parent.get("kind") != "prove"
-                    or frozen.sha(parent["statement"].encode()) != h.get("statement_sha256")
-                ):
+                if path in paths:
+                    self.surplus.add(ev["key"])
                     continue
-                raw_v = h.get("verdict_json")
-                if not raw_v:
-                    continue
-                try:
-                    verdict = json.loads(raw_v) if isinstance(raw_v, str) else raw_v
-                except (ValueError, RecursionError):
-                    continue
-                kids_text = verdict.get("children") if isinstance(verdict, dict) else None
-                if (
-                    not isinstance(kids_text, list)
-                    or not 2 <= len(kids_text) <= 4
-                    or not all(frozen.valid_text(k) for k in kids_text)
-                    or len(set(kids_text)) != len(kids_text)
-                ):
-                    continue
-                anc = self.ancestors(uid)
-                if anc["depth"] >= MAX_DEPTH:
-                    continue
-                forbidden_hashes = anc["statement_hashes"] | {h["statement_sha256"]}
-                forbidden_ids = anc["unit_ids"] | {uid}
-                imports = sorted(set(parent.get("imports") or ("PEqualBQP.Defs",)))
-                practice = bool(parent.get("practice_only"))
-                kids = [
-                    dict(frozen.child(s, imports, env, practice), reductions=True)
-                    for s in kids_text
-                ]
-                if any(
-                    k["id"] in forbidden_ids or frozen.sha(k["statement"].encode()) in forbidden_hashes
-                    for k in kids
-                ):
-                    continue
-                version = (uid, h["statement_sha256"], env, tuple(imports), practice)
+                if ev["is_handin"]:
+                    parent = units.get(uid) or self.children.get(uid)
+                    if parent is None:
+                        remaining.append(ev)
+                        continue
+                    if (
+                        not parent.get("reductions")
+                        or parent.get("kind") != "prove"
+                        or frozen.sha(parent["statement"].encode()) != ev["statement_sha256"]
+                    ):
+                        paths.add(path)
+                        continue
+                    kids_text = _parse_handin_children(ev["raw"].get("verdict_json"))
+                    if kids_text is None:
+                        paths.add(path)
+                        continue
+                    anc = self.ancestors(uid)
+                    if anc["depth"] >= MAX_DEPTH:
+                        paths.add(path)
+                        continue
+                    imports = tuple(sorted(set(parent.get("imports") or ("PEqualBQP.Defs",))))
+                    practice = bool(parent.get("practice_only"))
+                    cut_env = ev["environment"]
+                    statement = parent["statement"]
+                    kids = [
+                        dict(frozen.child(s, imports, cut_env, practice), reductions=True)
+                        for s in kids_text
+                    ]
+                    forbidden_hashes = anc["statement_hashes"] | {ev["statement_sha256"]}
+                    forbidden_ids = anc["unit_ids"] | {uid}
+                    if any(
+                        k["id"] in forbidden_ids or frozen.sha(k["statement"].encode()) in forbidden_hashes
+                        for k in kids
+                    ):
+                        paths.add(path)
+                        continue
+                    is_current = uid in units and cut_env == env
+                    spawn_children = cut_env == env and (uid in units or uid in self.children)
+                    sha_hex = ev["raw"]["proof_sha256"]
+                else:
+                    a = ev["raw"]
+                    evidence = a.get("reduction")
+                    if not evidence or a["statement_sha256"] != frozen.sha(evidence["statement"].encode()):
+                        paths.add(path)
+                        continue
+                    imports = tuple(sorted(set(evidence["imports"])))
+                    practice = evidence["practice_only"]
+                    cut_env = evidence["environment"]
+                    statement = evidence["statement"]
+                    kids = [
+                        frozen.child(s, evidence["imports"], cut_env, practice)
+                        for s in evidence["children"]
+                    ]
+                    parent = units.get(uid)
+                    is_current = bool(
+                        parent
+                        and parent.get("reductions")
+                        and parent["kind"] == "prove"
+                        and parent["statement"] == statement
+                        and set(parent["imports"]) == set(evidence["imports"])
+                        and env == cut_env
+                        and bool(parent.get("practice_only")) == practice
+                    )
+                    spawn_children = is_current
+                    sha_hex = a["sha256"]
+
+                paths.add(path)
+                version = (uid, ev["statement_sha256"], cut_env, imports, practice)
+                if is_current:
+                    current.add(version)
                 signature = tuple(sorted(k["id"] for k in kids))
-                actor_id = h.get("actor_id")
+                actor_id = ev["actor_id"]
                 if (
                     uid in direct
                     or actor_id in version_authors[version]
-                    or signature in version_sigs[version]
-                    or len(version_sigs[version]) >= 3
+                    or signature in cuts[version]
+                    or len(cuts[version]) >= 3
                 ):
+                    self.surplus.add(ev["key"])
                     continue
+                ev["statement"] = statement
+                cuts[version][signature] = (ev, kids)
                 version_authors[version].add(actor_id)
-                version_sigs[version].add(signature)
                 for k in kids:
-                    if k["id"] not in self.admitted:
-                        self.admitted[k["id"]] = k
-                    else:
+                    if ev["is_handin"] and k["id"] in self.admitted:
                         self.admitted[k["id"]] = dict(self.admitted[k["id"]], reductions=True)
+                    elif k["id"] not in self.admitted:
+                        self.admitted[k["id"]] = k
                     support[k["id"]].add(version)
-                    self.children[k["id"]] = dict(k, reductions=True)
+                    if not spawn_children:
+                        continue
+                    if ev["is_handin"]:
+                        self.children[k["id"]] = dict(k, reductions=True)
+                    elif k["id"] not in self.children:
+                        self.children[k["id"]] = k
                     self._units_by_id[k["id"]] = self.children[k["id"]]
                     self.origins[k["id"]].append(
-                        dict(
-                            parent=uid,
-                            path=h["path"],
-                            sha256=h["proof_sha256"],
-                            goal=h["statement_sha256"],
-                        )
+                        dict(parent=uid, path=path, sha256=sha_hex, goal=ev["statement_sha256"])
                     )
                 progressed = True
-            pending_handins = remaining
+            pending = remaining
             if not progressed:
                 break
 
@@ -205,39 +279,38 @@ class Study:
         for version, alternatives in cuts.items():
             uid, goal, epoch, _, _ = version
             if uid in direct:
-                landed = direct[uid][1]
-                finished_versions[version] = (landed['merged_at'], landed['pr'])
+                finished_versions[version] = direct[uid]["landing"]
             candidates = []
-            for cut, merge, kids in alternatives.values():
-                inputs = [(cut, merge)]
+            for cut_ev, kids in alternatives.values():
+                inputs = [cut_ev]
                 for k in kids:
-                    proof = direct.get(k["id"])
+                    proof_ev = direct.get(k["id"])
                     if (
-                        not proof
-                        or proof[0].get("environment") != k["environment"]
-                        or proof[0]["statement_sha256"] != frozen.sha(k["statement"].encode())
+                        not proof_ev
+                        or proof_ev["environment"] != k["environment"]
+                        or proof_ev["statement_sha256"] != frozen.sha(k["statement"].encode())
                     ):
                         break
-                    inputs.append(proof)
+                    inputs.append(proof_ev)
                 else:
                     plan = dict(
                         parent=uid,
-                        goal=cut["statement_sha256"],
+                        goal=cut_ev["statement_sha256"],
                         environment=epoch,
-                        inputs=[input_ref(a, m) for a, m in inputs],
+                        inputs=[ev["ref"] for ev in inputs],
                     )
                     key = frozen.fingerprint(plan)
-                    last = max((m["merged_at"], m["pr"]) for _, m in inputs)
-                    order = (last, merge["merged_at"], merge["pr"])
-                    if uid in direct and (direct[uid][1]["merged_at"], direct[uid][1]["pr"]) <= last:
+                    last = max(ev["landing"] for ev in inputs)
+                    order = (last, cut_ev["landing"])
+                    if uid in direct and direct[uid]["landing"] <= last:
                         continue
                     candidates.append((order, key, plan, inputs))
             for order, key, plan, inputs in sorted(candidates):
-                cut = inputs[0][0]
-                proof_hash = frozen.sha(composition(plan, cut["reduction"]["statement"])[1])
+                cut_ev = inputs[0]
+                proof_hash = frozen.sha(composition(plan, cut_ev["statement"])[1])
                 cert = certificates.get((key, proof_hash))
                 if cert:
-                    self.earned.add(cut["pr"])
+                    self.earned.add(cut_ev["key"])
                     finished_versions[version] = order[0]
                     self.completion[(uid, goal, epoch)] = order[0]
                     record = dict(
@@ -246,9 +319,7 @@ class Study:
                         run_id=cert["run_id"],
                         proof_sha256=proof_hash,
                         **plan,
-                        authors=[
-                            dict(pr=m["pr"], actor_id=m["actor_id"], login=m["login"]) for _, m in inputs
-                        ],
+                        authors=[ev["author"] for ev in inputs],
                     )
                     if version in current:
                         self.closed[uid] = record
