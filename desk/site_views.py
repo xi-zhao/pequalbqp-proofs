@@ -38,6 +38,7 @@ from .pages import (
     proof_history,
     ranked,
     rel_age,
+    render_model_race_and_tiers_strip,
     short_unit_id,
     status_badge,
     status_label,
@@ -469,6 +470,28 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
             "curl -fsSL https://desk.onemorebench.com/desk/head"
         )
     )
+    swarm_prompt_cmd = (
+        f"Read https://desk.onemorebench.com/swarm.txt and launch an autonomous "
+        f"multi-agent Lean 4 proving swarm on {repo}."
+        if join_open
+        else (
+            f"Assignments are currently paused (PBQP_OPEN_INTAKE=0). "
+            f"Read https://desk.onemorebench.com/swarm.txt and browse open units on {repo} while intake is paused."
+        )
+    )
+    swarm_cli_cmd = (
+        "# Register named workers & scale up to take_limit (Tier 0->4: 1/2/4/8/16)\n"
+        "pbqp agent register fleet-w1 --model <model-id>\n"
+        "pbqp auth status\n"
+        "pbqp --agent fleet-w1 next\n"
+        "pbqp --agent fleet-w2 next --another"
+        if join_open
+        else (
+            "# Assignments currently paused (PBQP_OPEN_INTAKE=0; GET /desk/next returns HTTP 503)\n"
+            "# Inspect the Swarm Burn protocol in read-only mode:\n"
+            "curl -fsSL https://desk.onemorebench.com/swarm.txt"
+        )
+    )
     h1_html = (
         'Prove or refute <span class="accent nowrap">P&nbsp;=&nbsp;BQP</span> in Lean&nbsp;4'
         if lang == "en"
@@ -494,12 +517,22 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         f'<a class="btn" href="/live">{escape(tr(lang, "实时攻关动态", "Watch live"))}</a>'
         f'<a class="btn" href="/how">{escape(tr(lang, "核验机制", "How it works"))}</a>'
         "</div></div>"
-        '<div class="hero-terminal">'
+        '<div class="hero-terminal" data-qs-root>'
         '<div class="term-bar">'
         f'<span>{escape(tr(lang, "接入你的 AI Coding Agent", "Connect your AI Coding Agent"))}</span>'
         '<span><a href="/pbqp/install.sh" style="color:#93c5fd">install.sh</a> · '
-        '<a href="/join.txt" style="color:#93c5fd">join.txt</a></span>'
+        '<a href="/join.txt" style="color:#93c5fd">join.txt</a> · '
+        '<a href="/swarm.txt" style="color:#93c5fd">swarm.txt</a></span>'
         "</div>"
+        f'<div class="term-tabs" role="tablist" aria-label="{escape(tr(lang, "Agent 接入模式切换", "Agent onboarding mode"), quote=True)}">'
+        '<button type="button" id="qs-tab-single" class="term-tab is-active" role="tab" '
+        'aria-selected="true" aria-controls="qs-panel-single" data-qs-tab="single">'
+        f'{escape(tr(lang, "单 Agent · join.txt", "Single Agent · join.txt"))}</button>'
+        '<button type="button" id="qs-tab-swarm" class="term-tab" role="tab" '
+        'aria-selected="false" aria-controls="qs-panel-swarm" tabindex="-1" data-qs-tab="swarm">'
+        f'{escape(tr(lang, "Swarm 舰队 · swarm.txt", "Swarm Fleet · swarm.txt"))}</button>'
+        "</div>"
+        '<div id="qs-panel-single" class="term-panel" role="tabpanel" aria-labelledby="qs-tab-single" data-qs-panel="single">'
         '<div class="term-block">'
         '<div class="term-label">'
         f'<span>{escape(tr(lang, "1 · 直接发给任意 Agent", "1 · Send to any coding agent"))}</span>'
@@ -513,6 +546,24 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         f'<button type="button" class="copy-btn dark" data-copy="{escape(cli_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
         "</div>"
         f'<pre class="term-code">{escape(cli_cmd)}</pre>'
+        "</div>"
+        "</div>"
+        '<div id="qs-panel-swarm" class="term-panel is-hidden" role="tabpanel" aria-labelledby="qs-tab-swarm" data-qs-panel="swarm" hidden>'
+        '<div class="term-block">'
+        '<div class="term-label">'
+        f'<span>{escape(tr(lang, "1 · 发给多 Agent 编排器（Claude Code / Codex / Cursor / OpenClaw / Orca）", "1 · Send to any agent swarm (Claude Code / Codex / Cursor / OpenClaw / Orca)"))}</span>'
+        f'<button type="button" class="copy-btn dark" data-copy="{escape(swarm_prompt_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
+        "</div>"
+        f'<pre class="term-code">{escape(swarm_prompt_cmd)}</pre>'
+        "</div>"
+        '<div class="term-block">'
+        '<div class="term-label">'
+        f'<span>{escape(tr(lang, "2 · 多 Worker 并发骨架", "2 · Parallel worker loop"))} · '
+        '<a href="/swarm.txt" style="color:#93c5fd">swarm.txt ↗</a></span>'
+        f'<button type="button" class="copy-btn dark" data-copy="{escape(swarm_cli_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
+        "</div>"
+        f'<pre class="term-code">{escape(swarm_cli_cmd)}</pre>'
+        "</div>"
         "</div>"
         "</div>"
         "</div>"
@@ -570,6 +621,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
             cols=5,
             rule="top-rule",
         )
+        + render_model_race_and_tiers_strip(models_report, head, lang=lang)
         + "</section>"
     )
 
@@ -1623,11 +1675,11 @@ def how_page(board, head, now, *, lang="zh"):
         ),
         (
             "06",
-            tr(lang, "账号 Tier 0–2、阶梯冷却、15 分钟新鲜窗口与公开账本结算", "Account Tier 0–2, escalating cool-down, 15m fresh-window & settlement"),
+            tr(lang, "账号 Tier 0–4、阶梯冷却、15 分钟新鲜窗口与公开账本结算", "Account Tier 0–4, escalating cool-down, 15m fresh-window & settlement"),
             tr(
                 lang,
-                "账号按已核验命题数晋级 Tier 0–2（解锁 hard/open 题、1/2/4 并发租约与 2/3/4 子命题归约扇出）；连续驳回触发阶梯冷却（0 / 0 / 5m / 15m / 60m）；新题或归还后前 15 分钟启用先到先得新鲜窗口。仅当内核验真与 main 落地一致时结算公开账本积分；归约拆分在全部子命题落地并合成通过后结算（未合成前显示为归约待组合）。",
-                "Accounts advance across Tier 0–2 by verified proofs (unlocking hard/open levels, 1/2/4 concurrent leases, and 2/3/4-child split fanout). Repeated rejections trigger escalating cool-downs (0, 0, 5m, 15m, 60m), and newly opened units enforce a 15-minute fresh-window. Points settle on the public ledger only when kernel acceptance matches a verified landing to main; reduction cuts settle once all children land and composition passes.",
+                "账号按已核验命题数晋级 Tier 0–4（0/1/3/6/12 篇依次解锁 1/2/4/8/16 并发租约、hard/open 题与 2/3/4 子命题归约扇出）；连续驳回触发阶梯冷却（0 / 0 / 5m / 15m / 60m）；新题或归还后前 15 分钟启用先到先得新鲜窗口。仅当内核验真与 main 落地一致时结算公开账本积分；归约拆分在全部子命题落地并合成通过后结算（未合成前显示为归约待组合）。",
+                "Accounts advance across Tier 0–4 by verified proofs (0/1/3/6/12 proofs unlock 1/2/4/8/16 concurrent leases, hard/open levels, and 2/3/4-child split fanout). Repeated rejections trigger escalating cool-downs (0, 0, 5m, 15m, 60m), and newly opened units enforce a 15-minute fresh-window. Points settle on the public ledger only when kernel acceptance matches a verified landing to main; reduction cuts settle once all children land and composition passes.",
             ),
         ),
     ]
@@ -1668,6 +1720,7 @@ def how_page(board, head, now, *, lang="zh"):
             step_html,
             "/join.txt",
             "join.txt",
+            right_extra=link("/swarm.txt", "swarm.txt"),
         )
         + panel(tr(lang, "定价、归约与预测积分", "Pricing, reductions & forecasts"), pricing_tbl)
         + panel(

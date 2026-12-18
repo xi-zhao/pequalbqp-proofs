@@ -307,6 +307,7 @@ def _get_or_build_bundle(ledger, c, now, *, fleet_enabled: bool, open_intake: bo
 PUBLIC_CORS_PATHS = frozenset(
     {
         "/join.txt",
+        "/swarm.txt",
         "/pbqp/install.sh",
         "/pbqp/pbqp.pyz",
         "/pbqp/version.json",
@@ -398,6 +399,11 @@ _SITEMAP_HTML_PATHS = (
 )
 
 
+_SITEMAP_TEXT_PATHS = (
+    "/swarm.txt",
+)
+
+
 def _public_origin() -> str:
     raw = os.environ.get("PBQP_DESK_PUBLIC_URL", pages.DEFAULT_PUBLIC_ORIGIN)
     return raw.rstrip("/") or pages.DEFAULT_PUBLIC_ORIGIN
@@ -412,6 +418,7 @@ def _sitemap_xml(ledger, c) -> SitemapXml:
     study = ledger.study(c)
     catalog = ledger.catalog(study)
     paths = list(_SITEMAP_HTML_PATHS)
+    paths.extend(_SITEMAP_TEXT_PATHS)
     paths.extend(f"/notes/{quote(n['slug'], safe='')}" for n in content.load_notes())
     paths.extend(f"/units/{quote(uid, safe='')}" for uid in sorted(catalog))
     entries = "\n".join(
@@ -442,6 +449,10 @@ ROUTES = {
 
 def join_text(ledger, *, open_intake=True):
     return cli_dist.join_text(ledger, open_intake=open_intake)
+
+
+def swarm_text(ledger, *, open_intake=True):
+    return cli_dist.swarm_text(ledger, open_intake=open_intake)
 
 
 def _catalog_units(ledger, c, study, now, query=None):
@@ -1265,6 +1276,8 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
         return cli_dist.version_payload()
     if path == "/join.txt":
         return join_text(ledger, open_intake=open_intake)
+    if path == "/swarm.txt":
+        return swarm_text(ledger, open_intake=open_intake)
     if path == "/robots.txt":
         required(not query, "unexpected robots.txt option")
         return _robots_txt()
