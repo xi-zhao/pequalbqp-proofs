@@ -36,10 +36,31 @@ _IMPORT_LINE_RE = re.compile(r"import ([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z
 _IMPORT_WORD_RE = re.compile(r"(^|[^A-Za-z0-9_])import([^A-Za-z0-9_]|$)")
 
 B, A = r"(?<![A-Za-z0-9_])", r"(?![A-Za-z0-9_])"
-LIM = r"set_option (maxRecDepth|maxHeartbeats|synthInstance\.maxSize|synthInstance\.maxHeartbeats) [0-9]+"
+LIM = r"set_option (maxRecDepth|maxHeartbeats|synthInstance\.maxSize|synthInstance\.maxHeartbeats) ([0-9]+)"
 _LIM_IN_RE = re.compile(LIM + " in" + A)
 _LIM_ONLY_RE = re.compile(S + "*" + LIM + S + "*")
 _LIM_IN_LINE_RE = re.compile(LIM + r" in[ \t]*")
+LIMIT_BOUNDS = {
+    "maxRecDepth": (1, 4096),
+    "maxHeartbeats": (1, 4_000_000),
+    "synthInstance.maxSize": (1, 2048),
+    "synthInstance.maxHeartbeats": (1, 200_000),
+}
+
+
+def _limit_in_bounds(opt: str, val_str: str) -> bool:
+    lo, hi = LIMIT_BOUNDS[opt]
+    val = int(val_str)
+    return lo <= val <= hi
+
+
+def _strip_valid_limits(line: str) -> str:
+    return _LIM_IN_RE.sub(lambda m: "" if _limit_in_bounds(m.group(1), m.group(2)) else m.group(0), line)
+
+
+def _valid_limit_line(line: str) -> bool:
+    m = _LIM_IN_LINE_RE.fullmatch(line)
+    return bool(m and _limit_in_bounds(m.group(1), m.group(2)))
 _SORRY_WORD_RE = re.compile(r"\bsorry\b")
 _LOCAL_SIMP_RE = re.compile(r"@\[(local )?simp\]")
 _THM_LINE_RE = re.compile(S + r"*(@\[(local )?simp\] )?((private|protected) )?theorem ")
@@ -260,7 +281,7 @@ def _evaluate(
 
     for k, l in enumerate(lines):
         scrubbed = _SORRY_WORD_RE.sub("xxxxx", l) if allow_sorry else l
-        scrubbed = _LOCAL_SIMP_RE.sub("", _LIM_IN_RE.sub("", scrubbed))
+        scrubbed = _LOCAL_SIMP_RE.sub("", _strip_valid_limits(scrubbed))
         m = FORB.search(scrubbed)
         if m:
             w = m.group(0).strip(WS)
@@ -269,6 +290,11 @@ def _evaluate(
                 h = "; a line may not BEGIN with a name that starts with add_ (the library's commands do): if this is a lemma of yours used in a proof, put it after other text on the line or rename it"
             if _LIM_ONLY_RE.fullmatch(l):
                 h = "; a limit option holds only for one declaration: write it as set_option <option> <value> in, directly before the declaration that needs it"
+            if w == "set_option":
+                lim_m = _LIM_IN_RE.search(l)
+                if lim_m and not _limit_in_bounds(lim_m.group(1), lim_m.group(2)):
+                    lo, hi = LIMIT_BOUNDS[lim_m.group(1)]
+                    h = f"; {lim_m.group(1)} must be between {lo} and {hi} (0 disables resource limits)"
             if w == "bv_decide":
                 h = "; bv_decide runs a SAT solver as the file builds, so use tactics the kernel checks alone, e.g. decide (small sizes), simp, omega, rfl"
             note(
@@ -334,7 +360,7 @@ def _evaluate(
                 w = AT.search(c2)
                 if w:
                     say('"%s" after the theorem %s; nothing but its proof may follow it; %s' % (tok(w.group(0)), mod, fix))
-            elif stack or _IMPORT_EXACT_RE.fullmatch(code) or _LIM_IN_LINE_RE.fullmatch(code):
+            elif stack or _IMPORT_EXACT_RE.fullmatch(code) or _valid_limit_line(code):
                 pass
             elif code.startswith("open ") or code.startswith("open\t"):
                 if _OPEN_IN_RE.search(code):

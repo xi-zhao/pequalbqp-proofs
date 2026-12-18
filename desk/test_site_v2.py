@@ -177,7 +177,7 @@ class SiteV2ParityTests(unittest.TestCase):
                     t + 8,
                 )
 
-            # 2) Bob lands a reduction cut on L-fnd-1 inside 1h (-1500s) -> Tier 1!
+            # 2) Bob lands a reduction cut on L-fnd-1 inside 1h (-1500s); cuts do not advance tier beyond Tier 0.
             t_bob = START - 1500
             l_bob = self.ledger.next(c, bob, t_bob, unit="L-fnd-1", model="gemini-pro")["lease"]
             sub_b, _ = handins.submit(
@@ -425,7 +425,7 @@ class SiteV2ParityTests(unittest.TestCase):
                 )
                 self.assertIn("alice_prime", lb_1h)
                 self.assertIn("hidden_fox", lb_1h)
-                self.assertIn("Tier 1", lb_1h)
+                self.assertIn("Tier 0", lb_1h)
                 self.assertNotIn("bob-hidden", lb_1h)
 
                 # Unit page with chronological milestones, dead-ends, and verified rational witnesses

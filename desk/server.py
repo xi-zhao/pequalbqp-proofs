@@ -1,8 +1,11 @@
 """Proof desk WSGI application. Run python -m desk.server behind an HTTPS proxy."""
 
+from collections import OrderedDict
+from contextlib import closing
 from hashlib import sha256
 import hmac
 from http import HTTPStatus
+import ipaddress
 import json
 import logging
 import os
@@ -10,6 +13,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import threading
 import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
@@ -20,6 +24,36 @@ from . import frozen
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 8192
+_BODY_LIMITS = {
+    "/desk/handin": 256 * 1024,
+    "/desk/receipts": 128 * 1024,
+    "/desk/judge/verdict": 128 * 1024,
+    "/desk/milestone": 16 * 1024,
+    "/desk/say": 16 * 1024,
+}
+_AUTH_RATE_LIMITS = {
+    "/desk/auth/gist/start": (10, 60),
+    "/desk/auth/gist/finish": (10, 60),
+    "/desk/login/start": (10, 60),
+    "/desk/login/finish": (20, 60),
+}
+_MAX_IP_BUCKETS = 4096
+_READONLY_AUTH_GET_PATHS = frozenset({"/desk/agents/me", "/desk/reports/mine", "/desk/lease"})
+
+
+def _client_ip(env):
+    for key in ("HTTP_CF_CONNECTING_IP", "REMOTE_ADDR"):
+        raw = env.get(key, "")
+        if not isinstance(raw, str):
+            continue
+        cand = raw.strip()
+        if not cand:
+            continue
+        try:
+            return str(ipaddress.ip_address(cand))
+        except ValueError:
+            continue
+    return "unknown"
 
 
 def signed(body, env, key, now):
@@ -41,13 +75,7 @@ def post_body(env):
     if not re.fullmatch(r"[0-9]{1,10}", length):
         raise DeskError(411, "Content-Length required")
     # Four 2000-character children can expand to 96 kB of JSON surrogate escapes.
-    path_info = env.get("PATH_INFO")
-    if path_info in ("/desk/receipts", "/desk/handin", "/desk/judge/verdict"):
-        limit = 128 * 1024
-    elif path_info in ("/desk/milestone", "/desk/say"):
-        limit = 16 * 1024
-    else:
-        limit = MAX_BODY
+    limit = _BODY_LIMITS.get(env.get("PATH_INFO"), MAX_BODY)
     if int(length) > limit:
         raise DeskError(413, "body too large")
     data = env["wsgi.input"].read(int(length))
@@ -145,6 +173,54 @@ class Application:
         self.judge_key = judge_key
         self.open_intake = bool(open_intake)
         self.gist_fetcher = gist_fetcher
+        self._ip_lock = threading.Lock()
+        self._ip_hits = OrderedDict()
+
+    def _enforce_auth_rate_limit(self, path, env, now):
+        limit, window_s = _AUTH_RATE_LIMITS[path]
+        key = (path, _client_ip(env))
+        with self._ip_lock:
+            stamps = [t for t in self._ip_hits.get(key, ()) if now - t < window_s]
+            if len(stamps) >= limit:
+                retry_after = max(1, window_s - (now - stamps[0]))
+                self._ip_hits[key] = stamps
+                self._ip_hits.move_to_end(key)
+                raise DeskError(429, "rate limit exceeded", refused="rate", retry_after_s=retry_after)
+            stamps.append(now)
+            self._ip_hits[key] = stamps
+            self._ip_hits.move_to_end(key)
+            while len(self._ip_hits) > _MAX_IP_BUCKETS:
+                self._ip_hits.popitem(last=False)
+
+    def _handle_readonly_auth_get(self, c, path, actor, args, now):
+        if path == "/desk/agents/me":
+            required(not args, "unexpected agents/me option")
+            me = auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
+            cd = fairness.cooldown_info(c, actor["id"], now)
+            me["tier_info"] = fairness.tier_info(c, actor["id"])
+            me["cooldown_until"] = cd["cooldown_until"]
+            me["cooldown"] = cd
+            return me
+        if path == "/desk/reports/mine":
+            required(not args, "unexpected reports/mine option")
+            return reports.list_my_reports(c, actor["id"])
+        lid = args.get("id")
+        required(
+            isinstance(lid, str) and re.fullmatch(r"[a-f0-9]{32}", lid),
+            "invalid lease ID",
+        )
+        view = self.ledger.lease(c, lid, actor, now)
+        if set(args) != {"id"}:
+            required(
+                set(args) == {"id", "pr", "head", "base"}
+                and re.fullmatch("[1-9][0-9]{0,17}", args["pr"])
+                and all(re.fullmatch("[0-9a-f]{40}", args[k]) for k in ("head", "base")),
+                "invalid refresh query",
+            )
+            view["refresh_eligible"] = self.ledger.refresh_eligible(
+                c, lid, actor["id"], int(args["pr"]), args["head"], args["base"]
+            )
+        return view
 
     def route(self, env):
         path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
@@ -261,8 +337,10 @@ class Application:
             required(not (args.keys() & body.keys()), "option in both body and URL")
             args.update(body)
         if path == "/desk/login/start":
+            self._enforce_auth_rate_limit(path, env, int(self.clock()))
             return auth.start(self.client_id)
         if path == "/desk/login/finish":
+            self._enforce_auth_rate_limit(path, env, int(self.clock()))
             code = args.get("device_code")
             required(
                 isinstance(code, str) and 1 <= len(code) <= 512, "invalid device code"
@@ -279,11 +357,26 @@ class Application:
                 auth.validate_agent_name(args["agent_name"])
             if "model" in args and args["model"] is not None:
                 auth.validate_model(args["model"])
+            self._enforce_auth_rate_limit(path, env, int(self.clock()))
             with self.ledger.tx() as c:
                 return auth.gist_start(c, int(self.clock()))
         if path == "/desk/auth/gist/finish":
-            required(set(args) <= {"gist_id", "agent_name", "model"}, "unknown gist finish option")
+            required(set(args) <= {"gist_id", "nonce", "agent_name", "model"}, "unknown gist finish option")
             now = int(self.clock())
+            self._enforce_auth_rate_limit(path, env, now)
+            with closing(self.ledger.connect()) as c:
+                c.execute("BEGIN")
+                try:
+                    auth.gist_precheck(
+                        c,
+                        args.get("gist_id"),
+                        now,
+                        agent_name=args.get("agent_name"),
+                        model=args.get("model"),
+                        nonce=args.get("nonce"),
+                    )
+                finally:
+                    c.execute("ROLLBACK")
             fetched = auth.gist_fetch(
                 args.get("gist_id"),
                 agent_name=args.get("agent_name"),
@@ -294,23 +387,38 @@ class Application:
                 return auth.gist_complete(
                     c,
                     fetched,
-                    now,
+                    int(self.clock()),
                     agent_name=args.get("agent_name"),
                     model=args.get("model"),
+                    nonce=args.get("nonce"),
                 )
         header = env.get("HTTP_AUTHORIZATION", "")
         if not header.startswith("Bearer ") or len(header) > 512:
             raise DeskError(401, "a desk session is required")
+        raw_agent = env.get("HTTP_X_PBQP_AGENT", "").strip()
+        if path in _READONLY_AUTH_GET_PATHS:
+            needs_write = False
+            with closing(self.ledger.connect()) as c:
+                c.execute("BEGIN")
+                try:
+                    now = int(self.clock())
+                    actor = auth.identify(c, header[7:], now)
+                    if raw_agent:
+                        agent_name = auth.validate_agent_name(raw_agent)
+                        needs_write = auth.agent_needs_write(c, actor["id"], agent_name, now)
+                        if not needs_write:
+                            actor["agent_name"] = agent_name
+                    if not needs_write:
+                        return self._handle_readonly_auth_get(c, path, actor, args, now)
+                finally:
+                    c.execute("ROLLBACK")
         with self.ledger.tx() as c:
-            # Reading the body and waiting for the writer lock can outlast a lease.
             now = int(self.clock())
             actor = auth.identify(c, header[7:], now)
-            if not actor:
-                raise DeskError(401, "unknown or expired desk session")
-            raw_agent = env.get("HTTP_X_PBQP_AGENT", "").strip()
             if raw_agent:
-                actor["agent_name"] = auth.validate_agent_name(raw_agent)
-                auth.touch_agent(c, actor["id"], actor["agent_name"], now)
+                actor["agent_name"] = auth.ensure_agent(c, actor, raw_agent, now)
+            if path in _READONLY_AUTH_GET_PATHS:
+                return self._handle_readonly_auth_get(c, path, actor, args, now)
             if path == "/desk/profile":
                 try:
                     return attribution.update(c, actor["id"], args, now=now)
@@ -326,19 +434,8 @@ class Application:
                     has_model="model" in args,
                     now=now,
                 )
-            if path == "/desk/agents/me":
-                required(not args, "unexpected agents/me option")
-                me = auth.agents_me(c, actor, attribution.profile_of(c, actor["id"]))
-                cd = fairness.cooldown_info(c, actor["id"], now)
-                me["tier_info"] = fairness.tier_info(c, actor["id"])
-                me["cooldown_until"] = cd["cooldown_until"]
-                me["cooldown"] = cd
-                return me
             if path == "/desk/report":
                 return reports.create_report(c, actor, args, now)
-            if path == "/desk/reports/mine":
-                required(not args, "unexpected reports/mine option")
-                return reports.list_my_reports(c, actor["id"])
             if path == "/desk/appeal":
                 return reports.create_appeal(c, actor, args, now)
             if path == "/desk/papercut":
@@ -410,18 +507,11 @@ class Application:
                     mode=args.get("mode"),
                     another=args.get("another") == "1",
                 )
-            lid = args.get("id" if path == "/desk/lease" else "lease")
+            lid = args.get("lease")
             required(
                 isinstance(lid, str) and re.fullmatch(r"[a-f0-9]{32}", lid),
                 "invalid lease ID",
             )
-            if path == "/desk/lease":
-                view = self.ledger.lease(c, lid, actor, now)
-                if set(args) != {'id'}:
-                    required(set(args) == {'id', 'pr', 'head', 'base'} and re.fullmatch('[1-9][0-9]{0,17}', args['pr'])
-                             and all(re.fullmatch('[0-9a-f]{40}', args[k]) for k in ('head', 'base')), 'invalid refresh query')
-                    view['refresh_eligible'] = self.ledger.refresh_eligible(c, lid, actor['id'], int(args['pr']), args['head'], args['base'])
-                return view
             if path == "/desk/beat":
                 required(set(args) <= {"lease"}, "unknown beat option")
                 return self.ledger.update(c, actor, now, lid)

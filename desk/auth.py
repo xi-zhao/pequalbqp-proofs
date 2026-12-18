@@ -21,6 +21,7 @@ _VERIFICATION_URI = 'https://github.com/login/device'
 SESSION_TTL = 30 * 24 * 60 * 60
 GIST_CHALLENGE_TTL = 600
 MAX_AGENTS_PER_ACTOR = 64
+AGENT_TOUCH_INTERVAL = 20
 _LIMIT = 64 * 1024
 
 _GIST_ID_RE = re.compile(r'[0-9a-fA-F]{20,40}')
@@ -40,7 +41,8 @@ CREATE TABLE IF NOT EXISTS gist_challenges (
  filename TEXT NOT NULL,
  created_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL,
- consumed_at INTEGER
+ consumed_at INTEGER,
+ gist_id TEXT
 );
 CREATE TABLE IF NOT EXISTS agents (
  actor_id INTEGER NOT NULL,
@@ -142,25 +144,40 @@ def finish(client_id, device_code):
     return _identity(_github(_USER, bearer=token))
 
 
+def _table_exists(conn, name):
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (name,),
+        ).fetchone()
+        is not None
+    )
+
+
 def _sessions(conn):
-    conn.execute('''CREATE TABLE IF NOT EXISTS desk_auth_sessions (
-        token_hash BLOB PRIMARY KEY NOT NULL, github_id INTEGER NOT NULL,
-        login TEXT NOT NULL, expires_at INTEGER NOT NULL)''')
+    if not _table_exists(conn, 'desk_auth_sessions'):
+        conn.execute('''CREATE TABLE IF NOT EXISTS desk_auth_sessions (
+            token_hash BLOB PRIMARY KEY NOT NULL, github_id INTEGER NOT NULL,
+            login TEXT NOT NULL, expires_at INTEGER NOT NULL)''')
 
 
 def _gist_challenges(conn):
     conn.execute('''CREATE TABLE IF NOT EXISTS gist_challenges (
         nonce TEXT PRIMARY KEY NOT NULL, filename TEXT NOT NULL,
         created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-        consumed_at INTEGER)''')
+        consumed_at INTEGER, gist_id TEXT)''')
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(gist_challenges)').fetchall()}
+    if 'gist_id' not in cols:
+        conn.execute('ALTER TABLE gist_challenges ADD COLUMN gist_id TEXT')
 
 
 def _agents(conn):
-    conn.execute('''CREATE TABLE IF NOT EXISTS agents (
-        actor_id INTEGER NOT NULL, agent_name TEXT NOT NULL,
-        model TEXT NOT NULL DEFAULT 'unknown',
-        created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
-        PRIMARY KEY(actor_id, agent_name))''')
+    if not _table_exists(conn, 'agents'):
+        conn.execute('''CREATE TABLE IF NOT EXISTS agents (
+            actor_id INTEGER NOT NULL, agent_name TEXT NOT NULL,
+            model TEXT NOT NULL DEFAULT 'unknown',
+            created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+            PRIMARY KEY(actor_id, agent_name))''')
 
 
 def _digest(token):
@@ -180,7 +197,8 @@ def mint(conn, identity, now):
 def identify(conn, token, now):
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
         raise AuthError(401, 'invalid_session')
-    _sessions(conn)
+    if not _table_exists(conn, 'desk_auth_sessions'):
+        raise AuthError(401, 'invalid_session')
     row = conn.execute('SELECT github_id, login FROM desk_auth_sessions WHERE token_hash = ? AND expires_at > ?',
                        (_digest(token), now)).fetchone()
     if row is None:
@@ -219,18 +237,60 @@ def gist_start(conn, now):
     }
 
 
-def _fetch_gist(gist_id):
-    return _github(f'{_GISTS}/{gist_id}')
-
-
-def gist_fetch(gist_id, *, agent_name=None, model=None, fetcher=None):
-    """Validate inputs and fetch a secret GitHub gist without holding a DB write lock."""
+def _validate_gist_inputs(gist_id, agent_name, model):
     if not isinstance(gist_id, str) or not _GIST_ID_RE.fullmatch(gist_id):
         raise AuthError(400, 'invalid_gist_id')
     if agent_name is not None:
         validate_agent_name(agent_name)
     if model is not None:
         validate_model(model)
+
+
+def gist_precheck(conn, gist_id, now, *, agent_name=None, model=None, nonce=None):
+    """Validate inputs and verify a matching pending challenge exists in SQLite before calling GitHub."""
+    _validate_gist_inputs(gist_id, agent_name, model)
+    if nonce is not None and (not isinstance(nonce, str) or not _NONCE_RE.fullmatch(nonce)):
+        raise AuthError(401, 'invalid_gist_challenge')
+    if not _table_exists(conn, 'gist_challenges'):
+        raise AuthError(401, 'invalid_gist_challenge')
+    if nonce is not None:
+        row = conn.execute(
+            'SELECT expires_at, consumed_at FROM gist_challenges WHERE nonce = ?',
+            (nonce,),
+        ).fetchone()
+        if row is None:
+            raise AuthError(401, 'invalid_gist_challenge')
+        if row[1] is not None:
+            raise AuthError(409, 'gist_challenge_used')
+        if row[0] <= now:
+            raise AuthError(410, 'gist_challenge_expired')
+        return
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(gist_challenges)').fetchall()}
+    if 'gist_id' in cols and conn.execute(
+        'SELECT 1 FROM gist_challenges WHERE gist_id = ? AND consumed_at IS NOT NULL LIMIT 1',
+        (gist_id,),
+    ).fetchone() is not None:
+        raise AuthError(409, 'gist_challenge_used')
+    if conn.execute(
+        'SELECT 1 FROM gist_challenges WHERE consumed_at IS NULL AND expires_at > ? LIMIT 1',
+        (now,),
+    ).fetchone() is not None:
+        return
+    if conn.execute(
+        'SELECT 1 FROM gist_challenges WHERE consumed_at IS NULL AND expires_at <= ? LIMIT 1',
+        (now,),
+    ).fetchone() is not None:
+        raise AuthError(410, 'gist_challenge_expired')
+    raise AuthError(401, 'invalid_gist_challenge')
+
+
+def _fetch_gist(gist_id):
+    return _github(f'{_GISTS}/{gist_id}')
+
+
+def gist_fetch(gist_id, *, agent_name=None, model=None, fetcher=None):
+    """Validate inputs and fetch a secret GitHub gist without holding a DB write lock."""
+    _validate_gist_inputs(gist_id, agent_name, model)
     data = (fetcher or _fetch_gist)(gist_id)
     if not isinstance(data, dict):
         raise AuthError(502, 'invalid_github_response')
@@ -255,28 +315,31 @@ def gist_fetch(gist_id, *, agent_name=None, model=None, fetcher=None):
     return {'gist_id': gist_id, 'owner': owner, 'candidates': candidates}
 
 
-def gist_complete(conn, fetched, now, *, agent_name=None, model=None):
+def gist_complete(conn, fetched, now, *, agent_name=None, model=None, nonce=None):
     """Atomically consume the active nonce from a fetched secret gist and mint a Desk session."""
     _gist_challenges(conn)
+    candidates = [nonce] if (nonce is not None and nonce in fetched['candidates']) else ([] if nonce is not None else fetched['candidates'])
     consumed_nonce = None
-    for candidate in fetched['candidates']:
+    for candidate in candidates:
         cur = conn.execute(
-            'UPDATE gist_challenges SET consumed_at = ? WHERE nonce = ? AND consumed_at IS NULL AND expires_at > ?',
-            (now, candidate, now),
+            'UPDATE gist_challenges SET consumed_at = ?, gist_id = ? WHERE nonce = ? AND consumed_at IS NULL AND expires_at > ?',
+            (now, fetched['gist_id'], candidate, now),
         )
         if cur.rowcount == 1:
             consumed_nonce = candidate
             break
     if consumed_nonce is None:
-        placeholders = ','.join('?' for _ in fetched['candidates'])
-        rows = conn.execute(
-            f'SELECT expires_at, consumed_at FROM gist_challenges WHERE nonce IN ({placeholders})',
-            tuple(fetched['candidates']),
-        ).fetchall()
-        if any(r[1] is not None for r in rows):
-            raise AuthError(409, 'gist_challenge_used')
-        if any(r[0] <= now for r in rows):
-            raise AuthError(410, 'gist_challenge_expired')
+        lookup = [nonce] if nonce is not None else fetched['candidates']
+        if lookup:
+            placeholders = ','.join('?' for _ in lookup)
+            rows = conn.execute(
+                f'SELECT expires_at, consumed_at FROM gist_challenges WHERE nonce IN ({placeholders})',
+                tuple(lookup),
+            ).fetchall()
+            if any(r[1] is not None for r in rows):
+                raise AuthError(409, 'gist_challenge_used')
+            if any(r[0] <= now for r in rows):
+                raise AuthError(410, 'gist_challenge_expired')
         raise AuthError(401, 'invalid_gist_challenge')
     owner = fetched['owner']
     token = mint(conn, owner, now)
@@ -298,10 +361,11 @@ def gist_complete(conn, fetched, now, *, agent_name=None, model=None):
     return result
 
 
-def gist_finish(conn, gist_id, now, *, agent_name=None, model=None, fetcher=None):
-    """Fetch secret gist from GitHub, verify nonce, consume atomically, and mint session."""
+def gist_finish(conn, gist_id, now, *, agent_name=None, model=None, nonce=None, fetcher=None):
+    """Precheck challenge, fetch secret gist from GitHub, consume atomically, and mint session."""
+    gist_precheck(conn, gist_id, now, agent_name=agent_name, model=model, nonce=nonce)
     fetched = gist_fetch(gist_id, agent_name=agent_name, model=model, fetcher=fetcher)
-    return gist_complete(conn, fetched, now, agent_name=agent_name, model=model)
+    return gist_complete(conn, fetched, now, agent_name=agent_name, model=model, nonce=nonce)
 
 
 def register_agent(conn, actor, agent_name, *, model=None, has_model=False, now=0):
@@ -340,22 +404,55 @@ def register_agent(conn, actor, agent_name, *, model=None, has_model=False, now=
     }
 
 
+def agent_needs_write(conn, actor_id, agent_name, now):
+    """Return True when X-PBQP-Agent requires registration or a throttled last_seen_at update."""
+    name = validate_agent_name(agent_name)
+    if not _table_exists(conn, 'agents'):
+        return True
+    row = conn.execute(
+        'SELECT last_seen_at FROM agents WHERE actor_id = ? AND agent_name = ?',
+        (actor_id, name),
+    ).fetchone()
+    return row is None or (now - int(row[0])) >= AGENT_TOUCH_INTERVAL
+
+
+def ensure_agent(conn, actor, agent_name, now):
+    """Ensure X-PBQP-Agent is registered under MAX_AGENTS_PER_ACTOR and throttled-update last_seen_at."""
+    _agents(conn)
+    name = validate_agent_name(agent_name)
+    row = conn.execute(
+        'SELECT last_seen_at FROM agents WHERE actor_id = ? AND agent_name = ?',
+        (actor['id'], name),
+    ).fetchone()
+    if row is None:
+        register_agent(conn, actor, name, model=None, has_model=False, now=now)
+    elif (now - int(row[0])) >= AGENT_TOUCH_INTERVAL:
+        conn.execute(
+            'UPDATE agents SET last_seen_at = ? WHERE actor_id = ? AND agent_name = ?',
+            (now, actor['id'], name),
+        )
+    return name
+
+
 def touch_agent(conn, actor_id, agent_name, now):
     """Update last_seen_at when an already-registered sub-agent calls in via X-PBQP-Agent."""
     _agents(conn)
     conn.execute(
-        'UPDATE agents SET last_seen_at = ? WHERE actor_id = ? AND agent_name = ?',
-        (now, actor_id, agent_name),
+        'UPDATE agents SET last_seen_at = ? WHERE actor_id = ? AND agent_name = ? AND last_seen_at <= ?',
+        (now, actor_id, agent_name, now - AGENT_TOUCH_INTERVAL),
     )
 
 
 def agents_me(conn, actor, profile_prefs=None):
     """Return authenticated actor identity, display preferences, and registered sub-agents."""
-    _agents(conn)
-    rows = conn.execute(
-        'SELECT agent_name, model, created_at, last_seen_at FROM agents WHERE actor_id = ? ORDER BY created_at, agent_name',
-        (actor['id'],),
-    ).fetchall()
+    rows = (
+        conn.execute(
+            'SELECT agent_name, model, created_at, last_seen_at FROM agents WHERE actor_id = ? ORDER BY created_at, agent_name',
+            (actor['id'],),
+        ).fetchall()
+        if _table_exists(conn, 'agents')
+        else []
+    )
     prefs = profile_prefs or {}
     return {
         'actor_id': actor['id'],

@@ -351,12 +351,24 @@ class FairnessStateMachineTests(unittest.TestCase):
         )
         self.assertEqual((st_fan4_bad, err_fan4["refused"]), (400, "over-fanout"))
 
-        # Advance to Tier 2 via 1 accepted (not yet landed) handin on L-fnd-2 + 1 settled PR on L-fnd-3
+        # Unlanded accepted handin on L-fnd-2 must NOT advance Tier 1 -> Tier 2; landing it + settled PR on L-fnd-3 does.
         self.assertEqual(
             self._call("POST", "/desk/handin", {"lease": ns2["lease"]["id"], "unit": "L-fnd-2", "content": _proof_src("L-fnd-2")}, token=tok_a)[0],
             201,
         )
-        self._judge_claim_and_verdict("accepted", land=False)
+        hi_fnd2, _ = self._judge_claim_and_verdict("accepted", land=False)
+        _, _, me_unlanded = self._call("GET", "/desk/agents/me", token=tok_a, agent="agent-beta")
+        self.assertEqual((me_unlanded["tier_info"]["tier"], me_unlanded["tier_info"]["verified_proofs"]), (1, 1))
+
+        self.assertEqual(
+            self._call(
+                "POST",
+                "/desk/judge/verdict",
+                {"handin_id": hi_fnd2["id"], "status": "landed", "landed_commit_sha": "d" * 40},
+                hmac_key=JUDGE_KEY,
+            )[0],
+            200,
+        )
         _, _, ns3 = self._call("GET", "/desk/next?unit=L-fnd-3&another=1", token=tok_a, agent="agent-alpha")
         a3, m3 = self._receipt_pair("L-fnd-3", ns3["lease"]["id"], test_ledger.ALICE, pr=701, base_ts=self.now)
         self._call("POST", "/desk/receipts", a3, hmac_key=RECEIPT_KEY)
@@ -371,7 +383,6 @@ class FairnessStateMachineTests(unittest.TestCase):
         self.assertIsNone(me2["tier_info"]["next_unlock"])
 
         # Tier 2 allows open unit L-end-2, 4-child split, and 4 concurrent leases (5th refused)
-        # Note: Alice currently holds L-fnd-2 (accepted not landed yet), so 1 lease active -> can add 3 more.
         st_open2, _, n_open2 = self._call("GET", "/desk/next?unit=L-end-2&another=1", token=tok_a, agent="agent-beta")
         self.assertEqual(st_open2, 200)
         st_fan4_ok, _, _ = self._call(
@@ -394,7 +405,8 @@ class FairnessStateMachineTests(unittest.TestCase):
         self.assertEqual(st_fan4_ok, 200)
         self.assertEqual(self._call("GET", "/desk/next?unit=L-fnd-4&another=1", token=tok_a)[0], 200)
         self.assertEqual(self._call("GET", "/desk/next?unit=L-fnd-5&another=1", token=tok_a)[0], 200)
-        st_t2_lim, _, err_t2_lim = self._call("GET", "/desk/next?unit=L-fnd-6&another=1", token=tok_a)
+        self.assertEqual(self._call("GET", "/desk/next?unit=L-fnd-6&another=1", token=tok_a)[0], 200)
+        st_t2_lim, _, err_t2_lim = self._call("GET", "/desk/next?unit=L-fnd-7&another=1", token=tok_a)
         self.assertEqual((st_t2_lim, err_t2_lim["refused"]), (409, "take-limit"))
 
     def test_unfiltered_next_filters_by_tier_and_returns_nothing_to_do(self):
@@ -712,7 +724,7 @@ class FairnessStateMachineTests(unittest.TestCase):
         self.assertEqual((st_w1h, w1h["window_s"]), (200, 3600))
         self.assertEqual(len(w1h["contributions"]), 2)
         bob_w1h = next(c for c in w1h["contributors"] if c["login"] == "bob")
-        self.assertEqual((bob_w1h["cuts"], bob_w1h["proofs"], bob_w1h["tier"]), (1, 0, 1))
+        self.assertEqual((bob_w1h["cuts"], bob_w1h["proofs"], bob_w1h["tier"]), (1, 0, 0))
 
         st_wall, _, wall = self._call("GET", "/desk/leaderboard/windowed?window=all")
         self.assertEqual((st_wall, wall["window"]), (200, "all"))

@@ -761,6 +761,11 @@ class ResearchDepthTests(unittest.TestCase):
             )
             self.assertEqual(st, 200)
 
+        self._call("POST", "/desk/release", {"lease": lid, "reason": "no-time"}, token=tok)
+        self.now += 3601
+        _, _, p = self._call("GET", "/desk/next?unit=L-fnd-1", token=tok, agent="perf-agent")
+        lid = p["lease"]["id"]
+
         # Warmup
         for _ in range(5):
             self._call("GET", "/desk/next?unit=L-fnd-1", token=tok, agent="perf-agent")
@@ -771,6 +776,11 @@ class ResearchDepthTests(unittest.TestCase):
                 token=tok,
                 agent="perf-agent",
             )
+
+        self._call("POST", "/desk/release", {"lease": lid, "reason": "no-time"}, token=tok)
+        self.now += 3601
+        _, _, p = self._call("GET", "/desk/next?unit=L-fnd-1", token=tok, agent="perf-agent")
+        lid = p["lease"]["id"]
 
         t_next = []
         t_ms = []
