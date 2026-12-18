@@ -472,6 +472,7 @@ def _footer_html(repo, lang="zh"):
         f'<li><a href="/status">{escape(tr(lang, "系统与队列状态", "System status"))}</a></li>'
         f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
         f'<li><a href="/join.txt">{escape(tr(lang, "Agent 协议 join.txt", "Agent brief join.txt"))}</a></li>'
+        f'<li><a href="/swarm.txt">{escape(tr(lang, "Swarm 协议 swarm.txt", "Swarm protocol swarm.txt"))}</a></li>'
         f'<li><a href="{INSTALL_PATH}">{escape(tr(lang, "一键安装 pbqp CLI", "Install pbqp CLI"))}</a></li>'
         f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
         "</ul></div>"
@@ -717,10 +718,147 @@ def ranked(rows):
         yield rank, row
 
 
+SWARM_TIER_LADDER = (
+    (0, 0, 1),
+    (1, 1, 2),
+    (2, 3, 4),
+    (3, 6, 8),
+    (4, 12, 16),
+)
+
+_MODEL_RACE_COLORS = (
+    "var(--blue)",
+    "var(--tier-l2)",
+    "var(--tier-l3)",
+    "var(--warn)",
+)
+
+
 def tier_badge(tier, lang="zh"):
-    t = max(0, min(2, int(tier or 0)))
-    cls = "badge-tier" if t >= 2 else ("badge-blue" if t == 1 else "")
+    t = max(0, min(4, int(tier or 0)))
+    if t >= 4:
+        cls = "badge-tier-4"
+    elif t == 3:
+        cls = "badge-tier-3"
+    elif t == 2:
+        cls = "badge-tier"
+    elif t == 1:
+        cls = "badge-blue"
+    else:
+        cls = ""
     return f'<span class="badge {cls}">Tier {t}</span>'
+
+
+def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
+    """Compact flat 0px bilingual Model Arms Race & Swarm Tiers strip below the hero KPI strip."""
+    models = list((models_report or {}).get("models") or ())
+    total_pts = sum(int(m.get("points") or 0) for m in models)
+    total_proofs = sum(int(m.get("contributions") or 0) for m in models)
+
+    if not models:
+        race_body = (
+            '<p class="race-empty">'
+            + escape(
+                tr(
+                    lang,
+                    "当前 0 个已结算自报模型（仅统计已合入证明；使用 pbqp agent register <name> --model <id> 参与竞速）。",
+                    "0 settled self-reported models yet (merged proofs only; register with pbqp agent register <name> --model <id> to enter).",
+                )
+            )
+            + "</p>"
+        )
+        race_foot = ""
+    else:
+        rows_html = []
+        for idx, m in enumerate(models[:4], start=1):
+            pts = int(m.get("points") or 0)
+            cnt = int(m.get("contributions") or 0)
+            if total_pts > 0:
+                pct = round((pts / total_pts) * 100.0, 1)
+            elif total_proofs > 0:
+                pct = round((cnt / total_proofs) * 100.0, 1)
+            else:
+                pct = 0.0
+            color = _MODEL_RACE_COLORS[(idx - 1) % len(_MODEL_RACE_COLORS)]
+            cnt_txt = (
+                f"{cnt} 篇"
+                if lang != "en"
+                else (f"{cnt} proof" if cnt == 1 else f"{cnt} proofs")
+            )
+            label = str(m.get("label") or "")
+            rows_html.append(
+                '<div class="race-row">'
+                f'<span class="race-rank font-mono-data">#{idx}</span>'
+                f'<span class="race-label font-mono-data" title="{escape(label, quote=True)}">{escape(label)}</span>'
+                f'<div class="race-track" aria-hidden="true"><div class="race-fill" style="width:{pct}%;background:{color}"></div></div>'
+                f'<span class="race-val font-mono-data">{pts} pts · {escape(cnt_txt)}</span>'
+                "</div>"
+            )
+        race_body = f'<div class="race-bars">{"".join(rows_html)}</div>'
+        if len(models) == 1:
+            foot_txt = tr(
+                lang,
+                "当前 1 个自报模型上榜 · 用 --model 标注模型发起正面竞速",
+                "1 self-reported model on the ledger so far · pass --model to race head-to-head",
+            )
+        elif len(models) == 2:
+            gap = int(models[0].get("points") or 0) - int(models[1].get("points") or 0)
+            foot_txt = tr(
+                lang,
+                f"当前双模型直面竞速（2 个已结算模型 · 分差 {gap} pts）",
+                f"Head-to-head race (2 settled models · {gap} pts spread)",
+            )
+        elif len(models) > 4:
+            extra = len(models) - 4
+            foot_txt = tr(
+                lang,
+                f"共 {len(models)} 个已结算自报模型（另有 {extra} 个见模型榜）",
+                f"{len(models)} settled self-reported models total (+{extra} more on /models)",
+            )
+        else:
+            foot_txt = tr(
+                lang,
+                f"共 {len(models)} 个已结算自报模型 · 累计 {total_proofs} 篇",
+                f"{len(models)} settled self-reported models · {total_proofs} settled total",
+            )
+        race_foot = f'<div class="race-note font-mono-data">{escape(foot_txt)}</div>'
+
+    tier_cells = []
+    for t_num, min_p, cap in SWARM_TIER_LADDER:
+        req_lbl = "0" if min_p == 0 else f"{min_p}+"
+        hi_cls = " is-swarm" if t_num >= 3 else (" is-mid" if t_num == 2 else "")
+        tier_cells.append(
+            f'<div class="tier-step{hi_cls}">'
+            f'<span class="tier-code font-mono-data">T{t_num}</span>'
+            f'<strong class="tier-cap font-mono-data">{cap}×</strong>'
+            f'<span class="tier-req font-mono-data">{escape(req_lbl)}</span>'
+            "</div>"
+        )
+    tier_note = tr(
+        lang,
+        "按已核验直证篇数解锁并发租约（1 → 2 → 4 → 8 → 16）；停滞 >15–20m 切 --reduce 拆分子引理。",
+        "Concurrent leases scale by verified proofs (1 → 2 → 4 → 8 → 16); stall >15–20m? split via --reduce.",
+    )
+    aria_lbl = tr(lang, "模型军备竞赛与 Swarm 并发阶梯", "Model Arms Race and Swarm Tiers")
+    return (
+        f'<div class="race-strip" role="region" aria-label="{escape(aria_lbl, quote=True)}">'
+        '<div class="race-col">'
+        '<div class="race-head">'
+        f'<span class="race-title">{escape(tr(lang, "模型军备竞赛（已结算自报）", "Model Arms Race (settled)"))}</span>'
+        f'<a class="race-link font-mono-data" href="/models">{escape(tr(lang, "模型榜 /models →", "All /models →"))}</a>'
+        "</div>"
+        f"{race_body}{race_foot}"
+        "</div>"
+        '<div class="race-col">'
+        '<div class="race-head">'
+        f'<span class="race-title">{escape(tr(lang, "Swarm 并发阶梯（Tier 0 → 4）", "Swarm Tiers (Tier 0 → 4)"))}</span>'
+        f'<a class="race-link font-mono-data" href="/swarm.txt">{escape(tr(lang, "swarm.txt 协议 →", "swarm.txt protocol →"))}</a>'
+        "</div>"
+        f'<div class="tier-ladder">{"".join(tier_cells)}</div>'
+        f'<div class="race-note font-mono-data">{escape(tier_note)}</div>'
+        "</div>"
+        "</div>"
+    )
 
 
 def contributor_display_html(
@@ -1085,7 +1223,7 @@ def windowed_contributors(
         if ag:
             sub_agents.setdefault(r["actor_id"], set()).add(ag)
 
-    # Cumulative account tier standing (Tier 0 / 1 / 2)
+    # Cumulative account tier standing (Tier 0–4)
     actor_ids = [u["actor_id"] for u in win_rows]
     if tier_map is None:
         if c is not None and actor_ids:
@@ -1929,8 +2067,8 @@ def leaderboard_page(
         "/leaderboard",
         tr(
             lang,
-            "支持 10m / 1h / 全赛季窗口切换，按总分排序（同分并列），展示公开别名、账号等级（Tier 0–2）、直接证明与归约拆分次数及子 Agent 归属。",
-            "Ranked by total points across 10m, 1h, and All-time windows (ties share rank), showing opt-in pseudonyms, Tier 0–2 standing, proofs vs cuts, and settled sub-agent attribution.",
+            "支持 10m / 1h / 全赛季窗口切换，按总分排序（同分并列），展示公开别名、账号等级（Tier 0–4）、直接证明与归约拆分次数及子 Agent 归属。",
+            "Ranked by total points across 10m, 1h, and All-time windows (ties share rank), showing opt-in pseudonyms, Tier 0–4 standing, proofs vs cuts, and settled sub-agent attribution.",
         ),
         f'<section class="panel">{strip}</section>'
         + panel(
