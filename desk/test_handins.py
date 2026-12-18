@@ -367,12 +367,12 @@ class HandinProtocolTests(unittest.TestCase):
             {"claimed": False},
         )
 
-        # Crash reclaim after expiry
+        # Crash reclaim after expiry (increments retry_count=1; lease_s=99999 clamped to 5400s)
         self.now += 60
         _, _, c2 = self._call("POST", "/desk/judge/claim", {"worker_id": "worker-2", "lease_s": 99999}, hmac_key=JUDGE_KEY)
         self.assertTrue(c2["claimed"])
         self.assertEqual(c2["handin"]["id"], hid)
-        self.assertEqual(c2["handin"]["claim_expires_at"], self.now + 3600)
+        self.assertEqual(c2["handin"]["claim_expires_at"], self.now + 5400)
         tok2 = c2["handin"]["claim_token"]
         self.assertNotEqual(tok1, tok2)
 
@@ -387,7 +387,7 @@ class HandinProtocolTests(unittest.TestCase):
             409,
         )
 
-        # Fault 1 -> auto-requeues (retry_count=1)
+        # Fault 1 -> auto-requeues (retry_count=2 after reclaim incremented to 1)
         v_fault1 = _make_verdict(sub["proof_sha256"], sub["statement_sha256"], verdict="fault", fact="oom 1", fix="retry")
         st_f1, _, r_f1 = self._call(
             "POST",
@@ -396,29 +396,18 @@ class HandinProtocolTests(unittest.TestCase):
             hmac_key=JUDGE_KEY,
         )
         self.assertEqual(st_f1, 200)
-        self.assertEqual((r_f1["status"], r_f1["retry_count"], r_f1["requeued"]), ("queued", 1, True))
+        self.assertEqual((r_f1["status"], r_f1["retry_count"], r_f1["requeued"]), ("queued", 2, True))
 
-        # Fault 2 -> auto-requeues (retry_count=2)
+        # Fault 2 -> terminal fault (retry_count=2, requeued=False)
         _, _, c3 = self._call("POST", "/desk/judge/claim", {"worker_id": "worker-3"}, hmac_key=JUDGE_KEY)
-        v_fault2 = _make_verdict(sub["proof_sha256"], sub["statement_sha256"], verdict="fault", fact="oom 2", fix="retry")
+        v_fault2 = _make_verdict(sub["proof_sha256"], sub["statement_sha256"], verdict="fault", fact="oom 2", fix="inspect")
         st_f2, _, r_f2 = self._call(
             "POST",
             "/desk/judge/verdict",
             {"handin_id": hid, "claim_token": c3["handin"]["claim_token"], "status": "fault", "verdict": v_fault2},
             hmac_key=JUDGE_KEY,
         )
-        self.assertEqual((st_f2, r_f2["status"], r_f2["retry_count"], r_f2["requeued"]), (200, "queued", 2, True))
-
-        # Fault 3 -> terminal fault (retry_count=2, requeued=False)
-        _, _, c4 = self._call("POST", "/desk/judge/claim", {"worker_id": "worker-4"}, hmac_key=JUDGE_KEY)
-        v_fault3 = _make_verdict(sub["proof_sha256"], sub["statement_sha256"], verdict="fault", fact="oom 3", fix="inspect")
-        st_f3, _, r_f3 = self._call(
-            "POST",
-            "/desk/judge/verdict",
-            {"handin_id": hid, "claim_token": c4["handin"]["claim_token"], "status": "fault", "verdict": v_fault3},
-            hmac_key=JUDGE_KEY,
-        )
-        self.assertEqual((st_f3, r_f3["status"], r_f3["retry_count"], r_f3["requeued"]), (200, "fault", 2, False))
+        self.assertEqual((st_f2, r_f2["status"], r_f2["retry_count"], r_f2["requeued"]), (200, "fault", 2, False))
 
         # Terminal fault cannot transition to accepted, and conflicting fault digest returns 409
         self.assertEqual(
@@ -446,7 +435,7 @@ class HandinProtocolTests(unittest.TestCase):
             self._call(
                 "POST",
                 "/desk/judge/verdict",
-                {"handin_id": hid, "status": "fault", "verdict": v_fault3},
+                {"handin_id": hid, "status": "fault", "verdict": v_fault2},
                 hmac_key=JUDGE_KEY,
             )[0],
             200,

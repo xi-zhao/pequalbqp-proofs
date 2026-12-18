@@ -202,28 +202,49 @@ def _compute_verdict_fingerprint(
     ).hexdigest()
 
 
-def _fallback_fault_verdict(kind: str, proof_sha256: str, statement_sha256: str, fact: str) -> dict:
+def _build_verdict_doc(
+    *,
+    verdict: str,
+    kind: str,
+    proof_sha256: str,
+    statement_sha256: str,
+    reason_code: str | None,
+    fact: str,
+    fix: str,
+) -> dict:
     return {
         "schema": "pbqp-verdict/1",
-        "verdict": "fault",
+        "verdict": verdict,
         "kind": kind,
         "proof_sha256": proof_sha256,
         "statement_sha256": statement_sha256,
         "fingerprint": _compute_verdict_fingerprint(
-            verdict="fault",
+            verdict=verdict,
             kind=kind,
             proof_sha256=proof_sha256,
             statement_sha256=statement_sha256,
-            reason_code=None,
+            reason_code=reason_code,
             manifest=None,
             children=[],
         ),
-        "reason_code": None,
+        "reason_code": reason_code,
         "manifest": None,
         "children": [],
         "fact": fact[:1000],
-        "fix": "Inspect checker container/runtime logs and retry.",
+        "fix": fix,
     }
+
+
+def _fallback_fault_verdict(kind: str, proof_sha256: str, statement_sha256: str, fact: str) -> dict:
+    return _build_verdict_doc(
+        verdict="fault",
+        kind=kind,
+        proof_sha256=proof_sha256,
+        statement_sha256=statement_sha256,
+        reason_code=None,
+        fact=fact,
+        fix="Inspect checker container/runtime logs and retry.",
+    )
 
 
 def _parse_verdict_stdout(stdout_text: str) -> dict | None:
@@ -245,6 +266,9 @@ def _parse_verdict_stdout(stdout_text: str) -> dict | None:
 
 
 def cmd_claim(args: argparse.Namespace) -> int:
+    lease_s = int(args.lease_s)
+    if lease_s <= 0:
+        raise WorkerError("lease_s must be positive")
     judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
     desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
     worker_id = args.worker_id or (
@@ -254,7 +278,7 @@ def cmd_claim(args: argparse.Namespace) -> int:
         desk_url,
         "/judge/claim",
         judge_key,
-        {"worker_id": worker_id, "lease_s": int(args.lease_s)},
+        {"worker_id": worker_id, "lease_s": lease_s},
     )
     if not res.get("claimed"):
         _write_github_output(args.github_output, {"claimed": "false"})
@@ -518,7 +542,32 @@ def cmd_land(args: argparse.Namespace) -> int:
             raw_b64 = existing.get("content", "")
             existing_bytes = base64.b64decode("".join(raw_b64.splitlines()), validate=True)
             if hashlib.sha256(existing_bytes).hexdigest() != proof_sha:
+                desk_res = None
+                if not args.no_report_desk:
+                    judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
+                    desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+                    kind = handin.get("kind") or verdict.get("kind") or "check"
+                    stmt_sha = handin.get("statement_sha256") or verdict.get("statement_sha256") or ""
+                    conflict_verdict = _build_verdict_doc(
+                        verdict="rejected",
+                        kind=kind,
+                        proof_sha256=proof_sha,
+                        statement_sha256=stmt_sha,
+                        reason_code="path_already_exists",
+                        fact=f"Proof path {path} already exists on {branch} with different bytes (superseded before landing).",
+                        fix="Verify whether the unit is still open or submit against an unclaimed reduction slot.",
+                    )
+                    rej_payload: dict[str, object] = {
+                        "handin_id": hid,
+                        "status": "rejected",
+                        "verdict": conflict_verdict,
+                    }
+                    if handin.get("claim_token"):
+                        rej_payload["claim_token"] = handin["claim_token"]
+                    desk_res = signed_desk_post(desk_url, "/judge/verdict", judge_key, rej_payload)
                 out = {"landed": False, "reason": "path_already_exists", "handin_id": hid, "path": path}
+                if desk_res is not None:
+                    out["desk"] = desk_res
                 _write_github_output(args.github_output, {"landed": "false", "commit_sha": ""})
                 print(json.dumps(out, sort_keys=True))
                 return 0
@@ -550,16 +599,19 @@ def cmd_land(args: argparse.Namespace) -> int:
     if not args.no_report_desk:
         judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
         desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+        land_payload: dict[str, object] = {
+            "handin_id": hid,
+            "status": "landed",
+            "landed_commit_sha": commit_sha,
+            "landed_at": landed_at,
+        }
+        if handin.get("claim_token"):
+            land_payload["claim_token"] = handin["claim_token"]
         desk_res = signed_desk_post(
             desk_url,
             "/judge/verdict",
             judge_key,
-            {
-                "handin_id": hid,
-                "status": "landed",
-                "landed_commit_sha": commit_sha,
-                "landed_at": landed_at,
-            },
+            land_payload,
         )
 
     _write_github_output(args.github_output, {"landed": "true", "commit_sha": commit_sha})
@@ -587,7 +639,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_claim = sub.add_parser("claim", help="Claim at most one queued hand-in from Desk")
     p_claim.add_argument("--desk-url", default="")
     p_claim.add_argument("--worker-id", default="")
-    p_claim.add_argument("--lease-s", type=int, default=900)
+    p_claim.add_argument("--lease-s", type=int, default=4200)
     p_claim.add_argument("--out-dir", required=True)
     p_claim.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
 
