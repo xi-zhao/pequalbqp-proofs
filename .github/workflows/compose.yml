@@ -1,7 +1,7 @@
 name: Compose merged proofs
 on:
   workflow_run:
-    workflows: ['Proof verification']
+    workflows: ['Proof verification', 'Judge direct hand-ins']
     types: [completed]
   schedule:
     - cron: '17 */3 * * *'

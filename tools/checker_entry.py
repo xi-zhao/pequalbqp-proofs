@@ -347,6 +347,90 @@ def _run_bounded(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout_s: f
         return -1, out_b.decode("utf-8", errors="replace"), err_b.decode("utf-8", errors="replace"), True
 
 
+_LAKE_BOILERPLATE_RE = re.compile(
+    r"^(?:"
+    r"Some required targets logged failures:\s*$"
+    r"|-\s+(?:PEqualBQP|CheckerSuite)(?:\.[A-Za-z0-9_]+)*\s*$"
+    r"|error:\s*build failed\s*$"
+    r"|error:\s*Lean exited with code \d+\s*$"
+    r"|(?:[✔✖⚠ℹ]\s+|info:\s+)?\[\d+/\d+\]\s+(?:Built|Building|Replayed|Running)\b.*"
+    r")$",
+    re.I,
+)
+_LEAN_LOC_RE = re.compile(r"\S+\.lean:\d+:\d+:")
+_LEAN_WARNING_RE = re.compile(r"^(?:warning:|info:|trace:|\S+\.lean:\d+:\d+:\s*(?:warning|info):)", re.I)
+_LEAN_ERROR_HEADER_RE = re.compile(
+    r"^(?:error:\s+\S+\.lean:\d+:\d+:|\S+\.lean:\d+:\d+:\s*error:|error:\s+)",
+    re.I,
+)
+_DIAG_BOUNDARY_RE = re.compile(
+    r"^(?:error:|warning:|info:|trace:|\S+\.lean:\d+:\d+:)",
+    re.I,
+)
+
+
+def _extract_compile_diagnostics(detail_lines: list[str], *, max_chars: int = 800) -> str:
+    """Extract meaningful Lean compiler error lines, stripping Lake summary boilerplate."""
+    cleaned: list[str] = []
+    for raw in detail_lines:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if _LAKE_BOILERPLATE_RE.match(stripped):
+            continue
+        cleaned.append(stripped)
+
+    if not cleaned:
+        cleaned = [line.strip() for line in detail_lines if line.strip()]
+    if not cleaned:
+        return ""
+
+    # Group Lean error headers with their indented/follow-up diagnostic context lines
+    # (e.g., expected/actual types under "type mismatch").
+    loc_error_blocks: list[list[str]] = []
+    generic_error_blocks: list[list[str]] = []
+    current_block: list[str] | None = None
+    current_has_loc = False
+
+    def _flush() -> None:
+        nonlocal current_block, current_has_loc
+        if current_block:
+            if current_has_loc:
+                loc_error_blocks.append(current_block)
+            else:
+                generic_error_blocks.append(current_block)
+        current_block = None
+        current_has_loc = False
+
+    for line in cleaned:
+        if _LEAN_ERROR_HEADER_RE.match(line) and not _LEAN_WARNING_RE.match(line):
+            _flush()
+            current_block = [line]
+            current_has_loc = bool(_LEAN_LOC_RE.search(line))
+        elif _DIAG_BOUNDARY_RE.match(line):
+            _flush()
+        elif current_block is not None:
+            current_block.append(line)
+    _flush()
+
+    selected: list[str] = []
+    if loc_error_blocks or generic_error_blocks:
+        for block in loc_error_blocks + generic_error_blocks:
+            selected.extend(block)
+    else:
+        loc_lines = [l for l in cleaned if _LEAN_LOC_RE.search(l) and not _LEAN_WARNING_RE.match(l)]
+        if loc_lines:
+            selected = loc_lines
+        else:
+            non_warn = [l for l in cleaned if not _LEAN_WARNING_RE.match(l)]
+            selected = non_warn if non_warn else cleaned
+
+    joined = " | ".join(selected)
+    if len(joined) > max_chars:
+        joined = joined[: max_chars - 3] + "..."
+    return joined
+
+
 def _parse_check_lean_output(kind: str, rc: int, stdout_text: str, stderr_text: str) -> tuple[str, str | None, dict | None, list[str], str, str]:
     out_lines = [line.rstrip("\r") for line in stdout_text.splitlines() if line]
     err_lines = [line.rstrip("\r") for line in stderr_text.splitlines() if line]
@@ -466,11 +550,16 @@ def _parse_check_lean_output(kind: str, rc: int, stdout_text: str, stderr_text: 
             canon = map_rejection_class(raw_cls)
             detail_lines = [l for l in out_lines if l != line and not l.startswith("MANIFEST ")]
             fact = msg.strip() or f"Rejected with class {raw_cls}."
-            if raw_cls == "does-not-compile" and detail_lines:
-                tail_err = " | ".join(detail_lines[-3:])
-                if len(tail_err) > 400:
-                    tail_err = tail_err[:397] + "..."
-                fact = f"{fact} ({tail_err})"
+            if raw_cls == "does-not-compile":
+                diag_source = detail_lines
+                if not diag_source:
+                    diag_source = [
+                        l for l in err_lines
+                        if l != line and not l.startswith("checker stage:")
+                    ]
+                tail_err = _extract_compile_diagnostics(diag_source, max_chars=800)
+                if tail_err:
+                    fact = f"{fact} ({tail_err})"
             return (
                 "rejected",
                 canon,

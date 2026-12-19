@@ -33,6 +33,8 @@ GITHUB_API_ORIGIN = "https://api.github.com"
 USER_AGENT = "PEqualBQP-JudgeWorker/1"
 MAX_RESP_BYTES = 2 * 1024 * 1024
 RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+LAND_CALLBACK_RETRIES = 6
+LAND_CALLBACK_BACKOFFS = (1.0, 2.0, 4.0, 8.0, 12.0)
 
 HANDIN_ID_RE = re.compile(r"[a-z0-9_-]{8,64}")
 PROOF_PATH_RE = re.compile(
@@ -110,6 +112,7 @@ def signed_desk_post(
     timeout_s: float = 15.0,
     retries: int = 3,
     backoff_s: float = 0.5,
+    backoff_schedule: tuple[float, ...] | None = None,
 ) -> dict:
     if not judge_key or len(judge_key.encode("utf-8")) < 32:
         raise WorkerError("PBQP_JUDGE_KEY is missing or shorter than 32 bytes")
@@ -147,14 +150,37 @@ def signed_desk_post(
         except HTTPError as exc:
             last_err = exc
             err_body = exc.read(4096).decode("utf-8", errors="replace")
-            if exc.code not in RETRYABLE_HTTP_CODES or attempt + 1 >= retries:
+            is_retryable = exc.code in RETRYABLE_HTTP_CODES or 500 <= exc.code < 600
+            if not is_retryable or attempt + 1 >= retries:
                 raise WorkerError(f"Desk {endpoint} failed with HTTP {exc.code}: {err_body}") from exc
         except (OSError, URLError, http.client.HTTPException, ValueError) as exc:
             last_err = exc
             if attempt + 1 >= retries:
                 raise WorkerError(f"Desk {endpoint} request failed: {type(exc).__name__}: {exc}") from exc
-        time.sleep(backoff_s * (2 ** attempt))
+        if backoff_schedule is not None and len(backoff_schedule) > 0:
+            delay = float(backoff_schedule[min(attempt, len(backoff_schedule) - 1)])
+        else:
+            delay = backoff_s * (2 ** attempt)
+        time.sleep(delay)
     raise WorkerError(f"Desk {endpoint} failed: {last_err}")
+
+
+def _post_desk_verdict(
+    desk_url: str,
+    judge_key: str,
+    payload: dict,
+    *,
+    retries: int = LAND_CALLBACK_RETRIES,
+    backoff_schedule: tuple[float, ...] = LAND_CALLBACK_BACKOFFS,
+) -> dict:
+    return signed_desk_post(
+        desk_url,
+        "/judge/verdict",
+        judge_key,
+        payload,
+        retries=retries,
+        backoff_schedule=backoff_schedule,
+    )
 
 
 def _write_github_output(path_str: str | None, fields: dict[str, object]) -> None:
@@ -494,7 +520,15 @@ def _github_api_call(token: str, path: str, *, method: str = "GET", body: dict |
         raise WorkerError(f"GitHub API {method} {path} failed: {exc}") from exc
     if len(raw) > MAX_RESP_BYTES:
         raise WorkerError(f"GitHub API response exceeded limit for {path}")
-    parsed = json.loads(raw.decode("utf-8")) if raw.strip() else None
+    if not raw.strip():
+        parsed = None
+    else:
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            if 200 <= status < 300:
+                raise WorkerError(f"GitHub API {method} {path} returned invalid JSON") from None
+            parsed = {"message": raw.decode("utf-8", errors="replace").strip()[:200]}
     return status, parsed
 
 
@@ -504,6 +538,66 @@ def _extract_gh_error(resp: object) -> str:
         if msg:
             return f" ({msg[:160]})"
     return ""
+
+
+def _is_transient_gh_status(status: int | None) -> bool:
+    return status is not None and (status in RETRYABLE_HTTP_CODES or 500 <= status < 600)
+
+
+def _reconcile_landed_proof(
+    token: str,
+    repo: str,
+    branch: str,
+    path: str,
+    proof_sha: str,
+    *,
+    retries: int = 2,
+) -> tuple[str, str] | None:
+    """Check whether a proof already landed on branch after a transient PATCH/PUT error."""
+    contents_path = f"repos/{repo}/contents/{quote(path, safe='/')}"
+    quoted_branch = quote(branch, safe="")
+    for attempt in range(max(1, retries)):
+        try:
+            g_status, existing = _github_api_call(token, f"{contents_path}?ref={quoted_branch}")
+        except (WorkerError, OSError, URLError, http.client.HTTPException):
+            if attempt + 1 < retries:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return None
+        if g_status == 404:
+            return None
+        if _is_transient_gh_status(g_status):
+            if attempt + 1 < retries:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return None
+        if g_status == 200 and isinstance(existing, dict):
+            raw_b64 = existing.get("content", "")
+            existing_bytes = base64.b64decode("".join(raw_b64.splitlines()), validate=True)
+            if hashlib.sha256(existing_bytes).hexdigest() != proof_sha:
+                return "", "path_already_exists"
+            for c_attempt in range(max(1, retries)):
+                try:
+                    c_status, commits = _github_api_call(
+                        token,
+                        f"repos/{repo}/commits?path={quote(path, safe='')}&sha={quoted_branch}&per_page=1",
+                    )
+                except (WorkerError, OSError, URLError, http.client.HTTPException):
+                    if c_attempt + 1 < retries:
+                        time.sleep(0.5 * (c_attempt + 1))
+                        continue
+                    raise
+                if c_status == 200 and isinstance(commits, list) and commits:
+                    actual_sha = str(commits[0].get("sha", ""))
+                    if SHA40_RE.fullmatch(actual_sha):
+                        return actual_sha, "idempotent_existing"
+                if _is_transient_gh_status(c_status) and c_attempt + 1 < retries:
+                    time.sleep(0.5 * (c_attempt + 1))
+                    continue
+                break
+            raise WorkerError("unable to locate commit SHA for already-landed proof bytes")
+        raise WorkerError(f"GitHub Contents API GET returned HTTP {g_status}{_extract_gh_error(existing)}")
+    return None
 
 
 def _land_via_attested_ff(
@@ -605,14 +699,35 @@ def _land_via_attested_ff(
         if st_status not in (200, 201):
             raise WorkerError(f"GitHub Commit Status POST returned HTTP {st_status}{_extract_gh_error(st_resp)}")
 
-        p_status, p_resp = _github_api_call(
-            token,
-            patch_ref_path,
-            method="PATCH",
-            body={"sha": commit_sha, "force": False},
-        )
-        if p_status == 200:
+        patch_err: Exception | None = None
+        p_status: int | None = None
+        p_resp: object = None
+        try:
+            p_status, p_resp = _github_api_call(
+                token,
+                patch_ref_path,
+                method="PATCH",
+                body={"sha": commit_sha, "force": False},
+            )
+        except (WorkerError, OSError, URLError, http.client.HTTPException) as exc:
+            patch_err = exc
+
+        if patch_err is None and p_status == 200:
             return commit_sha, "attested_ff"
+
+        if patch_err is not None or _is_transient_gh_status(p_status):
+            reconciled = _reconcile_landed_proof(token, repo, branch, path, proof_sha)
+            if reconciled is not None:
+                return reconciled
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            if patch_err is not None:
+                if isinstance(patch_err, WorkerError):
+                    raise patch_err
+                raise WorkerError(f"GitHub Git Ref PATCH failed: {patch_err}") from patch_err
+            raise WorkerError(f"GitHub Git Ref PATCH returned HTTP {p_status}{_extract_gh_error(p_resp)}")
+
         if p_status in (409, 422) and attempt < 2:
             time.sleep(0.5 * (attempt + 1))
             continue
@@ -683,7 +798,7 @@ def cmd_land(args: argparse.Namespace) -> int:
                 }
                 if handin.get("claim_token"):
                     rej_payload["claim_token"] = handin["claim_token"]
-                desk_res_inner = signed_desk_post(desk_url_inner, "/judge/verdict", judge_key_inner, rej_payload)
+                desk_res_inner = _post_desk_verdict(desk_url_inner, judge_key_inner, rej_payload)
             out = {"landed": False, "reason": "path_already_exists", "handin_id": hid, "path": path}
             if desk_res_inner is not None:
                 out["desk"] = desk_res_inner
@@ -728,11 +843,30 @@ def cmd_land(args: argparse.Namespace) -> int:
                     "content": base64.b64encode(proof_bytes).decode("ascii"),
                     "branch": branch,
                 }
-                put_status, put_resp = _github_api_call(token, contents_path, method="PUT", body=put_body)
-                if put_status not in (200, 201) or not isinstance(put_resp, dict):
+                put_err: Exception | None = None
+                put_status: int | None = None
+                put_resp: object = None
+                try:
+                    put_status, put_resp = _github_api_call(token, contents_path, method="PUT", body=put_body)
+                except (WorkerError, OSError, URLError, http.client.HTTPException) as exc:
+                    put_err = exc
+                if put_err is not None or _is_transient_gh_status(put_status):
+                    reconciled = _reconcile_landed_proof(token, repo, branch, path, proof_sha)
+                    if reconciled is not None:
+                        commit_sha, mode = reconciled
+                        if mode == "path_already_exists":
+                            return _handle_conflict()
+                    else:
+                        if put_err is not None:
+                            if isinstance(put_err, WorkerError):
+                                raise put_err
+                            raise WorkerError(f"GitHub Contents API PUT failed: {put_err}") from put_err
+                        raise WorkerError(f"GitHub Contents API PUT returned HTTP {put_status}{_extract_gh_error(put_resp)}")
+                elif put_status not in (200, 201) or not isinstance(put_resp, dict):
                     raise WorkerError(f"GitHub Contents API PUT returned HTTP {put_status}{_extract_gh_error(put_resp)}")
-                commit_sha = (put_resp.get("commit") or {}).get("sha", "")
-                mode = "contents_api"
+                else:
+                    commit_sha = (put_resp.get("commit") or {}).get("sha", "")
+                    mode = "contents_api"
         else:
             raise WorkerError(f"GitHub Contents API GET returned HTTP {get_status}{_extract_gh_error(existing)}")
 
@@ -751,12 +885,7 @@ def cmd_land(args: argparse.Namespace) -> int:
         }
         if handin.get("claim_token"):
             land_payload["claim_token"] = handin["claim_token"]
-        desk_res = signed_desk_post(
-            desk_url,
-            "/judge/verdict",
-            judge_key,
-            land_payload,
-        )
+        desk_res = _post_desk_verdict(desk_url, judge_key, land_payload)
 
     _write_github_output(args.github_output, {"landed": "true", "commit_sha": commit_sha})
     print(

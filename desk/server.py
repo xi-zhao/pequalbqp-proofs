@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
-from . import attribution, auth, cli_dist, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
+from . import attribution, auth, cli_dist, dispatcher, fairness, fleet, forecasts, handins, milestones, papercuts, public, reports, witnesses
 from .ledger import DeskError, Ledger, PREFIX, required
 from . import frozen
 
@@ -147,6 +147,7 @@ class Application:
         judge_key=None,
         open_intake=True,
         gist_fetcher=None,
+        dispatcher=None,
     ):
         if not client_id or len(key) < 32:
             raise ValueError(
@@ -173,6 +174,7 @@ class Application:
         self.judge_key = judge_key
         self.open_intake = bool(open_intake)
         self.gist_fetcher = gist_fetcher
+        self.dispatcher = dispatcher
         self._ip_lock = threading.Lock()
         self._ip_hits = OrderedDict()
 
@@ -460,6 +462,8 @@ class Application:
                     result.update(forecasts.record(c, actor, now, forecast_val))
                 if created:
                     env["_pbqp_status"] = 201
+                    if self.dispatcher is not None:
+                        self.dispatcher.notify()
                 return result
             if path == "/desk/next":
                 required(
@@ -694,22 +698,27 @@ def configured():
     judge_key = raw_judge.encode("utf-8") if raw_judge else None
     open_intake = os.environ.get("PBQP_OPEN_INTAKE", "1").strip() == "1"
     fairness_policy = os.environ.get("PBQP_FAIRNESS_POLICY", "1").strip() == "1"
+    ledger = Ledger(
+        db,
+        catalog["units"],
+        repo,
+        landed,
+        base_branch=os.environ.get("PBQP_DESK_BASE_BRANCH", "main"),
+        environment=frozen.environment(ROOT, rev),
+        fairness_policy=fairness_policy,
+    )
+    judge_dispatcher = dispatcher.from_env(ledger.repo, ledger.base_branch)
+    if judge_dispatcher is not None:
+        judge_dispatcher.start_nudger(dispatcher.make_pending_checker(ledger))
     return Application(
         # The advertised PR target is metadata. Actions verifies the repository's default branch.
-        Ledger(
-            db,
-            catalog["units"],
-            repo,
-            landed,
-            base_branch=os.environ.get("PBQP_DESK_BASE_BRANCH", "main"),
-            environment=frozen.environment(ROOT, rev),
-            fairness_policy=fairness_policy,
-        ),
+        ledger,
         os.environ["PBQP_GITHUB_CLIENT_ID"],
         os.environ["PBQP_DESK_RECEIPT_KEY"].encode(),
         fleet_key=fleet_key,
         judge_key=judge_key,
         open_intake=open_intake,
+        dispatcher=judge_dispatcher,
     )
 
 
