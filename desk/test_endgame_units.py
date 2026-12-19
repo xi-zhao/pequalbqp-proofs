@@ -66,7 +66,7 @@ class EndgameUnitsTest(unittest.TestCase):
             self.assertEqual(ref["lease"]["unit_id"], "L-end-8")
 
             join = join_text(ledger)
-            self.assertIn("L-end-1..9", join)
+            self.assertIn("L-end-1..12", join)
             self.assertIn("BQP ⊆ P", join)
 
 

@@ -16,14 +16,17 @@ from ..core import (
     Refusal,
     active_model_name,
     clean_line,
+    file_lock,
     format_outside_field,
     frame_outside,
+    lease_path,
     list_leases,
     load_check,
     load_lease,
     load_origin_state,
     load_settings,
     load_token,
+    origin_state_path,
     remove_lease,
     resolve_lease_id,
     save_lease,
@@ -32,7 +35,7 @@ from ..core import (
 )
 
 _HEX_64 = re.compile(r"[0-9a-f]{64}")
-_TERMINAL_HANDIN_STATUSES = frozenset({"accepted", "rejected", "fault", "landed"})
+_TERMINAL_HANDIN_STATUSES = frozenset({"rejected", "fault", "landed"})
 
 
 def _fetch_account_me(client: DeskClient) -> dict | None:
@@ -46,11 +49,26 @@ def _fetch_account_me(client: DeskClient) -> dict | None:
         raise
 
 
-def _record_last_handin(origin: str, handin_id: str, status: str | None) -> None:
-    st = load_origin_state(origin)
-    st["last_handin_id"] = handin_id
-    st["last_handin_status"] = status
-    save_origin_state(origin, st)
+def _record_last_handin(
+    origin: str,
+    handin_id: str,
+    status: str | None,
+    *,
+    agent_name: str | None = None,
+) -> None:
+    with file_lock(origin_state_path(origin)):
+        st = load_origin_state(origin)
+        if agent_name:
+            last_handins = dict(st.get("last_handins") or {})
+            last_handins[agent_name] = {"id": handin_id, "status": status}
+            st["last_handins"] = last_handins
+            if not st.get("agent_name") or st.get("agent_name") == agent_name:
+                st["last_handin_id"] = handin_id
+                st["last_handin_status"] = status
+        else:
+            st["last_handin_id"] = handin_id
+            st["last_handin_status"] = status
+        save_origin_state(origin, st)
 
 
 def _parse_forecast_value(raw: str, *, bare_one_is_probability: bool = True) -> tuple[dict, int]:
@@ -336,7 +354,7 @@ def run_next_or_take(verb: str, args, client: DeskClient) -> tuple[str, dict, st
         query["mode"] = args.mode
     if getattr(args, "another", False):
         query["another"] = "1"
-    model = active_model_name(client.origin, getattr(args, "model", None))
+    model = active_model_name(client.origin, getattr(args, "model", None), agent_name=client.agent_name)
     if model:
         query["model"] = model
 
@@ -354,33 +372,36 @@ def run_next_or_take(verb: str, args, client: DeskClient) -> tuple[str, dict, st
         raise Refusal("nothing-to-do", fact=fact, details=res)
 
     uid = gap["id"]
-    save_lease(
-        client.origin,
-        uid,
-        {
-            "id": lease["id"],
-            "unit_id": uid,
-            "mode": getattr(args, "mode", None) or ("refute" if gap.get("kind") == "refute" else "check"),
-            "statement": gap["statement"],
-            "statement_sha256": hashlib.sha256(gap["statement"].encode("utf-8")).hexdigest(),
-            "imports": list(gap.get("imports") or ["PEqualBQP.Defs"]),
-            "kind": gap.get("kind"),
-            "price": lease.get("price"),
-            "issued_at": lease.get("issued_at"),
-            "expires_at": lease.get("expires_at"),
-        },
-    )
+    with file_lock(lease_path(client.origin, uid)):
+        save_lease(
+            client.origin,
+            uid,
+            {
+                "id": lease["id"],
+                "unit_id": uid,
+                "mode": getattr(args, "mode", None) or ("refute" if gap.get("kind") == "refute" else "check"),
+                "statement": gap["statement"],
+                "statement_sha256": hashlib.sha256(gap["statement"].encode("utf-8")).hexdigest(),
+                "imports": list(gap.get("imports") or ["PEqualBQP.Defs"]),
+                "kind": gap.get("kind"),
+                "price": lease.get("price"),
+                "issued_at": lease.get("issued_at"),
+                "expires_at": lease.get("expires_at"),
+            },
+        )
     return verb, res, _format_assignment_human(verb, res)
 
 
 def run_renew(args, client: DeskClient) -> tuple[str, dict, str]:
     lid, uid = resolve_lease_id(client.origin, args.target)
     res = client.request_json("/desk/beat", body={"lease": lid}, auth=True)
-    if uid or res.get("unit_id"):
-        target_uid = uid or res["unit_id"]
-        saved = load_lease(client.origin, target_uid) or {}
-        saved.update({"id": lid, "unit_id": target_uid, "expires_at": res.get("expires_at")})
-        save_lease(client.origin, target_uid, saved)
+    target_uid = uid or res.get("unit_id")
+    if target_uid:
+        with file_lock(lease_path(client.origin, target_uid)):
+            saved = load_lease(client.origin, target_uid)
+            if saved is not None and saved.get("id") == lid:
+                saved["expires_at"] = res.get("expires_at")
+                save_lease(client.origin, target_uid, saved)
     return "renew", res, f"Renewed lease {lid} ({res.get('unit_id')}): expires_at={res.get('expires_at')}"
 
 
@@ -440,14 +461,14 @@ def run_submit(args, client: DeskClient) -> tuple[str, dict, str]:
         "content": lean_src,
     }
     if split_obj is not None:
-        payload["split_json"] = split_obj
+        payload["split_json"] = {k: v for k, v in split_obj.items() if k != "lean"}
     if args.forecast is not None:
-        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=False)
+        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=True)
         payload["forecast"] = pct
 
     res = client.request_json("/desk/handin", body=payload, auth=True)
     if res.get("id"):
-        _record_last_handin(client.origin, res["id"], res.get("status"))
+        _record_last_handin(client.origin, res["id"], res.get("status"), agent_name=client.agent_name)
     qpos = res.get("queue_position")
     q_txt = f" queue_position={qpos}" if qpos is not None else ""
     human = (
@@ -465,8 +486,16 @@ def _resolve_wait_target(args, client: DeskClient) -> str | None:
     if args.work:
         return None
     st = load_origin_state(client.origin)
-    saved_id = st.get("last_handin_id")
-    saved_status = st.get("last_handin_status")
+    agent_name = client.agent_name
+    saved_id = None
+    saved_status = None
+    last_handins = st.get("last_handins")
+    if agent_name and isinstance(last_handins, dict) and isinstance(last_handins.get(agent_name), dict):
+        saved_id = last_handins[agent_name].get("id")
+        saved_status = last_handins[agent_name].get("status")
+    elif agent_name is None or not st.get("agent_name") or st.get("agent_name") == agent_name:
+        saved_id = st.get("last_handin_id")
+        saved_status = st.get("last_handin_status")
     if isinstance(saved_id, str) and saved_id and saved_status not in _TERMINAL_HANDIN_STATUSES:
         return saved_id
     if isinstance(saved_id, str) and saved_id:
@@ -481,7 +510,13 @@ def _resolve_wait_target(args, client: DeskClient) -> str | None:
 
 
 def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: bool) -> dict | None:
-    bundle = client.request_json("/desk/handins", query={"limit": "200"}, auth=False)
+    try:
+        bundle = client.request_json("/desk/handins", query={"id": handin_id}, auth=False)
+    except Refusal as exc:
+        if exc.code == "bad-request" and exc.details.get("http_status") == 400:
+            bundle = client.request_json("/desk/handins", query={"limit": "200"}, auth=False)
+        else:
+            raise
     found = None
     for bucket in ("active", "recent"):
         for item in bundle.get(bucket, []):
@@ -492,16 +527,39 @@ def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: boo
             break
     if found is None:
         if clear_missing_saved:
-            st = load_origin_state(client.origin)
-            if st.get("last_handin_id") == handin_id:
-                st.pop("last_handin_id", None)
-                st.pop("last_handin_status", None)
-                save_origin_state(client.origin, st)
+            with file_lock(origin_state_path(client.origin)):
+                st = load_origin_state(client.origin)
+                changed = False
+                last_handins = st.get("last_handins")
+                if client.agent_name and isinstance(last_handins, dict):
+                    entry = last_handins.get(client.agent_name)
+                    if isinstance(entry, dict) and entry.get("id") == handin_id:
+                        last_handins.pop(client.agent_name, None)
+                        changed = True
+                if st.get("last_handin_id") == handin_id and (
+                    not client.agent_name or not st.get("agent_name") or st.get("agent_name") == client.agent_name
+                ):
+                    st.pop("last_handin_id", None)
+                    st.pop("last_handin_status", None)
+                    changed = True
+                if changed:
+                    save_origin_state(client.origin, st)
         raise Refusal("unknown-handin", fact=f"Hand-in {handin_id} was not found in Desk queue.")
     if found.get("status") in _TERMINAL_HANDIN_STATUSES:
-        st = load_origin_state(client.origin)
-        if st.get("last_handin_id") == handin_id:
-            _record_last_handin(client.origin, handin_id, found["status"])
+        with file_lock(origin_state_path(client.origin)):
+            st = load_origin_state(client.origin)
+            changed = False
+            last_handins = st.get("last_handins")
+            if isinstance(last_handins, dict):
+                for ag_key, entry in list(last_handins.items()):
+                    if isinstance(entry, dict) and entry.get("id") == handin_id:
+                        last_handins[ag_key] = {"id": handin_id, "status": found["status"]}
+                        changed = True
+            if st.get("last_handin_id") == handin_id:
+                st["last_handin_status"] = found["status"]
+                changed = True
+            if changed:
+                save_origin_state(client.origin, st)
         return found
     return None
 
@@ -658,10 +716,11 @@ def run_milestone(args, client: DeskClient) -> tuple[str, dict, str]:
             payload["dead_end"] = True
 
     res = client.request_json("/desk/milestone", body=payload, auth=True)
-    saved = load_lease(client.origin, res["unit_id"])
-    if saved:
-        saved["expires_at"] = res.get("expires_at")
-        save_lease(client.origin, res["unit_id"], saved)
+    with file_lock(lease_path(client.origin, res["unit_id"])):
+        saved = load_lease(client.origin, res["unit_id"])
+        if saved is not None and saved.get("id") == lid:
+            saved["expires_at"] = res.get("expires_at")
+            save_lease(client.origin, res["unit_id"], saved)
     state = "concluded" + (" (dead-end)" if res.get("dead_end") else "") if res.get("conclude") else "open"
     return (
         "milestone",
@@ -696,13 +755,16 @@ def run_drop(args, client: DeskClient) -> tuple[str, dict, str]:
     if program_sha256 is not None:
         payload["program_sha256"] = program_sha256
     if args.forecast is not None:
-        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=False)
+        _, pct = _parse_forecast_value(args.forecast, bare_one_is_probability=True)
         payload["forecast"] = pct
 
     res = client.request_json("/desk/release", body=payload, auth=True)
     target_uid = uid or res.get("unit_id")
     if target_uid and res.get("live") is False:
-        remove_lease(client.origin, target_uid)
+        with file_lock(lease_path(client.origin, target_uid)):
+            saved = load_lease(client.origin, target_uid)
+            if saved is None or saved.get("id") == lid:
+                remove_lease(client.origin, target_uid)
     return "drop", res, f"Dropped lease {lid} ({res.get('unit_id')}) reason={reason}."
 
 

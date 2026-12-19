@@ -495,11 +495,16 @@ class Application:
                 finished = "have" in args
                 required(not finished or (args["have"] == "proof" and target),
                          "have=proof requires an exact target")
+                raw_model = args.get("model")
+                if raw_model is None or (isinstance(raw_model, str) and raw_model.lower() == "unknown"):
+                    resolved_model = actor.get("agent_model") or "unknown"
+                else:
+                    resolved_model = raw_model
                 return self.ledger.next(
                     c,
                     actor,
                     now,
-                    model=args.get("model", "unknown"),
+                    model=resolved_model,
                     unit=None if finished else target,
                     proof_of=target if finished else None,
                     hard=args.get("hard") == "1",

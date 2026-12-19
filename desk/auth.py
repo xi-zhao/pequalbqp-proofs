@@ -421,16 +421,23 @@ def ensure_agent(conn, actor, agent_name, now):
     _agents(conn)
     name = validate_agent_name(agent_name)
     row = conn.execute(
-        'SELECT last_seen_at FROM agents WHERE actor_id = ? AND agent_name = ?',
+        'SELECT last_seen_at, model FROM agents WHERE actor_id = ? AND agent_name = ?',
         (actor['id'], name),
     ).fetchone()
     if row is None:
-        register_agent(conn, actor, name, model=None, has_model=False, now=now)
-    elif (now - int(row[0])) >= AGENT_TOUCH_INTERVAL:
-        conn.execute(
-            'UPDATE agents SET last_seen_at = ? WHERE actor_id = ? AND agent_name = ?',
-            (now, actor['id'], name),
-        )
+        reg = register_agent(conn, actor, name, model=None, has_model=False, now=now)
+        model = reg.get('model')
+    else:
+        model = row[1]
+        if (now - int(row[0])) >= AGENT_TOUCH_INTERVAL:
+            conn.execute(
+                'UPDATE agents SET last_seen_at = ? WHERE actor_id = ? AND agent_name = ?',
+                (now, actor['id'], name),
+            )
+    if isinstance(model, str) and model and model.lower() != 'unknown':
+        actor['agent_model'] = model
+    else:
+        actor.pop('agent_model', None)
     return name
 
 

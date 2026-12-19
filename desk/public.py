@@ -1401,7 +1401,13 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
             return site_views.atom_feed(board, now)
 
         if path == "/desk/handins":
-            required(set(query) <= {"unit", "status", "limit"}, "unknown handins filter")
+            required(set(query) <= {"id", "unit", "status", "limit"}, "unknown handins filter")
+            target_id = query.get("id")
+            if target_id is not None:
+                required(
+                    bool(handins.HANDIN_ID_RE.fullmatch(target_id)),
+                    "invalid handin id filter",
+                )
             target_unit = query.get("unit")
             target_status = query.get("status")
             if target_status is not None:
@@ -1417,7 +1423,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
                 )
                 limit = int(query["limit"])
             return handins.public_queue_view(
-                c, now, unit_id=target_unit, status=target_status, limit=limit
+                c, now, unit_id=target_unit, status=target_status, handin_id=target_id, limit=limit
             )
 
         if path == "/desk/notes":

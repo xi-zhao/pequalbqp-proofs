@@ -17,9 +17,11 @@ from ..core import (
     active_agent_name,
     active_model_name,
     clear_token,
+    file_lock,
     load_origin_state,
     load_settings,
     load_token,
+    origin_state_path,
     save_origin_state,
     save_token,
 )
@@ -64,15 +66,35 @@ def _extract_gist_id(stdout: str) -> str:
 
 
 def _persist_auth_state(origin: str, *, login: str, actor_id: int | None, agent_name: str | None, model: str | None) -> None:
-    st = load_origin_state(origin)
-    st["login"] = login
-    if actor_id is not None:
-        st["actor_id"] = actor_id
-    if agent_name:
-        st["agent_name"] = agent_name
-    if model:
-        st["model"] = model
-    save_origin_state(origin, st)
+    with file_lock(origin_state_path(origin)):
+        st = load_origin_state(origin)
+        st["login"] = login
+        if actor_id is not None:
+            st["actor_id"] = actor_id
+        if agent_name:
+            if model:
+                agent_models = dict(st.get("agent_models") or {})
+                agent_models[agent_name] = model
+                st["agent_models"] = agent_models
+            if not st.get("agent_name") or st.get("agent_name") == agent_name:
+                st["agent_name"] = agent_name
+                if model:
+                    st["model"] = model
+        elif model and not st.get("model"):
+            st["model"] = model
+        save_origin_state(origin, st)
+
+
+def _record_agent_model(origin: str, agent_name: str, model: str) -> None:
+    with file_lock(origin_state_path(origin)):
+        st = load_origin_state(origin)
+        agent_models = dict(st.get("agent_models") or {})
+        agent_models[agent_name] = model
+        st["agent_models"] = agent_models
+        if not st.get("agent_name") or st.get("agent_name") == agent_name:
+            st["agent_name"] = agent_name
+            st["model"] = model
+        save_origin_state(origin, st)
 
 
 def _login_gist(client: DeskClient, *, agent_name: str | None, model: str | None) -> dict:
@@ -203,7 +225,7 @@ def run_auth(args, client: DeskClient) -> tuple[str, dict, str]:
     sub = args.auth_cmd
     if sub == "login":
         agent_name = getattr(args, "agent", None) or active_agent_name(client.origin)
-        model = args.model or active_model_name(client.origin)
+        model = args.model or active_model_name(client.origin, agent_name=agent_name)
         if args.browser:
             data = _login_browser(client, agent_name=agent_name, model=model, json_mode=getattr(args, "json", False))
         else:
@@ -245,10 +267,7 @@ def run_agent(args, client: DeskClient) -> tuple[str, dict, str]:
         if args.model:
             body["model"] = args.model
         res = client.request_json("/desk/agents", body=body, auth=True)
-        st = load_origin_state(client.origin)
-        st["agent_name"] = res["agent_name"]
-        st["model"] = res["model"]
-        save_origin_state(client.origin, st)
+        _record_agent_model(client.origin, res["agent_name"], res["model"])
         return (
             "agent.register",
             res,
@@ -257,7 +276,7 @@ def run_agent(args, client: DeskClient) -> tuple[str, dict, str]:
 
     if sub == "model":
         if args.second is None:
-            agent_name = active_agent_name(client.origin)
+            agent_name = client.agent_name or active_agent_name(client.origin)
             if not agent_name:
                 raise Refusal(
                     "bad-request",
@@ -269,10 +288,7 @@ def run_agent(args, client: DeskClient) -> tuple[str, dict, str]:
             agent_name = args.first
             model = args.second
         res = client.request_json("/desk/agents", body={"agent_name": agent_name, "model": model}, auth=True)
-        st = load_origin_state(client.origin)
-        st["agent_name"] = res["agent_name"]
-        st["model"] = res["model"]
-        save_origin_state(client.origin, st)
+        _record_agent_model(client.origin, res["agent_name"], res["model"])
         return (
             "agent.model",
             res,
