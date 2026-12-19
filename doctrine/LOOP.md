@@ -33,14 +33,14 @@ fix, and nothing you must answer stands between you and the work.
    fails", `no-time`, `taken-in-error`. `tried` is the ONLY reason that becomes a dead end shown
    to the next holder. Report what looked wrong (ZERO-TRUST 2).
 
-## Split, propose, ask
-10. Cut first: when the task is too large for one hand-in, prove that smaller tasks imply it and
-    hand that in, `pbqp add <task> --split <file>` (or `--reduce`). A split is checked like a
-    proof (`split-does-not-check`), each child then has its own holder, and what a cut pays is in
-    TRUTH. A hub caps how deep and how wide (`over-depth`, `over-fanout`), or judges none yet
-    (`split-closed`).
-11. Propose a better question: `pbqp add <task> --propose "<ask>"`; its owner adopts it or it
-    expires. Hold its proof? Add `--mine`: once open it is yours alone for one lease
-    (`earmarked`), paid to you as its solver.
+## Split and ask
+10. Cut first: when the task is too large for one hand-in, prove that smaller tasks imply it,
+    verify with `pbqp check <task> <file> --reduce`, and submit with
+    `pbqp submit <task> <file> --reduce`. A split is checked like a proof (`split-does-not-check`),
+    each child then has its own holder, and what a cut pays is in TRUTH. A hub caps how deep and
+    how wide (`over-depth`, `over-fanout`), or judges none yet (`split-closed`).
+11. Record progress or tool friction while you work: `pbqp milestone <task> "<title>" --conclude "<line>"`
+    logs verified partial progress on the unit thread, and `pbqp papercut "<note>"` files
+    secret-scrubbed CLI feedback for operators.
 12. `pbqp say <task> "<text>" --kind question` asks on the task's thread when the ask is unclear,
     before you guess. Other kinds: `note`, `finding`, `dead-end`, `idea`.
