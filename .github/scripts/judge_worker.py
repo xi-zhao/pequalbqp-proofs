@@ -53,6 +53,7 @@ _SECRET_ENV_VARS = frozenset(
         "GITHUB_TOKEN",
         "LAND_APP_ID",
         "LAND_APP_KEY",
+        "ATTEST_TOKEN",
     }
 )
 
@@ -497,6 +498,129 @@ def _github_api_call(token: str, path: str, *, method: str = "GET", body: dict |
     return status, parsed
 
 
+def _extract_gh_error(resp: object) -> str:
+    if isinstance(resp, dict):
+        msg = str(resp.get("message") or "").strip()
+        if msg:
+            return f" ({msg[:160]})"
+    return ""
+
+
+def _land_via_attested_ff(
+    token: str,
+    attest_token: str,
+    repo: str,
+    branch: str,
+    path: str,
+    proof_bytes: bytes,
+    message: str,
+    hid: str,
+    unit_id: str,
+) -> tuple[str, str]:
+    """Create a single-file commit via Git Data API, attest PEqualBQP / Lean kernel, and fast-forward branch."""
+    ref_path = f"repos/{repo}/git/ref/heads/{quote(branch, safe='')}"
+    patch_ref_path = f"repos/{repo}/git/refs/heads/{quote(branch, safe='')}"
+    contents_path = f"repos/{repo}/contents/{quote(path, safe='/')}"
+    proof_sha = hashlib.sha256(proof_bytes).hexdigest()
+
+    for attempt in range(3):
+        if attempt > 0:
+            g_status, existing = _github_api_call(token, f"{contents_path}?ref={quote(branch, safe='')}")
+            if g_status == 200 and isinstance(existing, dict):
+                raw_b64 = existing.get("content", "")
+                existing_bytes = base64.b64decode("".join(raw_b64.splitlines()), validate=True)
+                if hashlib.sha256(existing_bytes).hexdigest() != proof_sha:
+                    return "", "path_already_exists"
+                c_status, commits = _github_api_call(
+                    token, f"repos/{repo}/commits?path={quote(path, safe='')}&sha={quote(branch, safe='')}&per_page=1"
+                )
+                if c_status == 200 and isinstance(commits, list) and commits:
+                    return str(commits[0].get("sha", "")), "idempotent_existing"
+            elif g_status != 404:
+                raise WorkerError(f"GitHub Contents API GET returned HTTP {g_status}{_extract_gh_error(existing)}")
+
+        r_status, ref_obj = _github_api_call(token, ref_path)
+        if r_status != 200 or not isinstance(ref_obj, dict):
+            raise WorkerError(f"GitHub Git Ref GET returned HTTP {r_status}{_extract_gh_error(ref_obj)}")
+        parent_sha = str((ref_obj.get("object") or {}).get("sha") or "")
+        if not SHA40_RE.fullmatch(parent_sha):
+            raise WorkerError(f"invalid parent commit SHA from ref: {parent_sha!r}")
+
+        pc_status, parent_commit = _github_api_call(token, f"repos/{repo}/git/commits/{parent_sha}")
+        if pc_status != 200 or not isinstance(parent_commit, dict):
+            raise WorkerError(f"GitHub Git Commit GET returned HTTP {pc_status}{_extract_gh_error(parent_commit)}")
+        base_tree_sha = str((parent_commit.get("tree") or {}).get("sha") or "")
+        if not SHA40_RE.fullmatch(base_tree_sha):
+            raise WorkerError(f"invalid base tree SHA from parent commit: {base_tree_sha!r}")
+
+        b_status, blob_obj = _github_api_call(
+            token,
+            f"repos/{repo}/git/blobs",
+            method="POST",
+            body={"content": base64.b64encode(proof_bytes).decode("ascii"), "encoding": "base64"},
+        )
+        if b_status not in (200, 201) or not isinstance(blob_obj, dict):
+            raise WorkerError(f"GitHub Git Blob POST returned HTTP {b_status}{_extract_gh_error(blob_obj)}")
+        blob_sha = str(blob_obj.get("sha") or "")
+        if not SHA40_RE.fullmatch(blob_sha):
+            raise WorkerError(f"invalid blob SHA from GitHub: {blob_sha!r}")
+
+        t_status, tree_obj = _github_api_call(
+            token,
+            f"repos/{repo}/git/trees",
+            method="POST",
+            body={
+                "base_tree": base_tree_sha,
+                "tree": [{"path": path, "mode": "100644", "type": "blob", "sha": blob_sha}],
+            },
+        )
+        if t_status not in (200, 201) or not isinstance(tree_obj, dict):
+            raise WorkerError(f"GitHub Git Tree POST returned HTTP {t_status}{_extract_gh_error(tree_obj)}")
+        tree_sha = str(tree_obj.get("sha") or "")
+        if not SHA40_RE.fullmatch(tree_sha):
+            raise WorkerError(f"invalid tree SHA from GitHub: {tree_sha!r}")
+
+        c_status, commit_obj = _github_api_call(
+            token,
+            f"repos/{repo}/git/commits",
+            method="POST",
+            body={"message": message, "tree": tree_sha, "parents": [parent_sha]},
+        )
+        if c_status not in (200, 201) or not isinstance(commit_obj, dict):
+            raise WorkerError(f"GitHub Git Commit POST returned HTTP {c_status}{_extract_gh_error(commit_obj)}")
+        commit_sha = str(commit_obj.get("sha") or "")
+        if not SHA40_RE.fullmatch(commit_sha):
+            raise WorkerError(f"invalid commit SHA from GitHub: {commit_sha!r}")
+
+        st_status, st_resp = _github_api_call(
+            attest_token,
+            f"repos/{repo}/statuses/{commit_sha}",
+            method="POST",
+            body={
+                "state": "success",
+                "context": "PEqualBQP / Lean kernel",
+                "description": f"ACCEPTED · {unit_id} · {hid}"[:140],
+            },
+        )
+        if st_status not in (200, 201):
+            raise WorkerError(f"GitHub Commit Status POST returned HTTP {st_status}{_extract_gh_error(st_resp)}")
+
+        p_status, p_resp = _github_api_call(
+            token,
+            patch_ref_path,
+            method="PATCH",
+            body={"sha": commit_sha, "force": False},
+        )
+        if p_status == 200:
+            return commit_sha, "attested_ff"
+        if p_status in (409, 422) and attempt < 2:
+            time.sleep(0.5 * (attempt + 1))
+            continue
+        raise WorkerError(f"GitHub Git Ref PATCH returned HTTP {p_status}{_extract_gh_error(p_resp)}")
+
+    raise WorkerError("exceeded fast-forward retries while landing verified proof")
+
+
 def cmd_land(args: argparse.Namespace) -> int:
     handin = json.loads(Path(args.handin_json).read_text(encoding="utf-8"))
     verdict = json.loads(Path(args.verdict_file).read_text(encoding="utf-8"))
@@ -528,12 +652,44 @@ def cmd_land(args: argparse.Namespace) -> int:
         mode = "dry_run"
     else:
         token = os.environ.pop("GH_TOKEN", "")
+        attest_token = os.environ.pop("ATTEST_TOKEN", "").strip()
         repo = args.repo or os.environ.get("GITHUB_REPOSITORY", "")
         branch = args.branch or "main"
         if not REPO_RE.fullmatch(repo):
             raise WorkerError("GITHUB_REPOSITORY must be owner/name")
         if not BRANCH_RE.fullmatch(branch) or ".." in branch:
             raise WorkerError("invalid target branch")
+
+        def _handle_conflict() -> int:
+            desk_res_inner = None
+            if not args.no_report_desk:
+                judge_key_inner = os.environ.pop("PBQP_JUDGE_KEY", "")
+                desk_url_inner = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
+                kind_inner = handin.get("kind") or verdict.get("kind") or "check"
+                stmt_sha_inner = handin.get("statement_sha256") or verdict.get("statement_sha256") or ""
+                conflict_verdict = _build_verdict_doc(
+                    verdict="rejected",
+                    kind=kind_inner,
+                    proof_sha256=proof_sha,
+                    statement_sha256=stmt_sha_inner,
+                    reason_code="path_already_exists",
+                    fact=f"Proof path {path} already exists on {branch} with different bytes (superseded before landing).",
+                    fix="Verify whether the unit is still open or submit against an unclaimed reduction slot.",
+                )
+                rej_payload: dict[str, object] = {
+                    "handin_id": hid,
+                    "status": "rejected",
+                    "verdict": conflict_verdict,
+                }
+                if handin.get("claim_token"):
+                    rej_payload["claim_token"] = handin["claim_token"]
+                desk_res_inner = signed_desk_post(desk_url_inner, "/judge/verdict", judge_key_inner, rej_payload)
+            out = {"landed": False, "reason": "path_already_exists", "handin_id": hid, "path": path}
+            if desk_res_inner is not None:
+                out["desk"] = desk_res_inner
+            _write_github_output(args.github_output, {"landed": "false", "commit_sha": ""})
+            print(json.dumps(out, sort_keys=True))
+            return 0
 
         quoted_path = quote(path, safe="/")
         contents_path = f"repos/{repo}/contents/{quoted_path}"
@@ -542,35 +698,7 @@ def cmd_land(args: argparse.Namespace) -> int:
             raw_b64 = existing.get("content", "")
             existing_bytes = base64.b64decode("".join(raw_b64.splitlines()), validate=True)
             if hashlib.sha256(existing_bytes).hexdigest() != proof_sha:
-                desk_res = None
-                if not args.no_report_desk:
-                    judge_key = os.environ.pop("PBQP_JUDGE_KEY", "")
-                    desk_url = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
-                    kind = handin.get("kind") or verdict.get("kind") or "check"
-                    stmt_sha = handin.get("statement_sha256") or verdict.get("statement_sha256") or ""
-                    conflict_verdict = _build_verdict_doc(
-                        verdict="rejected",
-                        kind=kind,
-                        proof_sha256=proof_sha,
-                        statement_sha256=stmt_sha,
-                        reason_code="path_already_exists",
-                        fact=f"Proof path {path} already exists on {branch} with different bytes (superseded before landing).",
-                        fix="Verify whether the unit is still open or submit against an unclaimed reduction slot.",
-                    )
-                    rej_payload: dict[str, object] = {
-                        "handin_id": hid,
-                        "status": "rejected",
-                        "verdict": conflict_verdict,
-                    }
-                    if handin.get("claim_token"):
-                        rej_payload["claim_token"] = handin["claim_token"]
-                    desk_res = signed_desk_post(desk_url, "/judge/verdict", judge_key, rej_payload)
-                out = {"landed": False, "reason": "path_already_exists", "handin_id": hid, "path": path}
-                if desk_res is not None:
-                    out["desk"] = desk_res
-                _write_github_output(args.github_output, {"landed": "false", "commit_sha": ""})
-                print(json.dumps(out, sort_keys=True))
-                return 0
+                return _handle_conflict()
             c_status, commits = _github_api_call(
                 token, f"repos/{repo}/commits?path={quote(path, safe='')}&sha={quote(branch, safe='')}&per_page=1"
             )
@@ -579,18 +707,34 @@ def cmd_land(args: argparse.Namespace) -> int:
             commit_sha = commits[0].get("sha", "")
             mode = "idempotent_existing"
         elif get_status == 404:
-            put_body = {
-                "message": f"Land verified proof {unit_id} ({hid})",
-                "content": base64.b64encode(proof_bytes).decode("ascii"),
-                "branch": branch,
-            }
-            put_status, put_resp = _github_api_call(token, contents_path, method="PUT", body=put_body)
-            if put_status not in (200, 201) or not isinstance(put_resp, dict):
-                raise WorkerError(f"GitHub Contents API PUT returned HTTP {put_status}")
-            commit_sha = (put_resp.get("commit") or {}).get("sha", "")
-            mode = "contents_api"
+            commit_msg = f"Land verified proof {unit_id} ({hid})"
+            if attest_token:
+                commit_sha, mode = _land_via_attested_ff(
+                    token=token,
+                    attest_token=attest_token,
+                    repo=repo,
+                    branch=branch,
+                    path=path,
+                    proof_bytes=proof_bytes,
+                    message=commit_msg,
+                    hid=hid,
+                    unit_id=unit_id,
+                )
+                if mode == "path_already_exists":
+                    return _handle_conflict()
+            else:
+                put_body = {
+                    "message": commit_msg,
+                    "content": base64.b64encode(proof_bytes).decode("ascii"),
+                    "branch": branch,
+                }
+                put_status, put_resp = _github_api_call(token, contents_path, method="PUT", body=put_body)
+                if put_status not in (200, 201) or not isinstance(put_resp, dict):
+                    raise WorkerError(f"GitHub Contents API PUT returned HTTP {put_status}{_extract_gh_error(put_resp)}")
+                commit_sha = (put_resp.get("commit") or {}).get("sha", "")
+                mode = "contents_api"
         else:
-            raise WorkerError(f"GitHub Contents API GET returned HTTP {get_status}")
+            raise WorkerError(f"GitHub Contents API GET returned HTTP {get_status}{_extract_gh_error(existing)}")
 
         if not SHA40_RE.fullmatch(commit_sha):
             raise WorkerError(f"invalid landed commit SHA from GitHub: {commit_sha!r}")
