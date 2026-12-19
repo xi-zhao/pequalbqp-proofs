@@ -149,7 +149,7 @@ class JudgeWorkflowStructureTest(unittest.TestCase):
         self.assertEqual(land["needs"], ["judge", "collect"])
         self.assertEqual(land["environment"], "land-by-push")
         self.assertEqual(land["concurrency"], {"group": "land-proof", "cancel-in-progress": False})
-        self.assertEqual(land["permissions"], {"contents": "read"})
+        self.assertEqual(land["permissions"], {"contents": "read", "statuses": "write"})
         cond = land["if"]
         self.assertTrue(cond.startswith("always() && "), cond)
         self.assertIn("needs.judge.result != 'cancelled'", cond)
@@ -350,6 +350,70 @@ class CollectScriptBehaviourTest(unittest.TestCase):
             proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(out.read_text(encoding="utf-8").strip(), "accepted_count=2")
+
+
+class AttestedFastForwardLandTest(unittest.TestCase):
+    def test_attested_ff_creates_blob_tree_commit_status_and_retries_422(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("judge_worker_ff_test", WORKER_PATH)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        calls = []
+        patch_calls = 0
+
+        def fake_api(token, path, method="GET", body=None):
+            nonlocal patch_calls
+            calls.append((token, method, path, body))
+            if method == "GET" and path.startswith("repos/o/r/contents/"):
+                return 404, {"message": "Not Found"}
+            if method == "GET" and path == "repos/o/r/git/ref/heads/main":
+                return 200, {"object": {"sha": "1" * 40}}
+            if method == "GET" and path == f"repos/o/r/git/commits/{'1' * 40}":
+                return 200, {"tree": {"sha": "2" * 40}}
+            if method == "POST" and path == "repos/o/r/git/blobs":
+                return 201, {"sha": "3" * 40}
+            if method == "POST" and path == "repos/o/r/git/trees":
+                return 201, {"sha": "4" * 40}
+            if method == "POST" and path == "repos/o/r/git/commits":
+                return 201, {"sha": "5" * 40}
+            if method == "POST" and path == f"repos/o/r/statuses/{'5' * 40}":
+                self.assertEqual(token, "gh_actions_attest")
+                self.assertEqual(body["context"], "PEqualBQP / Lean kernel")
+                self.assertEqual(body["state"], "success")
+                return 201, {"state": "success"}
+            if method == "PATCH" and path == "repos/o/r/git/refs/heads/main":
+                self.assertEqual(token, "gh_lander_app")
+                self.assertIs(body["force"], False)
+                patch_calls += 1
+                if patch_calls == 1:
+                    return 422, {"message": "Update is not a fast forward"}
+                return 200, {"object": {"sha": "5" * 40}}
+            raise AssertionError(f"unexpected call {(method, path)}")
+
+        orig = mod._github_api_call
+        orig_sleep = mod.time.sleep
+        mod._github_api_call = fake_api
+        mod.time.sleep = lambda _s: None
+        try:
+            sha, mode = mod._land_via_attested_ff(
+                token="gh_lander_app",
+                attest_token="gh_actions_attest",
+                repo="o/r",
+                branch="main",
+                path="lean/PEqualBQP/Outside/L_fnd_8.lean",
+                proof_bytes=b"import PEqualBQP.Defs\n",
+                message="Land verified proof L-fnd-8 (hi_test12345678)",
+                hid="hi_test12345678",
+                unit_id="L-fnd-8",
+            )
+        finally:
+            mod._github_api_call = orig
+            mod.time.sleep = orig_sleep
+
+        self.assertEqual(sha, "5" * 40)
+        self.assertEqual(mode, "attested_ff")
+        self.assertEqual(patch_calls, 2)
 
 
 if __name__ == "__main__":

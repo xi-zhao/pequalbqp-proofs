@@ -203,6 +203,7 @@ jobs:
     environment: land-by-push
     permissions:
       contents: read
+      statuses: write
     concurrency:
       group: land-proof
       cancel-in-progress: false
@@ -233,6 +234,7 @@ jobs:
           LAND_APP_KEY: ${{ secrets.LAND_APP_KEY }}
           LAND_TOKEN_SCOPE: push
           PBQP_JUDGE_KEY: ${{ secrets.PBQP_JUDGE_KEY }}
+          ATTEST_TOKEN: ${{ github.token }}
           DRY_RUN_LAND: ${{ inputs.dry_run_land }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
