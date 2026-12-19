@@ -373,7 +373,7 @@ def check_unit(
             "dry_run": True,
         }
         if split_obj is not None:
-            payload["split_json"] = split_obj
+            payload["split_json"] = {k: v for k, v in split_obj.items() if k != "lean"}
         res = client.request_json("/desk/handin", body=payload, auth=True)
         save_check(
             client.origin,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from http.client import HTTPException
 import hashlib
 import ipaddress
@@ -17,6 +18,11 @@ import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    _fcntl = None
 
 _HEX_32 = re.compile(r"[0-9a-f]{32}")
 _HEX_64 = re.compile(r"[0-9a-f]{64}")
@@ -412,6 +418,29 @@ def _ensure_private_dir(path: Path) -> Path:
     return path
 
 
+@contextmanager
+def file_lock(path: Path):
+    """Acquire an exclusive cross-process advisory lock on `<path>.lock`."""
+    lock_path = Path(path).with_name(Path(path).name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if _fcntl is None:
+        yield
+        return
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        _fcntl.flock(fd, _fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            _fcntl.flock(fd, _fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _save_atomic(path: Path, data: bytes, *, mode: int = 0o600) -> None:
     _ensure_private_dir(path.parent)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
@@ -568,8 +597,24 @@ def active_agent_name(origin: str, cli_agent: str | None = None) -> str | None:
     return raw
 
 
-def active_model_name(origin: str, cli_model: str | None = None) -> str | None:
-    raw = cli_model or os.environ.get("PBQP_MODEL", "").strip() or load_origin_state(origin).get("model")
+def active_model_name(
+    origin: str,
+    cli_model: str | None = None,
+    agent_name: str | None = None,
+) -> str | None:
+    explicit = cli_model or os.environ.get("PBQP_MODEL", "").strip()
+    if explicit:
+        raw = explicit
+    else:
+        st = load_origin_state(origin)
+        resolved_agent = agent_name if agent_name is not None else active_agent_name(origin)
+        agent_models = st.get("agent_models")
+        if resolved_agent and isinstance(agent_models, dict) and agent_models.get(resolved_agent):
+            raw = agent_models[resolved_agent]
+        elif resolved_agent is None or not st.get("agent_name") or st.get("agent_name") == resolved_agent:
+            raw = st.get("model")
+        else:
+            raw = None
     if not raw:
         return None
     if not _MODEL_RE.fullmatch(raw):

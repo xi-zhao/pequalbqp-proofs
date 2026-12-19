@@ -961,7 +961,7 @@ def summary_counts(c, *, has_table=None):
     return counts
 
 
-def public_queue_view(c, now, *, unit_id=None, status=None, limit=50):
+def public_queue_view(c, now, *, unit_id=None, status=None, handin_id=None, limit=50):
     """Return sanitized public hand-in queue telemetry (never exposing unlanded source)."""
     counts = summary_counts(c)
     active = []
@@ -969,6 +969,9 @@ def public_queue_view(c, now, *, unit_id=None, status=None, limit=50):
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'").fetchone():
         where_parts = []
         params = []
+        if handin_id is not None:
+            where_parts.append("h.id = ?")
+            params.append(handin_id)
         if unit_id is not None:
             where_parts.append("h.unit_id = ?")
             params.append(unit_id)

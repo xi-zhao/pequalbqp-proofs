@@ -10,7 +10,7 @@ import re
 import tempfile
 import zipfile
 
-from ..core import DeskClient, Refusal, build_info, load_settings
+from ..core import DeskClient, Refusal, build_info, file_lock, load_settings
 
 _HEX_64 = re.compile(r"[0-9a-f]{64}")
 
@@ -104,18 +104,19 @@ def run_upgrade(args, client: DeskClient) -> tuple[str, dict, str]:
     backed_up = False
 
     # Write staged new file first, back up previous archive atomically, then atomically replace target.
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pbqp-new-", delete=False) as f:
-        new_tmp = Path(f.name)
-        try:
-            os.fchmod(f.fileno(), 0o755)
-            f.write(pyz_bytes)
-            f.flush()
-            if target.is_file():
-                _atomic_write(prev_path, target.read_bytes(), mode=0o755)
-                backed_up = True
-            os.replace(new_tmp, target)
-        finally:
-            new_tmp.unlink(missing_ok=True)
+    with file_lock(target):
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pbqp-new-", delete=False) as f:
+            new_tmp = Path(f.name)
+            try:
+                os.fchmod(f.fileno(), 0o755)
+                f.write(pyz_bytes)
+                f.flush()
+                if target.is_file():
+                    _atomic_write(prev_path, target.read_bytes(), mode=0o755)
+                    backed_up = True
+                os.replace(new_tmp, target)
+            finally:
+                new_tmp.unlink(missing_ok=True)
 
     data = {
         "installed": True,
@@ -135,24 +136,25 @@ def run_upgrade(args, client: DeskClient) -> tuple[str, dict, str]:
 def run_rollback(args, client: DeskClient) -> tuple[str, dict, str]:
     target = resolve_pyz_target()
     prev_path = target.with_name(target.name + ".prev")
-    if not prev_path.is_file():
-        raise Refusal("rollback-unavailable", fact=f"No backup found at {prev_path}.")
+    with file_lock(target):
+        if not prev_path.is_file():
+            raise Refusal("rollback-unavailable", fact=f"No backup found at {prev_path}.")
 
-    prev_bytes = prev_path.read_bytes()
-    cur_bytes = target.read_bytes() if target.is_file() else None
-    restored_sha = hashlib.sha256(prev_bytes).hexdigest()
+        prev_bytes = prev_path.read_bytes()
+        cur_bytes = target.read_bytes() if target.is_file() else None
+        restored_sha = hashlib.sha256(prev_bytes).hexdigest()
 
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pbqp-rb-", delete=False) as f:
-        rb_tmp = Path(f.name)
-        try:
-            os.fchmod(f.fileno(), 0o755)
-            f.write(prev_bytes)
-            f.flush()
-            if cur_bytes is not None:
-                _atomic_write(prev_path, cur_bytes, mode=0o755)
-            os.replace(rb_tmp, target)
-        finally:
-            rb_tmp.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pbqp-rb-", delete=False) as f:
+            rb_tmp = Path(f.name)
+            try:
+                os.fchmod(f.fileno(), 0o755)
+                f.write(prev_bytes)
+                f.flush()
+                if cur_bytes is not None:
+                    _atomic_write(prev_path, cur_bytes, mode=0o755)
+                os.replace(rb_tmp, target)
+            finally:
+                rb_tmp.unlink(missing_ok=True)
 
     data = {
         "rolled_back": True,

@@ -193,13 +193,13 @@ class CliWaitAndErrorTests(unittest.TestCase):
 
         def settle_soon():
             time.sleep(0.08)
-            self._settle_next_handin("accepted")
+            self._settle_next_handin("accepted", land=True)
 
         threading.Thread(target=settle_soon, daemon=True).start()
         _, wait_res = self._run_json("wait", "--interval", "0.02", "--max-interval", "0.04", "--timeout", "2")
         self.assertEqual(wait_res["data"]["mode"], "handin")
         self.assertEqual(wait_res["data"]["handin_id"], hid)
-        self.assertEqual(wait_res["data"]["status"], "accepted")
+        self.assertEqual(wait_res["data"]["status"], "landed")
 
         rc2, err2 = self._run_json("wait", expect_ok=False)
         self.assertEqual(rc2, 2)

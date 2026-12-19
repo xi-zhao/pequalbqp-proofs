@@ -461,16 +461,28 @@ sys.exit(1)
                     {"handin_id": hi["id"], "claim_token": hi["claim_token"], "status": "accepted", "verdict": v},
                     self.clock() + 2,
                 )
+                handins.verdict(
+                    c,
+                    self.ledger,
+                    {
+                        "handin_id": hi["id"],
+                        "status": "landed",
+                        "landed_commit_sha": "b" * 40,
+                    },
+                    self.clock() + 3,
+                )
 
         threading.Thread(target=settle_handin, daemon=True).start()
         _, wait_res = self._run_json(
             "wait", "--handin", hid, "--interval", "0.05", "--max-interval", "0.1", "--timeout", "5", "--json"
         )
-        self.assertEqual(wait_res["data"]["status"], "accepted")
+        self.assertEqual(wait_res["data"]["status"], "landed")
         self.assertGreaterEqual(wait_res["data"]["polls"], 1)
 
-        # Standalone forecast (advance clock past 1h from the submit forecast)
-        _, drop_res = self._run_json("drop", uid, "--why", "tried", "Need extra helper lemma", "--json")
+        # Take another unit and test drop; then standalone forecast (advance clock past 1h from the submit forecast)
+        _, next2 = self._run_json("next", "--json")
+        uid2 = next2["data"]["gap"]["id"]
+        _, drop_res = self._run_json("drop", uid2, "--why", "tried", "Need extra helper lemma", "--json")
         self.assertFalse(drop_res["data"]["live"])
 
         self.clock.now += 4000
