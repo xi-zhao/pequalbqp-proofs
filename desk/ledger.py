@@ -241,6 +241,8 @@ class Ledger:
             if not self.read_only:
                 fairness.ensure_indexes(c)
                 fairness.seed_initial_units(c, self.units, self.starts_at)
+                study = self.study(c)
+                fairness.sync_opened_at(c, self, study, self.catalog(study), now=int(clock()))
 
     def connect(self):
         if self.read_only:

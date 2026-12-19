@@ -606,6 +606,31 @@ def claim(c, ledger, body, now):
            WHERE status='judging' AND claim_expires_at <= ? AND retry_count < ?""",
         (now, now, MAX_FAULT_RETRIES),
     )
+    # Landing crash recovery: if a kernel-accepted hand-in was not landed within 5 minutes
+    # (e.g. GitHub API 409/502 or runner crash mid-land), requeue it so the next batch lands it.
+    accepted_land_cutoff = now - 300
+    c.execute(
+        """UPDATE handins
+           SET status='fault', reason_code='land_timeout',
+               fact='Accepted hand-in failed to land after maximum retries',
+               fix='Inspect landing workflow logs and resubmit if the unit is still open.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='accepted' AND landed_commit_sha IS NULL
+             AND coalesce(judged_at, created_at) <= ? AND retry_count >= ?""",
+        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
+    )
+    c.execute(
+        """UPDATE handins
+           SET status='queued', retry_count=retry_count + 1,
+               reason_code='land_retry',
+               fact='Previous landing attempt did not complete; requeued to verify and land.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='accepted' AND landed_commit_sha IS NULL
+             AND coalesce(judged_at, created_at) <= ? AND retry_count < ?""",
+        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
+    )
     prune_terminal_payloads(c, now)
 
     study = ledger.study(c)

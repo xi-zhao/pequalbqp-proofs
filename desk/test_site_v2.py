@@ -98,7 +98,7 @@ class SiteV2ParityTests(unittest.TestCase):
         # Strictly zero inline <script> tags (only deferred /desk/assets/pages.js allowed)
         scripts = re.findall(r"<script\b[^>]*>", html, flags=re.I)
         self.assertEqual(len(scripts), 1, f"unexpected script tags: {scripts}")
-        self.assertIn('/desk/assets/pages.js"', scripts[0])
+        self.assertRegex(scripts[0], r'/desk/assets/pages\.js\?v=[0-9a-f]{8}"')
         self.assertFalse(re.search(r"<[a-z][^>]*\bon(?:error|click|load)\s*=", html, flags=re.I))
         if headers is not None:
             csp = headers.get("Content-Security-Policy", "")

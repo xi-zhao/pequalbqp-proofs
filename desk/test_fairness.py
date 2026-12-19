@@ -821,7 +821,7 @@ class FairnessStateMachineTests(unittest.TestCase):
 
         # Test newly added catalog unit gets a 15-minute fresh window while pre-existing units do not
         new_unit = dict(CATALOG[0], id="L-new-99", statement="NewCatalogUnit", level="solid")
-        reopened = Ledger(empty_db, CATALOG + [new_unit], test_ledger.REPO, clock=lambda: START - 3600, fairness_policy=True)
+        reopened = Ledger(empty_db, CATALOG + [new_unit], test_ledger.REPO, clock=lambda: self.now, fairness_policy=True)
         with reopened.tx() as c:
             tok_alice = auth.mint(c, test_ledger.ALICE, self.now)
             tok_bob = auth.mint(c, test_ledger.BOB, self.now)
