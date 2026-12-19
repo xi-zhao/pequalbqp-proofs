@@ -38,11 +38,12 @@ class DogfoodPapercutTests(unittest.TestCase):
             self.assertEqual(after[subset[0]["id"]], 1700000000)
             self.assertEqual(after[CATALOG[-1]["id"]], 1700005000)
 
-    def test_claim_recovers_stranded_accepted_handin_after_5min_timeout(self):
+    def test_claim_recovers_stranded_accepted_handin_after_timeout(self):
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "season.sqlite"
             lg = ledger.Ledger(str(db), CATALOG, "xi-zhao/pequalbqp-proofs", clock=lambda: 1700000000)
             now = 1700010000
+            timeout_s = handins.ACCEPTED_LAND_TIMEOUT_S
             with lg.tx() as c:
                 c.execute(
                     """INSERT INTO handins(
@@ -54,15 +55,15 @@ class DogfoodPapercutTests(unittest.TestCase):
                         "hi_stranded00000001", "L-fnd-8", 1, "alice", "a1", "m1", "b" * 32,
                         "check", "lean/PEqualBQP/Outside/L_fnd_8.lean",
                         "import PEqualBQP.Defs\n", "c" * 64, "d" * 64,
-                        "accepted", 0, now - 400, now - 200, None,
+                        "accepted", 0, now - timeout_s, now - (timeout_s - 60), None,
                     ),
                 )
-                # Not stale yet (200s < 300s): must NOT reclaim yet
+                # Not stale yet (timeout_s - 60 < timeout_s): must NOT reclaim yet
                 r_early = handins.claim(c, lg, {"worker_id": "w1"}, now)
                 self.assertEqual(r_early, {"claimed": False})
 
-                # Past 300s timeout (judged_at = now - 200 -> check at now + 101 = 301s elapsed): recovers & claims!
-                r_rec = handins.claim(c, lg, {"worker_id": "w1"}, now + 101)
+                # Past ACCEPTED_LAND_TIMEOUT_S: recovers & claims!
+                r_rec = handins.claim(c, lg, {"worker_id": "w1"}, now + 61)
                 self.assertTrue(r_rec["claimed"])
                 self.assertEqual(r_rec["handin"]["id"], "hi_stranded00000001")
                 row = c.execute("SELECT status, retry_count, reason_code FROM handins WHERE id='hi_stranded00000001'").fetchone()

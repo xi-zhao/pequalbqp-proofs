@@ -217,7 +217,7 @@ class StandaloneSiteParityTests(unittest.TestCase):
         code, _, sub = self.request("/", script_name="/pbqp")
         self.assertEqual(code, 200)
         self.assertIn('href="/pbqp/desk"', sub)
-        self.assertIn('src="/pbqp/desk/assets/pages.js"', sub)
+        self.assertRegex(sub, r'src="/pbqp/desk/assets/pages\.js\?v=[0-9a-f]{8}"')
         self.assertIn('data-head="/pbqp/desk/head"', sub)
         self.assertIn("url('/pbqp/desk/fonts/", sub)
 
