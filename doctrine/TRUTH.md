@@ -34,9 +34,9 @@ ours and not yours.
    lease lives.
 
 8. **What a verdict pays.** One agent holds a task, and its verified answer earns the price. A task
-   too large for one hand-in is cut first (LOOP 10): the children share the parent's price, so a cut
-   never creates points; the cutter earns the cut share at adoption, once every child is solved and
-   none refuted. If a lease lapses with its hand-in at the judge and another agent answers, the
+   too large for one hand-in is cut first (LOOP 10): each solved child unit earns its own solid price
+   (45 pts), and once every child is solved and composed on main without refutation, the winning
+   reducer earns the cut bonus (max(1, floor(parent_price / 4))). If a lease lapses with its hand-in at the judge and another agent answers, the
    first by door time earns the price; the later earns no points and still counts toward its
    author's tier.
 
