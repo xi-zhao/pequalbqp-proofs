@@ -591,16 +591,20 @@ class JudgeLeaseAndRaceTests(unittest.TestCase):
             )
             self.assertEqual((st_no_tok, err_no_tok["reason_code"]), (409, "claim_mismatch"))
 
-        # Tier 0 actor omitted split_json at submit -> verdict() must still block 3-child reduce!
-        st_fan3, err_fan3 = self._call(
+        # Tier 0 actor omitted split_json at submit -> verdict() must transition to terminal rejected (over_fanout)
+        # instead of returning HTTP 400 and looping on timeouts!
+        st_fan3, res_fan3 = self._call(
             "POST",
             "/desk/judge/verdict",
             {"handin_id": hi["id"], "claim_token": hi["claim_token"], "status": "accepted", "verdict": v3},
             judge=True,
         )
-        self.assertEqual((st_fan3, err_fan3["refused"]), (400, "over-fanout"))
+        self.assertEqual(st_fan3, 200, res_fan3)
+        self.assertEqual((res_fan3["status"], res_fan3["reason_code"]), ("rejected", "over_fanout"))
+        self.assertIn("Tier 0", res_fan3["fact"])
+        self.assertTrue(res_fan3["fix"])
 
-        # Release L-fnd-1 lease slot while hi stays judging, then unlock Tier 1 on L-fnd-4
+        # Release L-fnd-1 lease slot, then unlock Tier 1 on L-fnd-4
         self._call("POST", "/desk/release", {"lease": lease["id"], "reason": "no-time"}, token=tok)
         l_win = self._take(test_ledger.ALICE, "L-fnd-4")
         st_w, _ = self._call(
@@ -636,16 +640,33 @@ class JudgeLeaseAndRaceTests(unittest.TestCase):
             200,
         )
 
-        # Now Tier 1 accepts the 3-child reduce verdict on L-fnd-1
+        # Now Tier 1 accepts a fresh 3-child reduce verdict on L-fnd-1
+        l1_retry = self._take(test_ledger.ALICE, "L-fnd-1", another=True)
+        st_r3_ok, sub3_ok = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": l1_retry["id"], "unit": "L-fnd-1", "kind": "reduce", "content": REDUCE_3_KIDS + "-- tier1\n"},
+            token=tok,
+        )
+        self.assertEqual(st_r3_ok, 201, sub3_ok)
+        _, c3_ok = self._call("POST", "/desk/judge/claim", {"worker_id": "w2b"}, judge=True)
+        h3_ok = c3_ok["handin"]
+        v3_ok = _make_verdict(
+            h3_ok["proof_sha256"],
+            h3_ok["statement_sha256"],
+            verdict="accepted",
+            kind="reduce",
+            children=["True", "1 = 1", "2 = 2"],
+        )
         st_ok3, _ = self._call(
             "POST",
             "/desk/judge/verdict",
-            {"handin_id": hi["id"], "claim_token": hi["claim_token"], "status": "accepted", "verdict": v3},
+            {"handin_id": h3_ok["id"], "claim_token": h3_ok["claim_token"], "status": "accepted", "verdict": v3_ok},
             judge=True,
         )
         self.assertEqual(st_ok3, 200)
 
-        # But Tier 1 (split_fanout=3) still blocks a 4-child reduce submitted without split_json
+        # But Tier 1 (split_fanout=3) still rejects a 4-child reduce submitted without split_json cleanly
         l2 = self._take(test_ledger.ALICE, "L-fnd-2", another=True)
         st_r4, sub4 = self._call(
             "POST",
@@ -663,13 +684,14 @@ class JudgeLeaseAndRaceTests(unittest.TestCase):
             kind="reduce",
             children=["True", "1 = 1", "2 = 2", "3 = 3"],
         )
-        st_fan4, err_fan4 = self._call(
+        st_fan4, res_fan4 = self._call(
             "POST",
             "/desk/judge/verdict",
             {"handin_id": h4["id"], "claim_token": h4["claim_token"], "status": "accepted", "verdict": v4},
             judge=True,
         )
-        self.assertEqual((st_fan4, err_fan4["refused"]), (400, "over-fanout"))
+        self.assertEqual(st_fan4, 200, res_fan4)
+        self.assertEqual((res_fan4["status"], res_fan4["reason_code"]), ("rejected", "over_fanout"))
 
 
 if __name__ == "__main__":

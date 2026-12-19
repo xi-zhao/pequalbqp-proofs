@@ -535,7 +535,19 @@ def feed_page(board, surplus, query, now, *, lang="zh"):
             badge_cls = ""
             lbl = tr(lang, "竞争署名", "SURPLUS")
             pr_no, run_id = e["pr"], e["run_id"]
-            detail = f'{unit_link(e["unit_id"], cls="font-mono-data")} · {escape(tr(lang, "胜出 PR #", "winner PR #"))}{e["winning_pr"]}'
+            win_pr = e.get("winning_pr")
+            win_hid = e.get("winning_handin_id")
+            win_sha = e.get("winning_commit_sha")
+            if win_pr is not None:
+                win_html = link(f"{base}/pull/{win_pr}", f"PR #{win_pr}")
+            elif win_sha:
+                win_lbl = f"handin {str(win_hid)[:12]}" if win_hid else f"commit {str(win_sha)[:8]}"
+                win_html = link(f"{base}/commit/{quote(str(win_sha), safe='')}", win_lbl)
+            elif win_hid:
+                win_html = escape(f"handin {str(win_hid)[:12]}")
+            else:
+                win_html = escape(tr(lang, "直投合入", "direct hand-in"))
+            detail = f'{unit_link(e["unit_id"], cls="font-mono-data")} · {escape(tr(lang, "胜出：", "winner: "))}{win_html}'
             ev_ref = f'<span class="font-mono-data">{link(f"{base}/pull/{pr_no}", f"PR #{pr_no}")} · {link(f"{base}/actions/runs/{run_id}", tr(lang, "内核", "run"))}</span>'
             pts = '<span class="font-mono-data" style="color:var(--muted)">0</span>'
         else:
@@ -926,8 +938,8 @@ def contributors_page(board, surplus, now, *, c=None, lang="zh"):
         "/contributors",
         tr(
             lang,
-            "所有通过实名认证并取得至少一笔已结算证明或公开预测的贡献者（尊重公开别名与隐藏账号设置，展示 Tier 0–2 与证明/拆分明细）。",
-            "All verified accounts with at least one settled proof or public forecast (respecting opt-in pseudonyms and hide_login preferences, showing Tier 0–2 and proofs/cuts).",
+            "所有通过实名认证并取得至少一笔已结算证明或公开预测的贡献者（尊重公开别名与隐藏账号设置，展示 Tier 0–4 与证明/拆分明细）。",
+            "All verified accounts with at least one settled proof or public forecast (respecting opt-in pseudonyms and hide_login preferences, showing Tier 0–4 and proofs/cuts).",
         ),
         f'<section class="panel">{strip}</section>'
         + panel(

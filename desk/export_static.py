@@ -196,7 +196,9 @@ def build_event_stream(board, surplus=()):
             "path": row["path"],
             "filename": row["path"].rsplit("/", 1)[-1],
             "run_id": row["run_id"],
-            "winning_pr": row["winning_pr"],
+            "winning_pr": row.get("winning_pr"),
+            "winning_handin_id": row.get("winning_handin_id"),
+            "winning_commit_sha": row.get("winning_commit_sha"),
             "proof_sha256": row["proof_sha256"],
         }
         if ident["hide_login"]:
@@ -445,19 +447,34 @@ def build_search_index(units, board, surplus, vocab, notes, methods, letters):
     for r in surplus or ():
         ident = public_identity(r["actor_id"], r["login"], prefs_by_actor)
         who = ident["public_name"]
+        win_pr = r.get("winning_pr")
+        win_hid = r.get("winning_handin_id")
+        win_sha = r.get("winning_commit_sha")
+        if win_pr is not None:
+            win_str = f"PR #{win_pr}"
+        elif win_hid:
+            win_str = f"handin {str(win_hid)[:12]}"
+        elif win_sha:
+            win_str = f"commit {str(win_sha)[:8]}"
+        else:
+            win_str = "direct hand-in"
         docs.append(
             {
                 "type": "surplus",
                 "id": f"PR#{r['pr']}",
                 "title": f"PR #{r['pr']} · {r['unit_id']} · {who} (checked_surplus)",
-                "snippet": f"0 pts · winner PR #{r['winning_pr']}",
+                "snippet": f"0 pts · winner {win_str}",
                 "url": f"/units/{r['unit_id']}",
                 "status": "surplus",
                 "points": 0,
                 "tokens": f"surplus pr {r['pr']} {r['unit_id']} {who}".lower(),
             }
         )
-    handles = Counter(a["login"].casefold() for a in board.get("contributors", ()))
+    handles = Counter(
+        a["login"].casefold()
+        for a in board.get("contributors", ())
+        if a.get("login") and not a.get("hide_login")
+    )
     for a in board.get("contributors", ()):
         if a.get("hide_login"):
             dn = a.get("display_name") or "withheld"

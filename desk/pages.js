@@ -140,9 +140,11 @@
       surplus_handin: ['竞争署名', 'runner-up credit'],
       surplus: ['竞争署名', 'runner-up credit'],
       path_already_settled: ['竞争署名', 'runner-up credit'],
+      parent_already_solved: ['父题已解', 'parent already solved'],
+      already_composed: ['已组合结算', 'already composed'],
       unleased: ['未租约落地', 'unleased'],
-      not_live_at_submission: ['未租约落地', 'unleased'],
-      practice: ['未租约落地', 'unleased'],
+      not_live_at_submission: ['提交时租约失效', 'lease expired at submit'],
+      practice: ['练习模式', 'practice'],
     };
     function pointsLabel(row) {
       var pts = Number((row && row.points) || 0);
@@ -203,7 +205,7 @@
               var ag = latest.agent_name ? ('.' + latest.agent_name) : '';
               var refPart = latest.pr != null
                 ? (' · PR #' + latest.pr)
-                : (latest.handin_id ? (' · ' + latest.handin_id) : '');
+                : (latest.handin_id ? (' · handin ' + String(latest.handin_id).slice(0, 12)) : '');
               tickerLink.textContent =
                 shortUnitId(latest.unit_id) + ' · ' + who + ag + mod + ' (' + pointsLabel(latest) + ')' + refPart;
               var unitPrefix = headUrl.slice(0, headUrl.length - '/desk/head'.length);

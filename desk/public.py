@@ -693,8 +693,14 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
             comp = compositions.get(uid)
             if not comp or row.get("reason") == "awaiting_composition":
                 continue
-            comp_prs = {a["pr"] for a in comp.get("authors", ())}
-            if row.get("pr") not in comp_prs:
+            comp_prs = {a["pr"] for a in comp.get("authors", ()) if a.get("pr") is not None}
+            comp_handins = {
+                a["handin_id"] for a in comp.get("authors", ()) if a.get("handin_id") is not None
+            }
+            if row.get("pr") is not None:
+                if row["pr"] not in comp_prs:
+                    continue
+            elif row.get("handin_id") not in comp_handins:
                 continue
         if uid not in winners or _contrib_order_key(row) < _contrib_order_key(winners[uid]):
             winners[uid] = row
@@ -751,7 +757,9 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
             "statement_sha256": stmt_sha,
             "points": 0,
             "reason": "checked_surplus",
-            "winning_pr": winners[uid]["pr"],
+            "winning_pr": winners[uid].get("pr"),
+            "winning_handin_id": winners[uid].get("handin_id"),
+            "winning_commit_sha": winners[uid].get("merge_sha"),
         }
         if ident["hide_login"]:
             item["hide_login"] = True

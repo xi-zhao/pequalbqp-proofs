@@ -157,6 +157,8 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
 
         json_routes = (
             "/desk/head",
+            "/desk/handins",
+            "/desk/leaderboard",
             "/desk/live.json",
             "/desk/surplus",
             "/desk/leaderboard/windowed?window=all",
@@ -265,13 +267,13 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
         by_track = {n["track"]: n for n in notes}
         self.assertNotIn("L-end-4/5/6", by_track["end"]["summary_zh"])
         self.assertNotIn("L-end-4/5/6", by_track["end"]["summary_en"])
+        self.assertNotIn("L-end-4 已合入", by_track["end"]["summary_zh"])
+        self.assertNotIn("L-end-4 is landed", by_track["end"]["summary_en"])
         self.assertIn("L-end-4", by_track["end"]["summary_zh"])
         self.assertIn("L-end-5/6", by_track["end"]["summary_zh"])
         self.assertNotEqual(by_track["fnd"]["priority"], "DONE")
-        self.assertIn("7", by_track["fnd"]["summary_zh"])
-        self.assertIn("11", by_track["fnd"]["summary_zh"])
-        self.assertIn("7", by_track["fnd"]["summary_en"])
-        self.assertIn("11", by_track["fnd"]["summary_en"])
+        self.assertNotIn("11 题中已合入 7 题", by_track["fnd"]["summary_zh"])
+        self.assertNotIn("7 of 11", by_track["fnd"]["summary_en"])
 
         for lang in ("zh", "en"):
             pcode, _, plan_html = self.request(f"/plan?lang={lang}")
@@ -507,7 +509,7 @@ assert.strictEqual(card2.children[0].textContent, 'AL');
   assert.ok(tickerText.textContent.includes('L-child-a1b2c3d4a1…'), tickerText.textContent);
   assert.ok(tickerText.textContent.includes('hidden_fox'), tickerText.textContent);
   assert.ok(tickerText.textContent.includes('cut · awaiting composition'), tickerText.textContent);
-  assert.ok(tickerText.textContent.includes('hi_0123456789abcdef01234567'), tickerText.textContent);
+  assert.ok(tickerText.textContent.includes('handin hi_012345678'), tickerText.textContent);
   assert.ok(!tickerText.textContent.includes('(+0 pts)'), tickerText.textContent);
   assert.ok(!tickerText.textContent.includes('PR #null'), tickerText.textContent);
   assert.ok(!tickerText.textContent.includes('@null'), tickerText.textContent);
@@ -547,7 +549,7 @@ assert.strictEqual(card2.children[0].textContent, 'AL');
   await zhPoll();
   await new Promise(r => setTimeout(r, 0));
   assert.ok(tickerText.textContent.includes('withheld'), tickerText.textContent);
-  assert.ok(tickerText.textContent.includes('未租约落地'), tickerText.textContent);
+  assert.ok(tickerText.textContent.includes('提交时租约失效'), tickerText.textContent);
   assert.strictEqual(tickerText.getAttribute('href'), '/sub/units/L-fnd-5');
 
   zhPayload = {

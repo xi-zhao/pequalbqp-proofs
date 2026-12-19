@@ -17,7 +17,7 @@ MAX_SPLIT_BYTES = 128 * 1024
 MAX_SPLIT_CHILD_CHARS = 2000
 MAX_SPLIT_DEPTH = 6
 DEFAULT_CLAIM_LEASE_S = 4200
-ACCEPTED_LAND_TIMEOUT_S = 1800
+ACCEPTED_LAND_TIMEOUT_S = 4200
 MIN_CLAIM_LEASE_S = 60
 MAX_CLAIM_LEASE_S = 5400
 MAX_FAULT_RETRIES = 2
@@ -130,7 +130,52 @@ def _compatible_kind(unit, kind):
     return False
 
 
-def _resolve_path(c, ledger, unit_id, kind, content, raw_path):
+def _next_free_reduction_path(c, ledger, unit_id, slug):
+    used = set(ledger.landed)
+    used.update(r[0] for r in c.execute("SELECT path FROM receipts WHERE unit_id=? AND kind='merged'", (unit_id,)))
+    used.update(
+        r[0]
+        for r in c.execute(
+            "SELECT path FROM handins WHERE unit_id=? AND status IN ('queued','judging','accepted','landed')",
+            (unit_id,),
+        )
+    )
+    for idx in range(1, 1000):
+        cand = f"{PREFIX}R_{slug}_{idx}.lean"
+        if cand not in used:
+            return cand
+    _fail(409, "no available reduction path slots for this unit")
+
+
+def _check_active_reduction_slot(c, ledger, unit_id, slug, cand, *, lease_id=None, proof_sha256=None, dry_run=False):
+    if not dry_run and lease_id is not None and proof_sha256 is not None:
+        conflict = c.execute(
+            """SELECT 1 FROM handins
+               WHERE path=? AND status IN ('queued','judging','accepted')
+                 AND NOT (lease_id=? AND unit_id=? AND kind='reduce' AND proof_sha256=?)
+               LIMIT 1""",
+            (cand, lease_id, unit_id, proof_sha256),
+        ).fetchone()
+    else:
+        conflict = c.execute(
+            "SELECT 1 FROM handins WHERE path=? AND status IN ('queued','judging','accepted') LIMIT 1",
+            (cand,),
+        ).fetchone()
+    if conflict is not None:
+        next_cand = _next_free_reduction_path(c, ledger, unit_id, slug)
+        _fail(
+            409,
+            f"reduction slot {cand} is already claimed by an active hand-in; pick the next free slot ({next_cand})",
+            refused="slot-taken",
+            reason_code="slot_taken",
+            path=cand,
+            next_path=next_cand,
+            fact=f"Reduction path {cand} is currently claimed by an active queued/judging/accepted hand-in.",
+            fix=f"Rename your reduction theorem to the next free slot ({next_cand}) and resubmit.",
+        )
+
+
+def _resolve_path(c, ledger, unit_id, kind, content, raw_path, *, lease_id=None, proof_sha256=None, dry_run=False):
     if raw_path is not None:
         _req(isinstance(raw_path, str) and 1 <= len(raw_path) <= 200, "invalid proof path")
         m = OUTSIDE_PATH_RE.fullmatch(raw_path)
@@ -146,6 +191,11 @@ def _resolve_path(c, ledger, unit_id, kind, content, raw_path):
         is_cut = bool(m[2])
         _req(parsed_uid == unit_id, "proof path does not match unit")
         _req(is_cut == (kind == "reduce"), "proof path prefix does not match hand-in kind")
+        if kind == "reduce":
+            slug = unit_id[2:].replace("-", "_")
+            _check_active_reduction_slot(
+                c, ledger, unit_id, slug, raw_path, lease_id=lease_id, proof_sha256=proof_sha256, dry_run=dry_run
+            )
         return raw_path
 
     if kind in ("check", "refute"):
@@ -159,22 +209,13 @@ def _resolve_path(c, ledger, unit_id, kind, content, raw_path):
         re.M,
     )
     if m_thm:
-        return f"{PREFIX}R_{slug}_{m_thm.group(1)}.lean"
-
-    used = set(ledger.landed)
-    used.update(r[0] for r in c.execute("SELECT path FROM receipts WHERE unit_id=? AND kind='merged'", (unit_id,)))
-    used.update(
-        r[0]
-        for r in c.execute(
-            "SELECT path FROM handins WHERE unit_id=? AND status IN ('queued','judging','accepted','landed')",
-            (unit_id,),
+        cand = f"{PREFIX}R_{slug}_{m_thm.group(1)}.lean"
+        _check_active_reduction_slot(
+            c, ledger, unit_id, slug, cand, lease_id=lease_id, proof_sha256=proof_sha256, dry_run=dry_run
         )
-    )
-    for idx in range(1, 1000):
-        cand = f"{PREFIX}R_{slug}_{idx}.lean"
-        if cand not in used:
-            return cand
-    _fail(409, "no available reduction path slots for this unit")
+        return cand
+
+    return _next_free_reduction_path(c, ledger, unit_id, slug)
 
 
 def _parse_split_json(raw, unit_id):
@@ -406,9 +447,19 @@ def submit(c, ledger, actor, body, now):
         _fail(404, "unknown unit")
     _req(_compatible_kind(unit, kind), f"unit {unit_id} does not support kind={kind}")
 
-    path = _resolve_path(c, ledger, unit_id, kind, content, body.get("path"))
     proof_bytes = content.encode("utf-8")
     proof_sha256 = sha256(proof_bytes).hexdigest()
+    path = _resolve_path(
+        c,
+        ledger,
+        unit_id,
+        kind,
+        content,
+        body.get("path"),
+        lease_id=lease_id,
+        proof_sha256=proof_sha256,
+        dry_run=dry_run,
+    )
     statement_sha256 = _digest(unit["statement"])
 
     if not dry_run:
@@ -436,10 +487,26 @@ def submit(c, ledger, actor, body, now):
     if not dry_run:
         cd = fairness.cooldown_info(c, actor["id"], now)
         if cd["active"]:
+            if cd.get("in_flight_blocked") and not cd.get("rejection_active"):
+                _fail(
+                    429,
+                    f"in-flight hand-in limit reached ({cd['in_flight']}/{cd['in_flight_limit']} queued or judging)",
+                    refused="cool-down",
+                    reason_code="in_flight_limit",
+                    retry_after_s=cd["retry_after_s"],
+                    in_flight=cd["in_flight"],
+                    in_flight_limit=cd["in_flight_limit"],
+                    fact=(
+                        f"Account already has {cd['in_flight']} in-flight hand-ins "
+                        f"(tier limit is {cd['in_flight_limit']})."
+                    ),
+                    fix="wait for an in-flight hand-in to finish judging before submitting another",
+                )
             _fail(
                 429,
                 "cool-down active after repeated rejected hand-ins",
                 refused="cool-down",
+                reason_code="cool_down",
                 retry_after_s=cd["retry_after_s"],
                 cooldown_until=cd["cooldown_until"],
                 consecutive_rejections=cd["consecutive_rejections"],
@@ -608,9 +675,9 @@ def claim(c, ledger, body, now):
         (now, now, MAX_FAULT_RETRIES),
     )
     # Landing crash recovery: if a kernel-accepted hand-in was not landed within
-    # ACCEPTED_LAND_TIMEOUT_S (30m, exceeding the 25m judge slot timeout so fast slots in a
-    # 4-slot batch are never requeued while waiting for slower siblings), requeue it so the
-    # next sweep lands it.
+    # ACCEPTED_LAND_TIMEOUT_S (70m, matching DEFAULT_CLAIM_LEASE_S and exceeding the 62m
+    # max judge slot timeout so fast slots are never requeued while waiting for slow
+    # siblings), requeue it so the next sweep lands it.
     accepted_land_cutoff = now - ACCEPTED_LAND_TIMEOUT_S
     c.execute(
         """UPDATE handins
@@ -685,7 +752,7 @@ def claim(c, ledger, body, now):
         return {"claimed": True, "handin": payload}
 
 
-def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger):
+def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger, *, check_reduce_policy=True):
     if verdict_doc is None:
         return None, None, None, None, None
     _req(isinstance(verdict_doc, dict), "verdict must be a JSON object")
@@ -713,10 +780,11 @@ def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger):
             and len(set(kids)) == len(kids),
             "accepted reduce verdict requires 2..4 distinct valid child propositions",
         )
-        unit = catalog.get(row["unit_id"])
-        if unit is not None:
-            _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
-        _check_split_fanout(c, ledger, row["actor_id"], kids)
+        if check_reduce_policy:
+            unit = catalog.get(row["unit_id"])
+            if unit is not None:
+                _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
+            _check_split_fanout(c, ledger, row["actor_id"], kids)
     verdict_json = _canon_json(verdict_doc)
     verdict_sha256 = _digest(verdict_json)
     rc = verdict_doc.get("reason_code")
@@ -783,8 +851,9 @@ def verdict(c, ledger, body, now):
 
     study = ledger.study(c)
     catalog = ledger.catalog(study)
+    verdict_doc = body.get("verdict")
     verdict_json, verdict_sha256, rc, fact, fix = _validate_verdict_doc(
-        c, row, status, body.get("verdict"), catalog, study, ledger
+        c, row, status, verdict_doc, catalog, study, ledger, check_reduce_policy=False
     )
     if top_rc is not None and rc is not None:
         _req(top_rc == rc, "conflicting verdict reason_code")
@@ -881,6 +950,39 @@ def verdict(c, ledger, body, now):
                 "verdict_sha256": verdict_sha256,
                 "judged_at": now,
             }
+
+        if status == "accepted" and row["kind"] == "reduce" and isinstance(verdict_doc, dict):
+            from .ledger import DeskError
+
+            kids = verdict_doc.get("children")
+            try:
+                unit = catalog.get(row["unit_id"])
+                if unit is not None:
+                    _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
+                _check_split_fanout(c, ledger, row["actor_id"], kids)
+            except DeskError as exc:
+                if exc.status not in (400, 409):
+                    raise
+                raw_refused = exc.details.get("refused") or "split_invalid"
+                rej_rc = str(raw_refused).replace("-", "_")
+                rej_fact = str(exc.details.get("fact") or exc.message)[:2000]
+                rej_fix = str(exc.details.get("fix") or "")[:2000]
+                c.execute(
+                    """UPDATE handins
+                       SET status='rejected', verdict_json=?, verdict_sha256=?,
+                           reason_code=?, fact=?, fix=?, judged_at=?
+                       WHERE id=?""",
+                    (verdict_json, verdict_sha256, rej_rc, rej_fact, rej_fix, now, hid),
+                )
+                return {
+                    "id": hid,
+                    "status": "rejected",
+                    "verdict_sha256": verdict_sha256,
+                    "reason_code": rej_rc,
+                    "fact": rej_fact,
+                    "fix": rej_fix,
+                    "judged_at": now,
+                }
 
         c.execute(
             """UPDATE handins
@@ -1005,13 +1107,27 @@ def public_queue_view(c, now, *, unit_id=None, status=None, handin_id=None, limi
                 }
             )
 
+        has_prefs = bool(
+            c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+            ).fetchone()
+        )
+        prefs_sel = (
+            "ip.display_name AS pref_display_name, ip.hide_login AS pref_hide_login"
+            if has_prefs
+            else "NULL AS pref_display_name, 0 AS pref_hide_login"
+        )
+        prefs_join = "LEFT JOIN identity_prefs ip ON ip.actor_id = h.actor_id" if has_prefs else ""
+
         for r in c.execute(
             f"""SELECT h.id, h.unit_id, h.kind, h.path, h.status, h.proof_sha256,
                        h.statement_sha256, h.retry_count, h.reason_code, h.fact, h.fix,
                        h.landed_commit_sha, h.created_at, h.claimed_at, h.judged_at, h.landed_at,
                        h.actor_id, h.login, h.agent_name, h.model,
+                       {prefs_sel},
                        x.points AS settled_points, x.reason AS settled_reason
                 FROM handins h
+                {prefs_join}
                 LEFT JOIN contributions x ON x.handin_id = h.id
                 WHERE h.status IN ('landed','rejected','fault'){extra_sql}
                 ORDER BY coalesce(h.landed_at, h.judged_at, h.created_at) DESC, h.rowid DESC
@@ -1033,18 +1149,25 @@ def public_queue_view(c, now, *, unit_id=None, status=None, handin_id=None, limi
                 "judged_at": r["judged_at"],
             }
             if r["status"] == "landed":
+                hide = bool(r["pref_hide_login"])
+                dn = r["pref_display_name"]
                 item.update(
                     {
                         "landed_commit_sha": r["landed_commit_sha"],
                         "landed_at": r["landed_at"],
                         "actor_id": r["actor_id"],
-                        "login": r["login"],
+                        "login": None if hide else r["login"],
                         "agent_name": r["agent_name"],
                         "model": r["model"],
                         "points": r["settled_points"] if r["settled_points"] is not None else 0,
                         "reason": r["settled_reason"] or r["reason_code"] or "surplus_handin",
                     }
                 )
+                if dn is not None:
+                    item["display_name"] = dn
+                if hide:
+                    item["hide_login"] = True
+                    item.setdefault("display_name", dn)
             else:
                 item.update({"fact": r["fact"], "fix": r["fix"]})
             recent.append(item)

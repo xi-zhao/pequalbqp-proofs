@@ -1251,10 +1251,58 @@ class Ledger:
                 latest_login[actor] = row['at']
             account['points'] += row['points']
         attribution.attach(c, board)
+        hidden_prefs = {}
+        if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
+        ).fetchone():
+            for aid, dn, hl in c.execute(
+                "SELECT actor_id, display_name, hide_login FROM identity_prefs WHERE hide_login != 0"
+            ):
+                if hl:
+                    hidden_prefs[aid] = dn
+
+        def _redact_entry(entry):
+            aid = entry.get("actor_id")
+            if aid not in hidden_prefs:
+                return entry
+            out = dict(entry)
+            out["login"] = None
+            out["hide_login"] = True
+            dn = hidden_prefs[aid]
+            if dn is not None:
+                out["display_name"] = dn
+            return out
+
+        def _redact_comps(comps):
+            if not hidden_prefs or not comps:
+                return comps
+            return {
+                k: {**rec, "authors": [_redact_entry(a) for a in rec["authors"]]}
+                if "authors" in rec
+                else dict(rec)
+                for k, rec in comps.items()
+            }
+
+        if hidden_prefs:
+            contributors = [
+                _redact_entry(u)
+                for u in sorted(board.values(), key=lambda u: (-u["points"], u["actor_id"]))
+            ]
+            rows = [_redact_entry(r) for r in rows]
+            predictions = [_redact_entry(f) for f in predictions]
+            compositions = _redact_comps(study.closed)
+            archived_compositions = _redact_comps(study.archived)
+        else:
+            contributors = sorted(
+                board.values(), key=lambda u: (-u["points"], u["actor_id"])
+            )
+            compositions = study.closed
+            archived_compositions = study.archived
+
         return {
             "schema": "pbqp-leaderboard/1",
-            "compositions": study.closed,
-            "archived_compositions": study.archived,
+            "compositions": compositions,
+            "archived_compositions": archived_compositions,
             "forecasts": predictions,
             "forecast_points": len(predictions) * forecasts.POINTS,
             "proof_points": sum(row['points'] for row in rows),
@@ -1262,8 +1310,6 @@ class Ledger:
             "repo": self.repo,
             "latest_merge_at": rows[0]["merged_at"] if rows else None,
             "total_points": sum(u["points"] for u in board.values()),
-            "contributors": sorted(
-                board.values(), key=lambda u: (-u["points"], u["actor_id"])
-            ),
+            "contributors": contributors,
             "contributions": rows,
         }
