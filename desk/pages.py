@@ -4,6 +4,7 @@ import bisect
 from collections import Counter
 from datetime import datetime, timezone
 from functools import lru_cache
+import hashlib
 from html import escape, unescape
 import os
 from pathlib import Path
@@ -72,6 +73,7 @@ STYLE = Path(__file__).with_name("pages.css").read_text(encoding="utf-8") + (
 )
 JS_PATH = "/desk/assets/pages.js"
 JS_ASSET = JsAsset(Path(__file__).with_name("pages.js").read_text(encoding="utf-8"))
+JS_VERSION = hashlib.sha256(JS_ASSET.encode("utf-8")).hexdigest()[:8]
 INSTALL_PATH = "/pbqp/install.sh"
 _INSTALL_TEMPLATE = (
     Path(__file__).resolve().parents[1] / "tools" / "install-pbqp.sh"
@@ -606,7 +608,7 @@ def page(
         f"{ticker}"
         f'<main id="main"><div class="wrap stack">{heading_block}{content}</div></main>'
         f"{_footer_html(repo_name, lang)}"
-        f'<script src="{JS_PATH}" defer></script>'
+        f'<script src="{JS_PATH}?v={JS_VERSION}" defer></script>'
         "</body></html>"
     )
 

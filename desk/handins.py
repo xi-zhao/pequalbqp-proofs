@@ -17,6 +17,7 @@ MAX_SPLIT_BYTES = 128 * 1024
 MAX_SPLIT_CHILD_CHARS = 2000
 MAX_SPLIT_DEPTH = 6
 DEFAULT_CLAIM_LEASE_S = 4200
+ACCEPTED_LAND_TIMEOUT_S = 1800
 MIN_CLAIM_LEASE_S = 60
 MAX_CLAIM_LEASE_S = 5400
 MAX_FAULT_RETRIES = 2
@@ -605,6 +606,33 @@ def claim(c, ledger, body, now):
                judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
            WHERE status='judging' AND claim_expires_at <= ? AND retry_count < ?""",
         (now, now, MAX_FAULT_RETRIES),
+    )
+    # Landing crash recovery: if a kernel-accepted hand-in was not landed within
+    # ACCEPTED_LAND_TIMEOUT_S (30m, exceeding the 25m judge slot timeout so fast slots in a
+    # 4-slot batch are never requeued while waiting for slower siblings), requeue it so the
+    # next sweep lands it.
+    accepted_land_cutoff = now - ACCEPTED_LAND_TIMEOUT_S
+    c.execute(
+        """UPDATE handins
+           SET status='fault', reason_code='land_timeout',
+               fact='Accepted hand-in failed to land after maximum retries',
+               fix='Inspect landing workflow logs and resubmit if the unit is still open.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='accepted' AND landed_commit_sha IS NULL
+             AND coalesce(judged_at, created_at) <= ? AND retry_count >= ?""",
+        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
+    )
+    c.execute(
+        """UPDATE handins
+           SET status='queued', retry_count=retry_count + 1,
+               reason_code='land_retry',
+               fact='Previous landing attempt did not complete; requeued to verify and land.',
+               judged_at=?,
+               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
+           WHERE status='accepted' AND landed_commit_sha IS NULL
+             AND coalesce(judged_at, created_at) <= ? AND retry_count < ?""",
+        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
     )
     prune_terminal_payloads(c, now)
 
