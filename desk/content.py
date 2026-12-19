@@ -230,7 +230,7 @@ def paper_credits(note, board, surplus=()):
             a["units"].append(row["unit_id"])
     authors = sorted(
         by_actor.values(),
-        key=lambda x: (-x["points"], -x["settled_proofs"], x["login"].casefold()),
+        key=lambda x: (-x["points"], -x["settled_proofs"], (x.get("login") or "").casefold()),
     )
     for a in authors:
         a["prs"] = sorted(a["prs"])

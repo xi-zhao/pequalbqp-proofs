@@ -5,6 +5,7 @@ import sqlite3
 FRESH_WINDOW_S = 15 * 60
 COOLDOWN_SCHEDULE_S = (0, 0, 5 * 60, 15 * 60, 60 * 60)
 INFLIGHT_LIMIT_BY_TIER = {0: 3, 1: 6, 2: 12, 3: 24, 4: 48}
+RACE_LOSS_REJECTION_CODES = frozenset({"path_already_exists", "superseded_before_land"})
 
 TIER_DEFS = (
     {
@@ -167,7 +168,7 @@ def cooldown_info(c, actor_id, now):
     inflight_limit = INFLIGHT_LIMIT_BY_TIER[0]
     try:
         rows = c.execute(
-            """SELECT h.status, coalesce(h.judged_at, h.created_at) AS at, coalesce(l.price, 0) AS lease_price
+            """SELECT h.status, h.reason_code, coalesce(h.judged_at, h.created_at) AS at, coalesce(l.price, 0) AS lease_price
                FROM handins h
                LEFT JOIN leases l ON l.id = h.lease_id
                WHERE h.actor_id = ? AND h.status IN ('rejected', 'accepted', 'landed')
@@ -179,6 +180,8 @@ def cooldown_info(c, actor_id, now):
                 if int(row["lease_price"] or 0) <= 0:
                     continue
                 break
+            if row["reason_code"] in RACE_LOSS_REJECTION_CODES:
+                continue
             if last_rejected_at is None:
                 last_rejected_at = int(row["at"])
             consecutive += 1
@@ -202,6 +205,8 @@ def cooldown_info(c, actor_id, now):
     retry_after_s = (raw_until - now) if rejection_active else (60 if inflight_blocked else 0)
     return {
         "active": active,
+        "rejection_active": rejection_active,
+        "in_flight_blocked": inflight_blocked,
         "consecutive_rejections": consecutive,
         "penalty_s": penalty_s,
         "last_rejected_at": last_rejected_at,

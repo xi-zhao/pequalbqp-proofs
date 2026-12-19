@@ -399,11 +399,13 @@ class DoctrineAuthApiTests(unittest.TestCase):
 
         _, _, board1 = self.req("/desk/leaderboard")
         c1 = board1["contributors"][0]
-        self.assertEqual(c1["login"], "alice")
+        self.assertIsNone(c1["login"])
         self.assertEqual(c1["display_name"], "quantum_fox.1")
         self.assertTrue(c1["hide_login"])
+        self.assertIsNone(board1["forecasts"][0]["login"])
+        self.assertTrue(board1["forecasts"][0]["hide_login"])
 
-        # Clear pseudonym back to null -> never emit display_name: None
+        # Clear pseudonym back to null -> never emit display_name: None and restore login
         self.req(
             "/desk/profile",
             method="POST",
@@ -411,6 +413,7 @@ class DoctrineAuthApiTests(unittest.TestCase):
             token=token,
         )
         _, _, board2 = self.req("/desk/leaderboard")
+        self.assertEqual(board2["contributors"][0]["login"], "alice")
         self.assertNotIn("display_name", board2["contributors"][0])
         self.assertNotIn("hide_login", board2["contributors"][0])
 

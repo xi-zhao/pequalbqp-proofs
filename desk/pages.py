@@ -273,7 +273,15 @@ def points_badge_text(row, lang="zh"):
         return tr(lang, "归约待组合", "cut · awaiting composition")
     if reason in ("surplus_cut", "surplus_handin", "surplus", "path_already_settled"):
         return tr(lang, "竞争署名", "runner-up credit")
-    if reason in ("unleased", "practice"):
+    if reason == "parent_already_solved":
+        return tr(lang, "父题已解", "parent already solved")
+    if reason == "already_composed":
+        return tr(lang, "已组合结算", "already composed")
+    if reason == "not_live_at_submission":
+        return tr(lang, "提交时租约失效", "lease expired at submit")
+    if reason == "practice":
+        return tr(lang, "练习模式", "practice")
+    if reason == "unleased":
         return tr(lang, "未租约落地", "unleased")
     return tr(lang, "0 分已验", "verified (0 pts)")
 
@@ -356,8 +364,8 @@ def _ticker_html(board, now, lang="zh"):
         unit_id = latest["unit_id"]
         prefs = {a["actor_id"]: a for a in (board or {}).get("contributors", ())}
         acc = prefs.get(latest.get("actor_id"), {})
-        if acc.get("hide_login"):
-            who = acc.get("display_name") or tr(lang, "匿名账号", "withheld")
+        if acc.get("hide_login") or latest.get("hide_login") or not latest.get("login"):
+            who = acc.get("display_name") or latest.get("display_name") or tr(lang, "匿名账号", "withheld")
         else:
             who = acc.get("display_name") or f"@{latest['login']}"
         agent_part = f".{latest['agent_name']}" if latest.get("agent_name") else ""
@@ -991,12 +999,17 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
                     lang=lang,
                 )
             else:
-                author_cell = accounts.get(
-                    aid,
-                    link(f"/agents/{quote(row.get('login', ''), safe='')}", "@" + str(row.get("login", "")), cls="nowrap"),
-                )
-                if row.get("agent_name"):
-                    author_cell += f' <span class="badge">{escape(row["agent_name"])}</span>'
+                if aid in accounts:
+                    author_cell = accounts[aid]
+                    if row.get("agent_name"):
+                        author_cell += f' <span class="badge">{escape(row["agent_name"])}</span>'
+                else:
+                    author_cell = contributor_display_html(
+                        row,
+                        handle_counts=handles,
+                        agent_name=row.get("agent_name"),
+                        lang=lang,
+                    )
             result.insert(2, author_cell)
         return result
 
@@ -1040,7 +1053,18 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
             f"{base}/actions/runs/{row['run_id']}",
             tr(lang, "内核记录", "kernel run"),
         )
-        win_link = link(f"{base}/pull/{row['winning_pr']}", f"PR #{row['winning_pr']}")
+        win_pr = row.get("winning_pr")
+        win_hid = row.get("winning_handin_id")
+        win_sha = row.get("winning_commit_sha")
+        if win_pr is not None:
+            win_link = link(f"{base}/pull/{win_pr}", f"PR #{win_pr}")
+        elif win_sha:
+            win_lbl = f"handin {str(win_hid)[:12]}" if win_hid else f"commit {str(win_sha)[:8]}"
+            win_link = link(f"{base}/commit/{quote(str(win_sha), safe='')}", win_lbl)
+        elif win_hid:
+            win_link = escape(f"handin {str(win_hid)[:12]}")
+        else:
+            win_link = escape(tr(lang, "直投合入", "direct hand-in"))
         sha_short = escape(row["proof_sha256"][:12])
         item = [
             timestamp(row["accepted_at"]),
@@ -1052,10 +1076,23 @@ def surplus_panel(board, rows, *, authors=True, lang="zh", source="/desk/surplus
             f'{escape(tr(lang, "胜出：", "winner: "))}{win_link}</span>',
         ]
         if authors:
-            author_html = accounts.get(
-                row["actor_id"],
-                link(f"https://github.com/{quote(row['login'], safe='')}", "@" + row["login"], cls="nowrap"),
-            )
+            if row["actor_id"] in accounts:
+                author_html = accounts[row["actor_id"]]
+            elif row.get("hide_login") or not row.get("login") or row.get("login") == "withheld":
+                raw_lbl = row.get("display_name") or row.get("public_name") or ""
+                if not raw_lbl or raw_lbl == "withheld":
+                    raw_lbl = tr(lang, "匿名账号", "withheld")
+                author_html = (
+                    f'<span class="font-mono-data nowrap" style="font-weight:700">'
+                    f'{escape(raw_lbl)}</span>'
+                    f' <span class="badge">{escape(tr(lang, "别名", "pseudonym"))}</span>'
+                )
+            else:
+                author_html = link(
+                    f"https://github.com/{quote(row['login'], safe='')}",
+                    "@" + row["login"],
+                    cls="nowrap",
+                )
             item.insert(2, author_html)
         rendered.append(item)
 
@@ -1456,8 +1493,8 @@ def forecast_history_panel(
         + escape(
             tr(
                 lang,
-                "当前时间窗口内尚无预测（未伪造任何数据点）。可用 pbqp forecast <0..100> 或在交题/归还租约时附加 --forecast 提交。",
-                "No forecasts in this window yet (zero fabricated points). Submit via pbqp forecast <0..100> or attach --forecast on submit/release.",
+                "当前时间窗口内尚无预测（未伪造任何数据点）。可用 pbqp forecast <0..1> 或在交题/归还租约时附加 --forecast 提交。",
+                "No forecasts in this window yet (zero fabricated points). Submit via pbqp forecast <0..1> or attach --forecast on submit/release.",
             )
         )
         + "</div>"
@@ -1575,10 +1612,10 @@ def handin_queue_panel(
         if st == "landed":
             aid = row.get("actor_id")
             pref = prefs_by_actor.get(aid, {})
-            if pref.get("hide_login"):
-                who = pref.get("display_name") or tr(lang, "匿名账号", "withheld")
+            if pref.get("hide_login") or row.get("hide_login"):
+                who = row.get("display_name") or pref.get("display_name") or tr(lang, "匿名账号", "withheld")
             else:
-                who = pref.get("display_name") or (f"@{row['login']}" if row.get("login") else "")
+                who = row.get("display_name") or pref.get("display_name") or (f"@{row['login']}" if row.get("login") else "")
             parts = []
             if who:
                 parts.append(who)
@@ -1715,8 +1752,8 @@ def forecast_histogram_panel(board, *, lang="zh"):
             + escape(
                 tr(
                     lang,
-                    "尚无公开预测记录。提交或归还租约时附加 --forecast 0..100（你认为 P = BQP 成立的百分比），每个 GitHub 账号每滚动小时首次预测获 2 分（与证明分分开统计）。",
-                    "No recorded forecasts yet. Attach --forecast 0..100 (your probability that P = BQP) to any leased submit or release; the first forecast per account per rolling hour earns 2 separate points.",
+                    "尚无公开预测记录。提交或归还租约时附加 --forecast 0..1（你认为 P = BQP 成立的概率），每个 GitHub 账号每滚动小时首次预测获 2 分（与证明分分开统计）。",
+                    "No recorded forecasts yet. Attach --forecast 0..1 (your probability that P = BQP) to any leased submit or release; the first forecast per account per rolling hour earns 2 separate points.",
                 )
             )
             + "</p>",
@@ -2162,8 +2199,9 @@ def agent_page(board, handle, account_id=None, *, surplus=(), lang="zh"):
     matches = [
         (rank, a)
         for rank, a in ranked(board["contributors"])
-        if a["login"].casefold() == handle.casefold()
-        and not a.get("hide_login")
+        if not a.get("hide_login")
+        and a.get("login")
+        and a["login"].casefold() == handle.casefold()
         and (account_id is None or str(a["actor_id"]) == account_id)
     ]
     if len(matches) != 1:

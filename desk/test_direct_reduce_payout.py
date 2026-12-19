@@ -518,7 +518,7 @@ class DirectReducePayoutTests(unittest.TestCase):
         self.assertEqual(by_key[(41, None)], (0, "surplus_cut"))
         self.assertEqual(by_key[(None, sub_late["id"])], (0, "already_composed"))
 
-    def test_new_environment_archives_handin_composition_and_nested_reduce_keeps_ready_root_only(self):
+    def test_new_environment_archives_handin_composition_and_child_rejects_nested_reduce(self):
         tok_a = self._mint(test_ledger.ALICE)
         tok_b = self._mint(test_ledger.BOB)
         carol = {"id": 33, "login": "carol"}
@@ -530,23 +530,32 @@ class DirectReducePayoutTests(unittest.TestCase):
         )
         _, red1 = self._call("GET", "/desk/board?program=reduction")
         kids1 = {u["statement"]: u for u in red1["units"]}
+        self.assertFalse(kids1["N1"]["reductions"])
+        self.assertFalse(kids1["N2"]["reductions"])
 
+        # Nested reduction on L-child-* is rejected cleanly (matches frozen.child reductions=False,
+        # preventing uncomposable multi-depth deadlocks and desk_client validated_base_unit mismatches).
         self.now += 10
-        l_n1 = self._take(test_ledger.BOB, kids1["N1"]["id"], mode="reduce")
-        _, r_n1 = self._land_handin(
-            tok_b, l_n1["id"], kids1["N1"]["id"], "reduce", _reduce_lean(kids1["N1"]["id"], slot=1), children=["G1", "G2"]
-        )
-        self.assertEqual((r_n1["points"], r_n1["reason"]), (0, "awaiting_composition"))
         with self.ledger.tx() as c:
-            self.ledger.update(c, test_ledger.BOB, self.now, l_n1["id"], "reduced")
-        _, red2 = self._call("GET", "/desk/board?program=reduction")
-        kids2 = {u["statement"]: u for u in red2["units"]}
-        for stmt in ("G1", "G2"):
-            self.now += 10
-            l_g = self._take(carol, kids2[stmt]["id"])
-            _, r_g = self._land_handin(tok_c, l_g["id"], kids2[stmt]["id"], "check", _check_lean(kids2[stmt]["id"]))
-            self.assertEqual((r_g["points"], r_g["reason"]), (45, "leased"))
-        self.assertEqual(self._call("GET", "/desk/compositions")[1], [])
+            nested = self.ledger.next(c, test_ledger.BOB, self.now, unit=kids1["N1"]["id"], mode="reduce")
+        self.assertIsNone(nested["gap"])
+        self.assertIsNone(nested["lease"])
+
+        l_n1_direct = self._take(test_ledger.BOB, kids1["N1"]["id"])
+        st_bad_red, bad_red = self._call(
+            "POST",
+            "/desk/handin",
+            {
+                "lease": l_n1_direct["id"],
+                "unit": kids1["N1"]["id"],
+                "kind": "reduce",
+                "content": _reduce_lean(kids1["N1"]["id"], slot=1),
+            },
+            token=tok_b,
+        )
+        self.assertEqual(st_bad_red, 400, bad_red)
+        with self.ledger.tx() as c:
+            self.ledger.update(c, test_ledger.BOB, self.now, l_n1_direct["id"], "no-time")
 
         for stmt in ("N1", "N2"):
             self.now += 10

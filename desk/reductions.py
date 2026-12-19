@@ -196,7 +196,7 @@ class Study:
                     cut_env = ev["environment"]
                     statement = parent["statement"]
                     kids = [
-                        dict(frozen.child(s, imports, cut_env, practice), reductions=True)
+                        frozen.child(s, imports, cut_env, practice)
                         for s in kids_text
                     ]
                     forbidden_hashes = anc["statement_hashes"] | {ev["statement_sha256"]}
@@ -208,7 +208,7 @@ class Study:
                         paths.add(path)
                         continue
                     is_current = uid in units and cut_env == env
-                    spawn_children = cut_env == env and (uid in units or uid in self.children)
+                    spawn_children = is_current
                     sha_hex = ev["raw"]["proof_sha256"]
                 else:
                     a = ev["raw"]
@@ -255,16 +255,12 @@ class Study:
                 cuts[version][signature] = (ev, kids)
                 version_authors[version].add(actor_id)
                 for k in kids:
-                    if ev["is_handin"] and k["id"] in self.admitted:
-                        self.admitted[k["id"]] = dict(self.admitted[k["id"]], reductions=True)
-                    elif k["id"] not in self.admitted:
+                    if k["id"] not in self.admitted:
                         self.admitted[k["id"]] = k
                     support[k["id"]].add(version)
                     if not spawn_children:
                         continue
-                    if ev["is_handin"]:
-                        self.children[k["id"]] = dict(k, reductions=True)
-                    elif k["id"] not in self.children:
+                    if k["id"] not in self.children:
                         self.children[k["id"]] = k
                     self._units_by_id[k["id"]] = self.children[k["id"]]
                     self.origins[k["id"]].append(

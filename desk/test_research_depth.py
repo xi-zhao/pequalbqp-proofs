@@ -441,79 +441,65 @@ class ResearchDepthTests(unittest.TestCase):
         self._land_reduce(tok_a, lid0, "L-fnd-1", ["True", "1 = 1"], split_json=valid_split_0)
         self._call("POST", "/desk/release", {"lease": lid0, "reason": "reduced"}, token=tok_a)
 
-        # Build a 6-hop chain: L-fnd-1 (0) -> C1 (1) -> C2 (2) -> C3 (3) -> C4 (4) -> C5 (5) -> C6 (6)
-        chain_ids = ["L-fnd-1"]
-        prev_uid = "L-fnd-1"
-        for hop in range(1, 7):
-            self.now += 10
-            _, _, units_res = self._call("GET", "/desk/units?program=reduction")
-            target_stmt = "True" if hop == 1 else f"hop_{hop}_main"
-            child_unit = next(u for u in units_res["units"] if u["statement"] == target_stmt)
-            self.assertTrue(child_unit["reductions"])
-            chain_ids.append(child_unit["id"])
+        # Spawned L-child-* units advertise reductions=False (matching frozen.child) and reject nested splits cleanly
+        self.now += 10
+        _, _, units_res = self._call("GET", "/desk/units?program=reduction")
+        child_unit = next(u for u in units_res["units"] if u["statement"] == "True")
+        self.assertFalse(child_unit["reductions"])
+        with self.ledger.tx() as c:
+            st_study = self.ledger.study(c)
+            anc = st_study.ancestors(child_unit["id"])
+            self.assertEqual(anc["depth"], 1)
+            self.assertIn("L-fnd-1", anc["unit_ids"])
 
-            # Verify study.ancestors at each hop
-            with self.ledger.tx() as c:
-                st_study = self.ledger.study(c)
-                anc = st_study.ancestors(child_unit["id"])
-                self.assertEqual(anc["depth"], hop)
-                for earlier_id in chain_ids[:-1]:
-                    self.assertIn(earlier_id, anc["unit_ids"])
+        st_nested, _, nested_pk = self._call("GET", f"/desk/next?unit={child_unit['id']}&mode=reduce", token=tok_b)
+        self.assertEqual(st_nested, 200)
+        self.assertIsNone(nested_pk["gap"])
+        self.assertIsNone(nested_pk["lease"])
 
-            # Test 3-hop ancestor cycle rejection at hop=3 (C3 trying to cycle back to L-fnd-1, C1, or C2)
-            tok_curr = tok_b if hop % 2 == 1 else tok_a
-            _, _, pk = self._call("GET", f"/desk/next?unit={child_unit['id']}&mode=reduce", token=tok_curr)
-            lid_k = pk["lease"]["id"]
-            if hop == 3:
-                for cyc_stmt in (root_stmt, "True", "hop_2_main", "hop_3_main"):
-                    st_cyc, _, res_cyc = self._call(
-                        "POST",
-                        "/desk/handin",
-                        {
-                            "lease": lid_k,
-                            "unit": child_unit["id"],
-                            "kind": "reduce",
-                            "dry_run": True,
-                            "split_json": {
-                                "pbqp_split": 1,
-                                "parent": child_unit["id"],
-                                "children": [cyc_stmt, "fresh_branch_prop"],
-                                "lean": _reduce_lean(child_unit["id"]),
-                            },
-                        },
-                        token=tok_curr,
-                    )
-                    self.assertEqual((st_cyc, res_cyc["refused"]), (400, "split-cycle"))
+        # Verify multi-hop Study.ancestors cycle + MAX_SPLIT_DEPTH guards directly on synthetic lineage
+        from desk import handins as handins_mod
+        from desk.ledger import DeskError
 
-            if hop < 6:
-                next_kids = [f"hop_{hop + 1}_main", f"hop_{hop + 1}_side"]
-                split_k = {
-                    "pbqp_split": 1,
-                    "parent": child_unit["id"],
-                    "children": next_kids,
-                    "lean": _reduce_lean(child_unit["id"]),
-                }
-                self._land_reduce(tok_curr, lid_k, child_unit["id"], next_kids, split_json=split_k)
-                self._call("POST", "/desk/release", {"lease": lid_k, "reason": "reduced"}, token=tok_curr)
-            else:
-                # At depth == 6, attempting to split further must be refused synchronously with over-depth!
-                st_od, _, res_od = self._call(
-                    "POST",
-                    "/desk/handin",
-                    {
-                        "lease": lid_k,
-                        "unit": child_unit["id"],
-                        "kind": "reduce",
-                        "split_json": {
-                            "pbqp_split": 1,
-                            "parent": child_unit["id"],
-                            "children": ["too_deep_1", "too_deep_2"],
-                            "lean": _reduce_lean(child_unit["id"]),
-                        },
-                    },
-                    token=tok_curr,
+        class _SyntheticStudy:
+            def __init__(self):
+                self._units_by_id = {"L-fnd-1": {"id": "L-fnd-1", "statement": root_stmt}}
+                self.origins = {}
+                prev = "L-fnd-1"
+                prev_stmt = root_stmt
+                for hop in range(1, 7):
+                    cid = f"L-child-hop-{hop}"
+                    cstmt = f"hop_{hop}_main"
+                    self._units_by_id[cid] = {"id": cid, "statement": cstmt, "imports": ["PEqualBQP.Defs"]}
+                    self.origins[cid] = [{"parent": prev, "goal": digest(prev_stmt)}]
+                    prev, prev_stmt = cid, cstmt
+
+            def ancestors(self, uid):
+                from desk.reductions import Study
+                return Study.ancestors(self, uid)
+
+        syn = _SyntheticStudy()
+        self.assertEqual(syn.ancestors("L-child-hop-3")["depth"], 3)
+        for cyc_stmt in (root_stmt, "hop_1_main", "hop_2_main", "hop_3_main"):
+            with self.assertRaises(DeskError) as cm:
+                handins_mod._check_split_lineage(
+                    syn,
+                    self.ledger,
+                    syn._units_by_id["L-child-hop-3"],
+                    digest("hop_3_main"),
+                    [cyc_stmt, "fresh_branch_prop"],
                 )
-                self.assertEqual((st_od, res_od["refused"]), (400, "over-depth"))
+            self.assertEqual((cm.exception.status, cm.exception.details["refused"]), (400, "split-cycle"))
+
+        with self.assertRaises(DeskError) as cm_od:
+            handins_mod._check_split_lineage(
+                syn,
+                self.ledger,
+                syn._units_by_id["L-child-hop-6"],
+                digest("hop_6_main"),
+                ["too_deep_1", "too_deep_2"],
+            )
+        self.assertEqual((cm_od.exception.status, cm_od.exception.details["refused"]), (400, "over-depth"))
 
     def test_witnesses_and_notes_say_and_public_endpoint(self):
         # Unit-level exact Fraction witness verification
