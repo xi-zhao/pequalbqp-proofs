@@ -11,47 +11,43 @@ Unit tests check chosen paths in each module separately. This verifier parses ac
 
 ## Coverage Record
 
-**Sync commit**: `5aa8282` (also pinned in `SYNC_COMMIT` inside `.agents/skills/formal-verify-handin-protocol/scripts/verify_handin_formal.py`)
+**Sync commit**: `608e01c` (also pinned in `SYNC_COMMIT` inside `.agents/skills/formal-verify-handin-protocol/scripts/verify_handin_formal.py`)
 
-| File | Symbols covered | Lines at `5aa8282` | What the verifier extracts |
+| File | Symbols covered | Lines at `608e01c` | What the verifier extracts |
 | --- | --- | --- | --- |
-| `desk/handins.py` | `DEFAULT_CLAIM_LEASE_S`, `ACCEPTED_LAND_TIMEOUT_S`, `MAX_FAULT_RETRIES`, `ALLOWED_TRANSITIONS` | `19–47` | Timeout constants, retry bound, and terminal state definitions (`fault`, `landed`) |
-| `desk/handins.py` | `claim` | `647–740` | Atomic `WHERE id=? AND status='queued'` claim guard, expired `judging` requeue (`retry_count < MAX_FAULT_RETRIES`), and `accepted` `land_timeout` fault transition (`retry_count >= MAX_FAULT_RETRIES`) |
+| `desk/handins.py` | `DEFAULT_CLAIM_LEASE_S`, `MAX_CLAIM_LEASE_S`, `ACCEPTED_LAND_TIMEOUT_S`, `MAX_FAULT_RETRIES`, `ALLOWED_TRANSITIONS` | `19–47` | Timeout constants (`4800s`, `5400s`, `5400s`), retry bound (`2`), and terminal state definitions (`fault`, `landed`) |
+| `desk/handins.py` | `claim` | `647–730` | Atomic `WHERE id=? AND status='queued'` claim guard, expired `judging` requeue (`retry_count < MAX_FAULT_RETRIES`), and non-faulting `accepted` recovery (`land_retry`, never transitions `accepted` to terminal `fault`) |
 | `desk/handins.py` | `verdict` | `880–1025` | `cur_status == "landed"` idempotent short-circuit before `ALLOWED_TRANSITIONS` and `claim_token != row["claim_token"]` guard before status updates |
 | `desk/fairness.py` | `RACE_LOSS_REJECTION_CODES`, `cooldown_info` | `8, 161–205` | Exclusion of `path_already_exists` and `superseded_before_land` via `continue` before `consecutive += 1` |
 | `desk/ledger.py` | `Ledger.project`, `Ledger.score` | `963–1145` | `self.score(` delegation, `if h["path"] in paths:` path deduplication, `if solved and is_handin: value, reason = 0, "surplus_handin"`, and `solved = True` on the first direct proof |
-| `.github/scripts/judge_worker.py` | `_SECRET_ENV_VARS`, `LAND_CALLBACK_RETRIES`, `_land_via_attested_ff`, `_reconcile_landed_proof`, `cmd_land` | `35–60, 540–840` | All 8 scrubbed secrets before checker subprocesses, `verdict == "accepted"` + `proof_sha256` verification before landing, `POST /statuses/{sha}` (`PEqualBQP / Lean kernel = success`) strictly before `PATCH /git/refs/heads/{branch}`, `"force": False`, and `_reconcile_landed_proof` after `PATCH` |
-| `.github/workflows/judge-handin.yml` | Top-level `permissions`, `jobs.judge`, `jobs.collect`, `jobs.land` | `32–255` | Empty top-level permissions, read-only `judge` without landing secrets, empty-permission/secretless `collect`, `land` gated by `environment: land-by-push` + `sparse-checkout: .github/scripts`, and job/step `timeout-minutes` (`70`, `62`, `5`, `10`) |
+| `.github/scripts/judge_worker.py` | `_SECRET_ENV_VARS`, `LAND_CALLBACK_RETRIES`, `_land_via_attested_ff`, `_reconcile_landed_proof`, `cmd_land`, `--lease-s` default | `35–60, 540–920` | All 8 scrubbed secrets before checker subprocesses, `verdict == "accepted"` + `proof_sha256` verification before landing, `POST /statuses/{sha}` (`PEqualBQP / Lean kernel = success`) strictly before `PATCH /git/refs/heads/{branch}`, `"force": False`, `_reconcile_landed_proof` after `PATCH`, and `--lease-s` default (`4800s`) |
+| `.github/workflows/judge-handin.yml` | Top-level `permissions`, `jobs.judge`, `jobs.collect`, `jobs.land` | `32–255` | Empty top-level permissions, read-only `judge` without landing secrets, empty-permission/secretless `collect`, `land` gated by `environment: land-by-push` + `sparse-checkout: .github/scripts`, `--lease-s 4800`, and job/step `timeout-minutes` (`70`, `62`, `5`, `10`) |
 
 ### Did your change touch verified code?
 
 Run from the repository root:
 
 ```bash
-git diff 5aa8282 -- desk/handins.py desk/fairness.py desk/ledger.py .github/scripts/judge_worker.py .github/workflows/judge-handin.yml
+git diff 608e01c -- desk/handins.py desk/fairness.py desk/ledger.py .github/scripts/judge_worker.py .github/workflows/judge-handin.yml
 ```
 
 If this outputs any diff, or if you edited any of the five files above, run the formal verifier before opening or merging a PR.
 
 ## Properties Verified
 
-| Property | Plain-language promise | Harm if broken | Status at `5aa8282` |
+| Property | Plain-language promise | Harm if broken | Status at `608e01c` |
 | --- | --- | --- | --- |
 | `SplitPrivilegeIsolation` | The 4-slot `judge` job, `collect` job, and checker subprocess never receive `main` write credentials or landing secrets, and `land` never checks out untrusted proof files. | Malicious Lean proof code executing in `judge` mints a landing token or writes unverified commits to `main`. | **PASS** (unbounded Z3) |
 | `AtMostOneClaimOwner` | Two judge slots can never hold live valid claim tokens for the same hand-in at once, and a stale slot whose lease expired can never apply a verdict. | A crashed or slow slot overwrites a fresh slot's verdict and corrupts a valid proof's state. | **PASS** (unbounded 1-step induction) |
 | `NoUnattestedOrForceMainWrite` | `cmd_land` checks `verdict == "accepted"` and `proof_sha256`, posts `PEqualBQP / Lean kernel = success` before `PATCH refs/heads/main`, and always sets `force: False`. | `pequalbqp-lander[bot]` rewrites `main` history or fails branch protection with HTTP 409 or lands unverified bytes. | **PASS** (unbounded Z3) |
 | `SingleSettlementConservation` | Across concurrent races on one unit and repeated `landed` verdict callbacks, at most one direct hand-in earns `points > 0` for that unit. | Leaderboard points and tier unlocks are double-counted across racing agents or retried callbacks. | **PASS** (unbounded Z3) |
 | `NoRaceLoserCooldownPenalty` | A kernel-accepted hand-in that loses a landing race (`path_already_exists` or `superseded_before_land`) never increments `consecutive_rejections` or triggers a cool-down. | Honest agents with valid Lean 4 proofs get locked out for 5 to 60 minutes after losing a concurrent race. | **PASS** (universal `QF_LIA`) |
-| `LandedCommitNeverFaulted` | Once proof bytes are fast-forwarded onto `refs/heads/main`, no transient Desk callback failure or recovery sweep can transition that hand-in to terminal `status='fault'` (`land_timeout`, 0 points forever). | A contestant's Lean-verified proof is permanently merged on `main` while Desk permanently marks it `fault` with 0 points. | **FAIL (real finding at `5aa8282`)** (12-step BMC) |
-| `AcceptedTimeoutExceedsBatchWindow` | `ACCEPTED_LAND_TIMEOUT_S` strictly exceeds worst-case 4-slot batch wait (`judge + collect + land`), and `DEFAULT_CLAIM_LEASE_S` strictly exceeds `judge` job timeout. | A fast slot waiting on a slow sibling `reduce` slot is prematurely reclaimed mid-batch, wasting rebuilds or hitting `land_timeout`. | **FAIL (real finding at `5aa8282`)** (universal `QF_LIA`) |
+| `LandedCommitNeverFaulted` | Once proof bytes are fast-forwarded onto `refs/heads/main`, no transient Desk callback failure or recovery sweep can transition that hand-in to terminal `status='fault'` (`land_timeout`, 0 points forever). | A contestant's Lean-verified proof is permanently merged on `main` while Desk permanently marks it `fault` with 0 points. | **PASS** (12-step BMC) |
+| `AcceptedTimeoutExceedsBatchWindow` | `ACCEPTED_LAND_TIMEOUT_S` strictly exceeds worst-case 4-slot batch wait (`judge + collect + land`), and `DEFAULT_CLAIM_LEASE_S` strictly exceeds `judge` job timeout. | A fast slot waiting on a slow sibling `reduce` slot is prematurely reclaimed mid-batch, wasting rebuilds or hitting `land_timeout`. | **PASS** (universal `QF_LIA`) |
 
-### Open findings at sync commit `5aa8282`
+### Baseline status at sync commit `608e01c`
 
-Do not weaken either property to hide these findings. They are genuine bugs in the `5aa8282` code:
-
-1. **`LandedCommitNeverFaulted` (9-step counterexample)**: A hand-in survives 2 judge crashes/reclaims (`retry_count = 2 = MAX_FAULT_RETRIES`), passes Lean 4 on its 3rd attempt (`status = accepted`, `landed_commit_sha = NULL`), gets fast-forwarded onto `refs/heads/main` by `_land_via_attested_ff`, then hits a >27s Desk outage during `POST /desk/judge/verdict`. After `ACCEPTED_LAND_TIMEOUT_S` (4200s), the next `claim()` runs `desk/handins.py:678` (`WHERE status='accepted' AND landed_commit_sha IS NULL ... AND retry_count >= ?`), matching `2 >= 2` and setting terminal `status='fault', reason_code='land_timeout'` with 0 points forever.
-2. **`AcceptedTimeoutExceedsBatchWindow`**: `judge-handin.yml` sets `judge` `timeout-minutes: 70` (4200s), `collect` `5` (300s), and `land` `10` (600s), so a fast slot finishing in 1s can wait up to 5099s before `land` completes, exceeding `ACCEPTED_LAND_TIMEOUT_S = 4200s` by 899s. Meanwhile `DEFAULT_CLAIM_LEASE_S = 4200s` equals `judge`'s 70m timeout with 0s margin for runner startup, Docker pull, and verdict callback.
-
+All **7/7 properties pass** (`exit 0`, ~0.27s). Two protocol flaws caught during initial skill creation on `5aa8282` (`LandedCommitNeverFaulted` and `AcceptedTimeoutExceedsBatchWindow`) were resolved in `608e01c` (PR #73) and are now continuously guarded by this verifier.
 ## How to Run
 
 Prerequisite: `z3` on `PATH` (verified with `Z3 version 4.15.4 - 64 bit`; install on macOS via `brew install z3`, or on Linux via `apt-get install z3`).
@@ -68,7 +64,7 @@ For machine-readable output (extracted flags, sync drift, and counterexample arr
 python3 .agents/skills/formal-verify-handin-protocol/scripts/verify_handin_formal.py --json
 ```
 
-Exit code is `0` when all 7 properties pass, `1` when any property fails (including the two open findings above at `5aa8282`), and non-zero if `z3` is missing or errors out.
+Exit code is `0` when all 7 properties pass, `1` if any property fails, and non-zero if `z3` is missing or errors out.
 
 Keep running the offline Python test suites alongside the formal check:
 
@@ -92,7 +88,7 @@ How to tell them apart:
 
 1. Inspect changes since `SYNC_COMMIT`:
    ```bash
-   git diff 5aa8282 -- desk/handins.py desk/fairness.py desk/ledger.py .github/scripts/judge_worker.py .github/workflows/judge-handin.yml
+   git diff 608e01c -- desk/handins.py desk/fairness.py desk/ledger.py .github/scripts/judge_worker.py .github/workflows/judge-handin.yml
    ```
 2. Verify every extracted guard, SQL clause, and timeout bound in `scripts/verify_handin_formal.py` still matches the real code (for example, once `LandedCommitNeverFaulted` and `AcceptedTimeoutExceedsBatchWindow` are fixed in product code, confirm both flip from `FAIL` to `PASS` and exit status becomes `0`).
 3. **Prove the verifier can still fail**: introduce a temporary scratch break of the changed guard in the real code, confirm `verify_handin_formal.py` catches it with exit `1` and a readable trace, then revert the scratch break.

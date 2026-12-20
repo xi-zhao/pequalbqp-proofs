@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC_COMMIT = "5aa8282"
+SYNC_COMMIT = "608e01c"
 
 COVERED_FILES = (
     "desk/handins.py",
