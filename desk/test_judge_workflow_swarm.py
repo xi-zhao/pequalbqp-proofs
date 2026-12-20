@@ -87,7 +87,7 @@ class JudgeWorkflowStructureTest(unittest.TestCase):
             "gh-judge-${{ github.run_id }}-a${{ github.run_attempt }}-s${{ matrix.slot }}",
         )
         self.assertIn('--worker-id "$JUDGE_WORKER_ID"', claim["run"])
-        self.assertIn("--lease-s 4200", claim["run"])
+        self.assertIn("--lease-s 4800", claim["run"])
 
         upload = steps["Upload verified hand-in artifact for landing"]
         self.assertEqual(upload["if"], "steps.report.outputs.status == 'accepted'")

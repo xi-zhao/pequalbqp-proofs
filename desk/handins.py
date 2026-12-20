@@ -16,8 +16,8 @@ MAX_CONTENT_BYTES = 112 * 1024
 MAX_SPLIT_BYTES = 128 * 1024
 MAX_SPLIT_CHILD_CHARS = 2000
 MAX_SPLIT_DEPTH = 6
-DEFAULT_CLAIM_LEASE_S = 4200
-ACCEPTED_LAND_TIMEOUT_S = 4200
+DEFAULT_CLAIM_LEASE_S = 4800
+ACCEPTED_LAND_TIMEOUT_S = 5400
 MIN_CLAIM_LEASE_S = 60
 MAX_CLAIM_LEASE_S = 5400
 MAX_FAULT_RETRIES = 2
@@ -675,31 +675,22 @@ def claim(c, ledger, body, now):
         (now, now, MAX_FAULT_RETRIES),
     )
     # Landing crash recovery: if a kernel-accepted hand-in was not landed within
-    # ACCEPTED_LAND_TIMEOUT_S (70m, matching DEFAULT_CLAIM_LEASE_S and exceeding the 62m
-    # max judge slot timeout so fast slots are never requeued while waiting for slow
-    # siblings), requeue it so the next sweep lands it.
+    # ACCEPTED_LAND_TIMEOUT_S (90m, strictly exceeding the worst-case 85m 4-slot batch
+    # window: judge 70m + collect 5m + land 10m), requeue it so the next sweep reconciles
+    # or lands it. Never transition an already-accepted hand-in to terminal `fault`,
+    # because its commit may already exist on `main` awaiting idempotent settlement.
     accepted_land_cutoff = now - ACCEPTED_LAND_TIMEOUT_S
     c.execute(
         """UPDATE handins
-           SET status='fault', reason_code='land_timeout',
-               fact='Accepted hand-in failed to land after maximum retries',
-               fix='Inspect landing workflow logs and resubmit if the unit is still open.',
-               judged_at=?,
-               judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
-           WHERE status='accepted' AND landed_commit_sha IS NULL
-             AND coalesce(judged_at, created_at) <= ? AND retry_count >= ?""",
-        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
-    )
-    c.execute(
-        """UPDATE handins
-           SET status='queued', retry_count=retry_count + 1,
+           SET status='queued',
+               retry_count=CASE WHEN retry_count < ? THEN retry_count + 1 ELSE retry_count END,
                reason_code='land_retry',
                fact='Previous landing attempt did not complete; requeued to verify and land.',
                judged_at=?,
                judge_worker_id=NULL, claim_token=NULL, claimed_at=NULL, claim_expires_at=NULL
            WHERE status='accepted' AND landed_commit_sha IS NULL
-             AND coalesce(judged_at, created_at) <= ? AND retry_count < ?""",
-        (now, accepted_land_cutoff, MAX_FAULT_RETRIES),
+             AND coalesce(judged_at, created_at) <= ?""",
+        (MAX_FAULT_RETRIES, now, accepted_land_cutoff),
     )
     prune_terminal_payloads(c, now)
 

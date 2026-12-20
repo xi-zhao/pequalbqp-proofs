@@ -912,7 +912,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_claim = sub.add_parser("claim", help="Claim at most one queued hand-in from Desk")
     p_claim.add_argument("--desk-url", default="")
     p_claim.add_argument("--worker-id", default="")
-    p_claim.add_argument("--lease-s", type=int, default=4200)
+    p_claim.add_argument("--lease-s", type=int, default=4800)
     p_claim.add_argument("--out-dir", required=True)
     p_claim.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
 
