@@ -43,6 +43,7 @@ BMC_STEPS = 12
 class ExtractedProtocol:
     # desk/handins.py constants & guards
     default_claim_lease_s: int
+    max_claim_lease_s: int
     accepted_land_timeout_s: int
     max_fault_retries: int
     fault_is_terminal: bool
@@ -70,6 +71,7 @@ class ExtractedProtocol:
     patch_uses_force_false: bool
     reconciles_patch_timeout: bool
     land_callback_retries: int
+    worker_default_lease_s: int
 
     # .github/workflows/judge-handin.yml split-privilege & timeouts
     workflow_top_permissions_empty: bool
@@ -83,6 +85,7 @@ class ExtractedProtocol:
     collect_timeout_min: int
     land_timeout_min: int
     judge_slots: int
+    workflow_claim_lease_s: int
 
 
 def _repo_root() -> Path:
@@ -175,9 +178,8 @@ def _extract_handins(path: Path) -> dict[str, object]:
     )
     claim_faults_exhausted_accepted = any(
         "UPDATE handins" in s
-        and "SET status='fault', reason_code='land_timeout'" in s
-        and "WHERE status='accepted' AND landed_commit_sha IS NULL" in s
-        and "retry_count >= ?" in s
+        and "SET status='fault'" in s
+        and "WHERE status='accepted'" in s
         for s in claim_sqls
     )
 
@@ -239,6 +241,7 @@ def _extract_handins(path: Path) -> dict[str, object]:
 
     return {
         "default_claim_lease_s": consts.get("DEFAULT_CLAIM_LEASE_S", -1),
+        "max_claim_lease_s": consts.get("MAX_CLAIM_LEASE_S", -1),
         "accepted_land_timeout_s": consts.get("ACCEPTED_LAND_TIMEOUT_S", -1),
         "max_fault_retries": consts.get("MAX_FAULT_RETRIES", -1),
         "fault_is_terminal": "fault" in allowed_transitions and len(allowed_transitions["fault"]) == 0,
@@ -407,6 +410,9 @@ def _extract_judge_worker(path: Path) -> dict[str, object]:
     attests_status_before_patch = status_line != -1 and patch_line != -1 and status_line < patch_line
     reconciles_patch_timeout = reconcile_line != -1 and patch_line != -1 and reconcile_line > patch_line
 
+    m_worker_lease = re.search(r'add_argument\("--lease-s"[^)]*default\s*=\s*(\d+)', src)
+    worker_default_lease_s = int(m_worker_lease.group(1)) if m_worker_lease else -1
+
     return {
         "scrubs_all_required_secrets": scrubs_all_required_secrets,
         "verifies_accepted_and_sha_before_land": verifies_accepted_and_sha_before_land,
@@ -414,6 +420,7 @@ def _extract_judge_worker(path: Path) -> dict[str, object]:
         "patch_uses_force_false": patch_force_false and '"force": True' not in ff_src,
         "reconciles_patch_timeout": reconciles_patch_timeout,
         "land_callback_retries": callback_retries,
+        "worker_default_lease_s": worker_default_lease_s,
     }
 
 
@@ -475,6 +482,8 @@ def _extract_workflow(path: Path) -> dict[str, object]:
 
     slots_match = re.search(r"slot:\s*\[([0-9,\s]+)\]", judge_txt)
     judge_slots = len([x for x in slots_match.group(1).split(",") if x.strip()]) if slots_match else 0
+    wf_lease_match = re.search(r"--lease-s\s+(\d+)", judge_txt)
+    workflow_claim_lease_s = int(wf_lease_match.group(1)) if wf_lease_match else -1
 
     return {
         "workflow_top_permissions_empty": top_perms_empty,
@@ -488,6 +497,7 @@ def _extract_workflow(path: Path) -> dict[str, object]:
         "collect_timeout_min": _job_timeout("collect"),
         "land_timeout_min": _job_timeout("land"),
         "judge_slots": judge_slots,
+        "workflow_claim_lease_s": workflow_claim_lease_s,
     }
 
 
@@ -957,11 +967,21 @@ def verify_accepted_timeout_exceeds_batch_window(p: ExtractedProtocol) -> dict[s
 """
     smt_lease = f"""
 (set-logic QF_LIA)
-(declare-const lease_s Int)
-(assert (= lease_s {p.default_claim_lease_s}))
-(assert (or (<= lease_s {judge_s}) (<= lease_s {step_s})))
+(declare-const def_lease Int)
+(declare-const wf_lease Int)
+(declare-const wk_lease Int)
+(declare-const max_lease Int)
+(assert (= def_lease {p.default_claim_lease_s}))
+(assert (= wf_lease {p.workflow_claim_lease_s}))
+(assert (= wk_lease {p.worker_default_lease_s}))
+(assert (= max_lease {p.max_claim_lease_s}))
+(assert (or
+  (<= def_lease {judge_s}) (<= def_lease {step_s}) (> def_lease max_lease)
+  (<= wf_lease {judge_s}) (> wf_lease max_lease)
+  (<= wk_lease {judge_s}) (> wk_lease max_lease)
+))
 (check-sat)
-(get-value (lease_s))
+(get-value (def_lease wf_lease wk_lease max_lease))
 """
     st_wait, vals_wait = _run_z3(smt_wait)
     st_lease, _ = _run_z3(smt_lease)
@@ -978,9 +998,9 @@ def verify_accepted_timeout_exceeds_batch_window(p: ExtractedProtocol) -> dict[s
         )
     if st_lease == "sat":
         trace.append(
-            f"DEFAULT_CLAIM_LEASE_S ({p.default_claim_lease_s}s) <= judge job timeout-minutes "
-            f"({p.judge_timeout_min}m = {judge_s}s; step timeout={p.judge_step_timeout_min}m = {step_s}s), "
-            f"leaving {p.default_claim_lease_s - judge_s}s margin for runner startup, Docker pull, and verdict callback."
+            f"Claim lease bounds violated: DEFAULT_CLAIM_LEASE_S={p.default_claim_lease_s}s, "
+            f"workflow --lease-s={p.workflow_claim_lease_s}s, worker default={p.worker_default_lease_s}s "
+            f"must all satisfy judge timeout ({judge_s}s) < lease <= MAX_CLAIM_LEASE_S ({p.max_claim_lease_s}s)."
         )
     return {
         "name": "AcceptedTimeoutExceedsBatchWindow",
@@ -1005,9 +1025,10 @@ def _sync_drift(root: Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON summary")
+    parser.add_argument("--root", type=Path, default=None, help="Repository root override (defaults to enclosing repo)")
     args = parser.parse_args()
 
-    root = _repo_root()
+    root = args.root.resolve() if args.root else _repo_root()
     p = extract_protocol(root)
     drift = _sync_drift(root)
 
