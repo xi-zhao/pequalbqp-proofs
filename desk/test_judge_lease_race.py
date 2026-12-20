@@ -175,7 +175,7 @@ class JudgeLeaseAndRaceTests(unittest.TestCase):
             top,
             r"(?ms)^concurrency:\n\s+group:\s*judge-handin\n\s+cancel-in-progress:\s*false\b",
         )
-        self.assertIn("--lease-s 4200", wf)
+        self.assertIn("--lease-s 4800", wf)
         self.assertNotIn("|| 'ghcr.io/xi-zhao/pequalbqp-checker:latest'", wf)
 
         step_block = wf.split("- name: Require pinned OCI checker image\n", 1)[1].split("\n      - name:", 1)[0]

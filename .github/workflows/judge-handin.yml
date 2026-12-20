@@ -107,7 +107,7 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/handin"
           python3 -I .github/scripts/judge_worker.py claim \
             --worker-id "$JUDGE_WORKER_ID" \
-            --lease-s 4200 \
+            --lease-s 4800 \
             --out-dir "$RUNNER_TEMP/handin" \
             --github-output "$GITHUB_OUTPUT"
 

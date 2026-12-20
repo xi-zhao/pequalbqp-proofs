@@ -343,9 +343,10 @@ class P0BackendFixesTests(unittest.TestCase):
             self.assertIsNone(author["login"])
             self.assertTrue(author["hide_login"])
 
-    # 3. P0 #5b: Stranded accepted timeout == 4200s + raw .lean reduce fanout/cycle verdict handling
+    # 3. P0 #5b: Stranded accepted timeout == 5400s (90m > 85m worst-case 4-slot batch) + never fault accepted
     def test_accepted_land_timeout_4200_and_raw_reduce_policy_rejection(self):
-        self.assertEqual(handins.ACCEPTED_LAND_TIMEOUT_S, 4200)
+        self.assertEqual(handins.ACCEPTED_LAND_TIMEOUT_S, 5400)
+        self.assertEqual(handins.DEFAULT_CLAIM_LEASE_S, 4800)
         tok_a = self._mint(test_ledger.ALICE)
         l1 = self._take(test_ledger.ALICE, "L-fnd-1")
         st, _, sub = self._call(
@@ -374,15 +375,23 @@ class P0BackendFixesTests(unittest.TestCase):
             },
             hmac_key=JUDGE_KEY,
         )
-        # At +3600s (60 min, previously would have timed out at 1800s!) it must remain accepted
-        self.now += 3600
+        # At +5100s (85 min, full judge 70m + collect 5m + land 10m window) it must STILL remain accepted
+        self.now += 5100
         _, _, cl_mid = self._call("POST", "/desk/judge/claim", {"worker_id": "w2"}, hmac_key=JUDGE_KEY)
         self.assertFalse(cl_mid["claimed"])
-        # At +4200s (70 min) it is reclaimed for retry
-        self.now += 600
+        # Even when retry_count == MAX_FAULT_RETRIES (e.g. 2 prior judge crashes before passing Lean 4),
+        # crossing ACCEPTED_LAND_TIMEOUT_S (5400s) MUST requeue with land_retry and NEVER set terminal fault!
+        with self.ledger.tx() as c:
+            c.execute("UPDATE handins SET retry_count=? WHERE id=?", (handins.MAX_FAULT_RETRIES, sub["id"]))
+        self.now += 300
         _, _, cl_late = self._call("POST", "/desk/judge/claim", {"worker_id": "w2"}, hmac_key=JUDGE_KEY)
         self.assertTrue(cl_late["claimed"])
         self.assertEqual(cl_late["handin"]["id"], sub["id"])
+        with self.ledger.connect() as c:
+            row = c.execute("SELECT status, retry_count, reason_code FROM handins WHERE id=?", (sub["id"],)).fetchone()
+        self.assertEqual(row["status"], "judging")
+        self.assertEqual(row["retry_count"], handins.MAX_FAULT_RETRIES)
+        self.assertEqual(row["reason_code"], "land_retry")
 
         # Raw .lean reduce (no split_json) with over-fanout (3 children for Tier 0) and split-cycle
         # must cleanly transition to terminal status='rejected' instead of returning HTTP 400!
