@@ -148,10 +148,18 @@ def tier_info(c, actor_id):
 
 
 def tiers_by_actor(c, actor_ids):
-    """Batch-compute tier_info for a collection of actor IDs in a single query."""
+    """Batch-compute tier_info for a collection of actor IDs (raw or pseudonymized) in a single query."""
     ids = sorted({int(aid) for aid in actor_ids})
-    counts = _verified_proof_counts(c, ids)
-    return {aid: tier_for_proofs(counts.get(aid, 0)) for aid in ids}
+    if not ids:
+        return {}
+    hidden_map = {}
+    if any(aid < 0 for aid in ids):
+        from . import attribution
+
+        hidden_map = attribution.hidden_actor_id_map(c)
+    raw_by_req = {aid: hidden_map.get(aid, aid) for aid in ids}
+    counts = _verified_proof_counts(c, sorted(set(raw_by_req.values())))
+    return {aid: tier_for_proofs(counts.get(raw_by_req[aid], 0)) for aid in ids}
 
 
 def cooldown_penalty_s(consecutive_rejections):

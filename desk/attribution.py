@@ -1,6 +1,10 @@
 """Opt-in attribution and pseudonym preferences by authenticated GitHub ID."""
 
+import hashlib
+import hmac
+import os
 import re
+import secrets
 import time
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS public_attribution (
@@ -12,7 +16,12 @@ CREATE TABLE IF NOT EXISTS identity_prefs (
  display_name TEXT,
  hide_login INTEGER NOT NULL DEFAULT 0,
  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS desk_meta (
+ key TEXT PRIMARY KEY,
+ value TEXT NOT NULL
 );"""
+_EPHEMERAL_PRIVACY_SALT = secrets.token_bytes(32)
 BASE = {"x": "https://x.com/", "linkedin": "https://www.linkedin.com/in/"}
 SLUG = {
     "x": r"[a-zA-Z0-9_]{1,15}",
@@ -108,6 +117,67 @@ def _ensure_prefs(conn):
             updated_at INTEGER NOT NULL
         )"""
     )
+
+
+def ensure_privacy_salt(conn):
+    """Ensure a persistent 256-bit random salt exists in SQLite for hide_login actor_id pseudonymization."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS desk_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO desk_meta(key, value) VALUES ('privacy_salt', ?)",
+        (secrets.token_hex(32),),
+    )
+    row = conn.execute("SELECT value FROM desk_meta WHERE key='privacy_salt'").fetchone()
+    return bytes.fromhex(row[0]) if row and row[0] else _EPHEMERAL_PRIVACY_SALT
+
+
+def privacy_salt(conn=None):
+    """Return the 256-bit HMAC key used to pseudonymize actor_id for hide_login accounts."""
+    if conn is not None and _table_exists(conn, "desk_meta"):
+        row = conn.execute("SELECT value FROM desk_meta WHERE key='privacy_salt'").fetchone()
+        if row and isinstance(row[0], str) and len(row[0]) >= 32:
+            try:
+                return bytes.fromhex(row[0])
+            except ValueError:
+                return hashlib.sha256(row[0].encode("utf-8")).digest()
+    env_secret = os.environ.get("PBQP_PRIVACY_SALT") or os.environ.get("PBQP_DESK_RECEIPT_KEY")
+    if env_secret:
+        return hashlib.sha256(b"pbqp-privacy-salt/v1:" + env_secret.encode("utf-8")).digest()
+    return _EPHEMERAL_PRIVACY_SALT
+
+
+def public_actor_id(actor_id, *, hide_login, conn=None, salt=None):
+    """Return a stable keyed negative 52-bit integer when hide_login is enabled.
+
+    - Disjoint from real GitHub numeric user IDs (always > 0).
+    - Valid strict int and exact within JS Number.MIN_SAFE_INTEGER (-(2^53 - 1)).
+    - Idempotent: an already-pseudonymized negative ID is returned unchanged.
+    """
+    if actor_id is None or not hide_login or actor_id < 0:
+        return actor_id
+    key = salt if salt is not None else privacy_salt(conn)
+    digest = hmac.new(
+        key,
+        f"pbqp-hidden-actor/v1:{int(actor_id)}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    return -(1 + (int.from_bytes(digest[:7], "big") & ((1 << 52) - 1)))
+
+
+def hidden_actor_id_map(conn, *, salt=None):
+    """Internal server-side mapping {public_actor_id: raw_actor_id} for hide_login accounts."""
+    if conn is None or not _table_exists(conn, "identity_prefs"):
+        return {}
+    key = salt if salt is not None else privacy_salt(conn)
+    out = {}
+    for (raw_aid,) in conn.execute("SELECT actor_id FROM identity_prefs WHERE hide_login != 0"):
+        pub_aid = public_actor_id(raw_aid, hide_login=True, salt=key)
+        out[pub_aid] = int(raw_aid)
+    return out
 
 
 def slug(service, value):

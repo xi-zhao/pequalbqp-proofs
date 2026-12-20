@@ -296,7 +296,7 @@ class P0BackendFixesTests(unittest.TestCase):
             forecasts.record(c, bob, self.now + 5, 40)
             forecasts.record(c, carol, self.now + 6, 60)
 
-        # GET /desk/handins must redact raw logins and populate display_name + hide_login
+        # GET /desk/handins must redact raw logins, raw actor_ids, and populate display_name + hide_login
         st_hi, _, hi_view = self._call("GET", "/desk/handins")
         self.assertEqual(st_hi, 200)
         hi_raw = json.dumps(hi_view)
@@ -304,14 +304,16 @@ class P0BackendFixesTests(unittest.TestCase):
         self.assertNotIn("carol-private-gh", hi_raw)
         landed_recent = [r for r in hi_view["recent"] if r["status"] == "landed"]
         self.assertEqual(len(landed_recent), 3)
-        bob_hi = next(r for r in landed_recent if r["actor_id"] == bob["id"])
+        bob_hi = next(r for r in landed_recent if r.get("display_name") == "shadow_bob")
         self.assertIsNone(bob_hi["login"])
         self.assertTrue(bob_hi["hide_login"])
-        self.assertEqual(bob_hi["display_name"], "shadow_bob")
-        carol_hi = next(r for r in landed_recent if r["actor_id"] == carol["id"])
+        self.assertLess(bob_hi["actor_id"], 0)
+        self.assertNotEqual(bob_hi["actor_id"], bob["id"])
+        carol_hi = next(r for r in landed_recent if r.get("display_name") is None)
         self.assertIsNone(carol_hi["login"])
         self.assertTrue(carol_hi["hide_login"])
-        self.assertIsNone(carol_hi["display_name"])
+        self.assertLess(carol_hi["actor_id"], 0)
+        self.assertNotEqual(carol_hi["actor_id"], carol["id"])
 
         # GET /desk/leaderboard must redact contributors, contributions, forecasts, compositions
         st_lb, _, board = self._call("GET", "/desk/leaderboard")
@@ -323,10 +325,12 @@ class P0BackendFixesTests(unittest.TestCase):
             for entry in board[section]:
                 self.assertIsNone(entry["login"], (section, entry))
                 self.assertTrue(entry["hide_login"], (section, entry))
+                self.assertLess(entry["actor_id"], 0, (section, entry))
         for author in board["compositions"]["L-fnd-1"]["authors"]:
             self.assertIsNone(author["login"])
             self.assertTrue(author["hide_login"])
-            if author["actor_id"] == bob["id"]:
+            self.assertLess(author["actor_id"], 0)
+            if author["actor_id"] == bob_hi["actor_id"]:
                 self.assertEqual(author["display_name"], "shadow_bob")
 
         # Reopen under a new environment -> archived_compositions authors must also be redacted!

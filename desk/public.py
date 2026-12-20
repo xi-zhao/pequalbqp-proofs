@@ -328,6 +328,7 @@ PUBLIC_CORS_PATHS = frozenset(
         "/desk/handins",
         "/desk/notes",
         "/desk/models",
+        "/desk/doctrine",
         "/desk/doctrine.json",
     }
 )
@@ -730,6 +731,7 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
                  )"""
         ).fetchall()
     prefs = export_static.identity_prefs(board=board, c=c)
+    privacy_salt = attribution.privacy_salt(c)
     by_pr = {}
     for row in rows:
         pr = row["pr"]
@@ -743,12 +745,14 @@ def _surplus_proofs(ledger, c, board, unit_id=None):
         stmt_sha = payload.get("statement_sha256", "")
         if stmt_sha != winners[uid].get("statement_sha256"):
             continue
-        ident = export_static.public_identity(payload["actor_id"], payload["login"], prefs)
+        ident = export_static.public_identity(
+            payload["actor_id"], payload["login"], prefs, salt=privacy_salt
+        )
         item = {
             "pr": pr,
             "unit_id": uid,
             "path": row["path"],
-            "actor_id": payload["actor_id"],
+            "actor_id": ident["actor_id"],
             "login": ident["public_name"] if ident["hide_login"] else ident["login"],
             "public_name": ident["public_name"],
             "run_id": payload["run_id"],
@@ -1178,6 +1182,7 @@ def _leaderboard_windowed(ledger, c, now, window):
     if board:
         attribution.attach(c, board)
         tiers = fairness.tiers_by_actor(c, board.keys())
+        privacy_salt = attribution.privacy_salt(c)
         prefs = {
             aid: {
                 "display_name": acc.get("display_name"),
@@ -1187,11 +1192,15 @@ def _leaderboard_windowed(ledger, c, now, window):
         }
         for aid, acc in board.items():
             acc["tier"] = tiers[aid]["tier"]
-            ident = export_static.public_identity(aid, acc["login"], prefs)
+            ident = export_static.public_identity(aid, acc["login"], prefs, salt=privacy_salt)
+            acc["actor_id"] = ident["actor_id"]
             acc["login"] = ident["login"]
             acc["public_name"] = ident["public_name"]
         for row in rows:
-            ident = export_static.public_identity(row["actor_id"], row["login"], prefs)
+            ident = export_static.public_identity(
+                row["actor_id"], row["login"], prefs, salt=privacy_salt
+            )
+            row["actor_id"] = ident["actor_id"]
             row["login"] = ident["login"]
             row["public_name"] = ident["public_name"]
             if ident["hide_login"]:
@@ -1289,7 +1298,7 @@ def public_read(ledger, path, query, now, *, lang="zh", fleet_enabled=False, ope
     if path == "/robots.txt":
         required(not query, "unexpected robots.txt option")
         return _robots_txt()
-    if path == "/desk/doctrine.json":
+    if path in ("/desk/doctrine.json", "/desk/doctrine"):
         required(not query, "unexpected doctrine option")
         return pages.JsonAsset(_DOCTRINE_BYTES, immutable=False)
     shard_early = pages.data_shard(path)

@@ -102,9 +102,9 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
 
     def test_hide_login_redacted_across_public_json_and_static_shards(self):
         alice = {"id": 11, "login": "alice", "agent_name": "a1"}
-        bob = {"id": 12, "login": "bob-secret-gh", "agent_name": "b1"}
-        carol = {"id": 13, "login": "carol-anon-gh", "agent_name": "c1"}
-        dave = {"id": 14, "login": "dave-surplus-gh", "agent_name": "d1"}
+        bob = {"id": 81234562, "login": "bob-secret-gh", "agent_name": "b1"}
+        carol = {"id": 81234563, "login": "carol-anon-gh", "agent_name": "c1"}
+        dave = {"id": 81234564, "login": "dave-surplus-gh", "agent_name": "d1"}
         with self.ledger.tx() as c:
             for actor in (alice, bob, carol, dave):
                 auth.mint(c, actor, START - 10_000)
@@ -154,6 +154,7 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
             )
 
         hidden_logins = ("bob-secret-gh", "carol-anon-gh", "dave-surplus-gh")
+        hidden_raw_ids = (str(bob["id"]), str(carol["id"]), str(dave["id"]))
 
         json_routes = (
             "/desk/head",
@@ -173,6 +174,8 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 for secret_login in hidden_logins:
                     self.assertNotIn(secret_login, body)
+                for raw_id in hidden_raw_ids:
+                    self.assertNotIn(raw_id, body)
 
         head = json.loads(self.request("/desk/head")[2])
         by_unit = {r["unit_id"]: r for r in head["just_in"]}
@@ -187,12 +190,31 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
         self.assertEqual(surplus["count"], 1)
         self.assertEqual(surplus["surplus"][0]["public_name"], "surplus_fox")
         self.assertNotEqual(surplus["surplus"][0]["login"], "dave-surplus-gh")
+        self.assertLess(surplus["surplus"][0]["actor_id"], 0)
+        self.assertNotEqual(surplus["surplus"][0]["actor_id"], dave["id"])
+
+        board = json.loads(self.request("/desk/leaderboard")[2])
+        bob_board = next(x for x in board["contributors"] if x.get("display_name") == "shadow_owl")
+        self.assertIsInstance(bob_board["actor_id"], int)
+        self.assertLess(bob_board["actor_id"], 0)
+        self.assertGreaterEqual(bob_board["actor_id"], -(1 << 52))
+        self.assertIsNone(bob_board["login"])
+        bob_contrib = next(x for x in board["contributions"] if x["unit_id"] == "L-fnd-2")
+        self.assertEqual(bob_contrib["actor_id"], bob_board["actor_id"])
+        bob_fc = next(x for x in board["forecasts"] if x["percent"] == 42)
+        self.assertEqual(bob_fc["actor_id"], bob_board["actor_id"])
+
+        handins_view = json.loads(self.request("/desk/handins")[2])
+        bob_hi = next(x for x in handins_view["recent"] if x["unit_id"] == "L-fnd-2")
+        self.assertEqual(bob_hi["actor_id"], bob_board["actor_id"])
+        self.assertIsNone(bob_hi["login"])
 
         win = json.loads(self.request("/desk/leaderboard/windowed?window=all")[2])
         alice_w = next(x for x in win["contributors"] if x["actor_id"] == alice["id"])
         self.assertEqual(alice_w["login"], "alice")
-        bob_w = next(x for x in win["contributors"] if x["actor_id"] == bob["id"])
-        self.assertEqual(bob_w["public_name"], "shadow_owl")
+        bob_w = next(x for x in win["contributors"] if x["public_name"] == "shadow_owl")
+        self.assertEqual(bob_w["actor_id"], bob_board["actor_id"])
+        self.assertEqual(bob_w["tier"], 1)
         self.assertIsNone(bob_w["login"])
 
         export_head = json.loads(self.request("/desk/data/head.json")[2])
@@ -202,6 +224,8 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
                 self.assertEqual(scode, 200)
                 for secret_login in hidden_logins:
                     self.assertNotIn(secret_login, sbody)
+                for raw_id in hidden_raw_ids:
+                    self.assertNotIn(raw_id, sbody)
 
         for html_route in (
             "/units/L-fnd-1",
@@ -218,6 +242,10 @@ class DeskUiPrivacyRegressionTests(unittest.TestCase):
                 self.assertEqual(hcode, 200)
                 for secret_login in hidden_logins:
                     self.assertNotIn(secret_login, html)
+                for raw_id in hidden_raw_ids:
+                    self.assertNotIn(raw_id, html)
+                if html_route == "/leaderboard":
+                    self.assertIn("Tier 1", html)
                 if html_route in (
                     "/feed",
                     "/calendar",

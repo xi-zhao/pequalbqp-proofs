@@ -226,6 +226,14 @@ class DoctrineAuthApiTests(unittest.TestCase):
         self.assertIsNone(body_head)
         self.assertEqual(self.req("/desk/doctrine.json", method="POST", body={})[0], 405)
 
+        # Convenience alias /desk/doctrine serves identical signed JSON, HEAD 200, POST 405
+        st_alias, hdrs_alias, doc_alias = self.req("/desk/doctrine")
+        self.assertEqual(st_alias, 200)
+        self.assertEqual(hdrs_alias.get("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(doc_alias, doc)
+        self.assertEqual(self.req("/desk/doctrine", method="HEAD")[0], 200)
+        self.assertEqual(self.req("/desk/doctrine", method="POST", body={})[0], 405)
+
         # Verify fail-closed loader rejects wrong pinned keys
         with patch.object(public, "DOCTRINE_KEYS", ({"kid": "0" * 16, "key": "0" * 64},)):
             with self.assertRaisesRegex(RuntimeError, "Ed25519"):

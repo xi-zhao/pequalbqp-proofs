@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import secrets
 
-from . import fairness, frozen, untrusted
+from . import attribution, fairness, frozen, untrusted
 from .lease_time import REASSIGNMENT, covered
 from .quantum_claim import TYPED, proof_goal
 
@@ -1110,6 +1110,7 @@ def public_queue_view(c, now, *, unit_id=None, status=None, handin_id=None, limi
         )
         prefs_join = "LEFT JOIN identity_prefs ip ON ip.actor_id = h.actor_id" if has_prefs else ""
 
+        privacy_salt = attribution.privacy_salt(c) if has_prefs else None
         for r in c.execute(
             f"""SELECT h.id, h.unit_id, h.kind, h.path, h.status, h.proof_sha256,
                        h.statement_sha256, h.retry_count, h.reason_code, h.fact, h.fix,
@@ -1142,11 +1143,12 @@ def public_queue_view(c, now, *, unit_id=None, status=None, handin_id=None, limi
             if r["status"] == "landed":
                 hide = bool(r["pref_hide_login"])
                 dn = r["pref_display_name"]
+                pub_aid = attribution.public_actor_id(r["actor_id"], hide_login=hide, salt=privacy_salt)
                 item.update(
                     {
                         "landed_commit_sha": r["landed_commit_sha"],
                         "landed_at": r["landed_at"],
-                        "actor_id": r["actor_id"],
+                        "actor_id": pub_aid,
                         "login": None if hide else r["login"],
                         "agent_name": r["agent_name"],
                         "model": r["model"],
