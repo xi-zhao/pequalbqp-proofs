@@ -211,6 +211,7 @@ class Ledger:
                 c.execute(
                     "INSERT OR IGNORE INTO season VALUES (1,?,?)", (repo, int(clock()))
                 )
+                attribution.ensure_privacy_salt(c)
             self._has_handins = (
                 c.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handins'"
@@ -1261,11 +1262,14 @@ class Ledger:
                 if hl:
                     hidden_prefs[aid] = dn
 
+        privacy_salt = attribution.privacy_salt(c) if hidden_prefs else None
+
         def _redact_entry(entry):
             aid = entry.get("actor_id")
             if aid not in hidden_prefs:
                 return entry
             out = dict(entry)
+            out["actor_id"] = attribution.public_actor_id(aid, hide_login=True, salt=privacy_salt)
             out["login"] = None
             out["hide_login"] = True
             dn = hidden_prefs[aid]
@@ -1284,10 +1288,10 @@ class Ledger:
             }
 
         if hidden_prefs:
-            contributors = [
-                _redact_entry(u)
-                for u in sorted(board.values(), key=lambda u: (-u["points"], u["actor_id"]))
-            ]
+            contributors = sorted(
+                (_redact_entry(u) for u in board.values()),
+                key=lambda u: (-u["points"], u["actor_id"]),
+            )
             rows = [_redact_entry(r) for r in rows]
             predictions = [_redact_entry(f) for f in predictions]
             compositions = _redact_comps(study.closed)

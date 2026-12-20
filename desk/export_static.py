@@ -19,7 +19,7 @@ import re
 import subprocess
 import time
 
-from . import content, fleet, frozen, milestones, pages, untrusted
+from . import attribution, content, fleet, frozen, milestones, pages, untrusted
 from .ledger import Ledger, PREFIX
 
 SHARD_PATH_RE = re.compile(
@@ -41,8 +41,8 @@ def _store(objects, stem, payload):
     return rel
 
 
-def identity_prefs(board=None, surplus=(), c=None):
-    """Collect display_name and hide_login preferences by actor_id from board, surplus, and SQLite."""
+def identity_prefs(board=None, surplus=(), c=None, *, salt=None):
+    """Collect display_name and hide_login preferences by actor_id (raw and pseudonymized)."""
     prefs = {}
     if board is not None:
         for a in board.get("contributors", ()):
@@ -65,19 +65,32 @@ def identity_prefs(board=None, surplus=(), c=None):
     if c is not None and c.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_prefs'"
     ).fetchone():
+        key = salt if salt is not None else attribution.privacy_salt(c)
         for aid, dn, hl in c.execute("SELECT actor_id, display_name, hide_login FROM identity_prefs"):
-            prefs[aid] = {"display_name": dn, "hide_login": bool(hl)}
+            pref = {"display_name": dn, "hide_login": bool(hl)}
+            prefs[aid] = pref
+            if hl:
+                pub_aid = attribution.public_actor_id(aid, hide_login=True, salt=key)
+                prefs[pub_aid] = pref
     return prefs
 
 
-def public_identity(actor_id, raw_login, prefs=None):
-    """Return redacted login (None when hidden) and public display label."""
+def public_identity(actor_id, raw_login, prefs=None, *, salt=None, c=None):
+    """Return redacted actor_id/login and public display label."""
     pref = (prefs or {}).get(actor_id, {})
     hide = bool(pref.get("hide_login"))
     dn = pref.get("display_name")
+    pub_aid = attribution.public_actor_id(actor_id, hide_login=hide, conn=c, salt=salt)
     if hide:
-        return {"login": None, "public_name": dn or "withheld", "display_name": dn, "hide_login": True}
+        return {
+            "actor_id": pub_aid,
+            "login": None,
+            "public_name": dn or "withheld",
+            "display_name": dn,
+            "hide_login": True,
+        }
     return {
+        "actor_id": pub_aid,
         "login": raw_login,
         "public_name": dn or (f"@{raw_login}" if raw_login else "withheld"),
         "display_name": dn,
@@ -85,10 +98,11 @@ def public_identity(actor_id, raw_login, prefs=None):
     }
 
 
-def _redact_board_for_static(board, prefs):
+def _redact_board_for_static(board, prefs, *, salt=None):
     def _redact_entry(entry):
-        ident = public_identity(entry.get("actor_id"), entry.get("login"), prefs)
+        ident = public_identity(entry.get("actor_id"), entry.get("login"), prefs, salt=salt)
         out = dict(entry)
+        out["actor_id"] = ident["actor_id"]
         out["public_name"] = ident["public_name"]
         if ident["hide_login"]:
             out["login"] = None
@@ -107,7 +121,10 @@ def _redact_board_for_static(board, prefs):
 
     return {
         **board,
-        "contributors": [_redact_entry(a) for a in board.get("contributors", ())],
+        "contributors": sorted(
+            (_redact_entry(a) for a in board.get("contributors", ())),
+            key=lambda u: (-u["points"], u["actor_id"]),
+        ),
         "contributions": [_redact_entry(r) for r in board.get("contributions", ())],
         "forecasts": [_redact_entry(f) for f in board.get("forecasts", ())],
         "compositions": _redact_comps(board.get("compositions")),
@@ -115,14 +132,15 @@ def _redact_board_for_static(board, prefs):
     }
 
 
-def paper_credits(note, board, surplus=()):
-    prefs = identity_prefs(board=board, surplus=surplus)
+def paper_credits(note, board, surplus=(), *, salt=None):
+    prefs = identity_prefs(board=board, surplus=surplus, salt=salt)
 
     def _prep_rows(rows, *, sentinel_pr=False):
         out = []
         for r in rows or ():
-            ident = public_identity(r.get("actor_id"), r.get("login"), prefs)
+            ident = public_identity(r.get("actor_id"), r.get("login"), prefs, salt=salt)
             row = dict(r)
+            row["actor_id"] = ident["actor_id"]
             if sentinel_pr and row.get("pr") is None:
                 row["pr"] = -1
             if ident["hide_login"]:
@@ -134,7 +152,8 @@ def paper_credits(note, board, surplus=()):
     res = content.paper_credits(note, sanitized_board, _prep_rows(surplus))
     for author in res.get("authors", ()):
         author["prs"] = [p for p in author["prs"] if p != -1]
-        ident = public_identity(author["actor_id"], author["login"], prefs)
+        ident = public_identity(author["actor_id"], author["login"], prefs, salt=salt)
+        author["actor_id"] = ident["actor_id"]
         author["public_name"] = ident["public_name"]
         if ident["hide_login"]:
             author["login"] = None
@@ -142,16 +161,16 @@ def paper_credits(note, board, surplus=()):
     return res
 
 
-def build_event_stream(board, surplus=()):
+def build_event_stream(board, surplus=(), *, salt=None):
     """Unified chronological public event stream (newest first)."""
-    prefs = identity_prefs(board=board, surplus=surplus)
+    prefs = identity_prefs(board=board, surplus=surplus, salt=salt)
     events = []
     for row in board.get("contributions", ()):
         fname = row["path"].rsplit("/", 1)[-1]
         is_cut = fname.startswith("R_")
         pr_val = row.get("pr")
         ev_id = f"pr-{pr_val}" if pr_val is not None else f"handin-{row.get('handin_id')}"
-        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs, salt=salt)
         item = {
             "id": ev_id,
             "kind": "reduction" if is_cut else "merged",
@@ -161,7 +180,7 @@ def build_event_stream(board, surplus=()):
             "pr": pr_val,
             "login": ident["login"],
             "public_name": ident["public_name"],
-            "actor_id": row["actor_id"],
+            "actor_id": ident["actor_id"],
             "model": row["model"]
             if row.get("model") and row["model"] != "unknown"
             else None,
@@ -180,7 +199,7 @@ def build_event_stream(board, surplus=()):
             item["agent_name"] = row["agent_name"]
         events.append(item)
     for row in surplus or ():
-        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs, salt=salt)
         item = {
             "id": f"surplus-{row['pr']}",
             "kind": "surplus",
@@ -190,7 +209,7 @@ def build_event_stream(board, surplus=()):
             "pr": row["pr"],
             "login": ident["login"],
             "public_name": ident["public_name"],
-            "actor_id": row["actor_id"],
+            "actor_id": ident["actor_id"],
             "model": None,
             "points": 0,
             "path": row["path"],
@@ -205,9 +224,9 @@ def build_event_stream(board, surplus=()):
             item["hide_login"] = True
         events.append(item)
     for row in board.get("forecasts", ()):
-        ident = public_identity(row.get("actor_id"), row.get("login"), prefs)
+        ident = public_identity(row.get("actor_id"), row.get("login"), prefs, salt=salt)
         item = {
-            "id": f"fc-{row['actor_id']}-{row['at']}",
+            "id": f"fc-{ident['actor_id']}-{row['at']}",
             "kind": "forecast",
             "at": row["at"],
             "at_iso": pages.iso_utc(row["at"]),
@@ -215,7 +234,7 @@ def build_event_stream(board, surplus=()):
             "pr": None,
             "login": ident["login"],
             "public_name": ident["public_name"],
-            "actor_id": row["actor_id"],
+            "actor_id": ident["actor_id"],
             "percent": row["percent"],
             "points": row["points"],
         }
@@ -226,7 +245,7 @@ def build_event_stream(board, surplus=()):
     return events
 
 
-def build_calendar(board, surplus=()):
+def build_calendar(board, surplus=(), *, salt=None):
     """Aggregate public daily UTC buckets for heatmap and drilldown."""
     days = defaultdict(
         lambda: {
@@ -246,7 +265,7 @@ def build_calendar(board, surplus=()):
     def day_key(ts):
         return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
 
-    for ev in build_event_stream(board, surplus):
+    for ev in build_event_stream(board, surplus, salt=salt):
         dk = day_key(ev["at"])
         bucket = days[dk]
         bucket["date"] = dk
@@ -657,7 +676,8 @@ def build_static_bundle(
         },
     )
 
-    events = build_event_stream(board, surplus)
+    privacy_salt = attribution.privacy_salt(c)
+    events = build_event_stream(board, surplus, salt=privacy_salt)
     size = max(1, int(page_size))
     total_pages = max(1, (len(events) + size - 1) // size)
     feed_pages = []
@@ -682,7 +702,7 @@ def build_static_bundle(
         {"total_events": len(events), "page_size": size, "pages": feed_pages},
     )
 
-    cal_rows, _ = build_calendar(board, surplus)
+    cal_rows, _ = build_calendar(board, surplus, salt=privacy_salt)
     files["calendar"] = _store(
         objects, "calendar/index", {"schema": "pbqp-calendar/1", "days": cal_rows}
     )
@@ -810,15 +830,15 @@ def build_static_bundle(
     files["news"] = _store(objects, "news/index", {"items": list(news)})
 
     fc_rows = board.get("forecasts", ())
-    static_prefs = identity_prefs(board=board, surplus=surplus, c=c)
-    redacted_board = _redact_board_for_static(board, static_prefs)
+    static_prefs = identity_prefs(board=board, surplus=surplus, c=c, salt=privacy_salt)
+    redacted_board = _redact_board_for_static(board, static_prefs, salt=privacy_salt)
     bins = [0] * 10
     for f in fc_rows:
         idx = min(9, max(0, int(f["percent"]) // 10))
         bins[idx] += 1
     votes = []
     for f in fc_rows:
-        ident = public_identity(f["actor_id"], f["login"], static_prefs)
+        ident = public_identity(f["actor_id"], f["login"], static_prefs, salt=privacy_salt)
         vote = {
             "at": f["at"],
             "login": ident["login"],
@@ -840,7 +860,6 @@ def build_static_bundle(
         },
     )
 
-    contribs_list = board.get("contributors", ())
     redacted_contribs = redacted_board["contributors"]
     files["contributors"] = _store(
         objects,
@@ -852,7 +871,7 @@ def build_static_bundle(
         objects,
         "contributors_ring",
         {
-            "count": len(contribs_list),
+            "count": len(redacted_contribs),
             "faces": [
                 {
                     "login": None if a.get("hide_login") else a["login"],
@@ -862,7 +881,7 @@ def build_static_bundle(
                     "contributions": a["contributions"],
                     "avatar_url": None if a.get("hide_login") else f"https://github.com/{a['login']}.png?size=96",
                 }
-                for a in contribs_list[:64]
+                for a in redacted_contribs[:64]
             ],
         },
     )
@@ -870,7 +889,7 @@ def build_static_bundle(
     points_by_paper = {}
     paper_summaries = []
     for n in notes:
-        credits = paper_credits_data = paper_credits(n, board, surplus)
+        credits = paper_credits_data = paper_credits(n, board, surplus, salt=privacy_salt)
         points_by_paper[n["id"]] = credits["total_points"]
         files[f"paper_credits_{n['id']}"] = _store(
             objects, f"paper_credits_{n['id']}", paper_credits_data
@@ -921,8 +940,8 @@ def build_static_bundle(
     )
 
     version_hash = sha256(_canon_bytes(files)).hexdigest()[:16]
-    newest_proof = board["contributions"][0] if board.get("contributions") else None
-    prefs_by_actor = {a["actor_id"]: a for a in contribs_list}
+    newest_proof = redacted_board["contributions"][0] if redacted_board.get("contributions") else None
+    prefs_by_actor = {a["actor_id"]: a for a in redacted_contribs}
     newest_pref = prefs_by_actor.get(newest_proof["actor_id"], {}) if newest_proof else {}
     export_head = {
         "schema": "pbqp-export/1",
@@ -950,8 +969,8 @@ def build_static_bundle(
         "agents_now_total": head["agents_now"]["active_accounts"] + fs["agents_now_fleet"],
         "agents_now_window_s": head["agents_now"]["window_s"],
         "outside": {
-            "count": len(contribs_list),
-            "steps": len(board.get("contributions", ())),
+            "count": len(redacted_contribs),
+            "steps": len(redacted_board.get("contributions", ())),
             "surplus": len(surplus),
             "newest": {
                 "github": None if newest_pref.get("hide_login") else newest_proof["login"],
@@ -966,7 +985,7 @@ def build_static_bundle(
             else None,
             "faces": [
                 {"github": None if a.get("hide_login") else a["login"], "display_name": a.get("display_name")}
-                for a in contribs_list[:12]
+                for a in redacted_contribs[:12]
             ],
         },
         "just_in": head["just_in"][:6],
