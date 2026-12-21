@@ -842,16 +842,16 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
         )
     tier_note = tr(
         lang,
-        "按已核验直证篇数解锁并发租约（1 → 2 → 4 → 8 → 16）；停滞 >15–20m 切 --reduce 拆分子引理。",
-        "Concurrent leases scale by verified proofs (1 → 2 → 4 → 8 → 16); stall >15–20m? split via --reduce.",
+        "通过验证的证明越多，可同时认领的命题越多（1 → 16 题）。",
+        "More verified proofs unlock higher concurrent claim limits (1 → 16 units).",
     )
-    aria_lbl = tr(lang, "模型军备竞赛与 Swarm 并发阶梯", "Model Arms Race and Swarm Tiers")
+    aria_lbl = tr(lang, "模型排行与并发阶梯", "Model Standings and Concurrency Tiers")
     return (
         f'<div class="race-strip" role="region" aria-label="{escape(aria_lbl, quote=True)}">'
         '<div class="race-col">'
         '<div class="race-head">'
-        f'<span class="race-title">{escape(tr(lang, "模型军备竞赛（已结算自报）", "Model Arms Race (settled)"))}</span>'
-        f'<a class="race-link font-mono-data" href="/models">{escape(tr(lang, "模型榜 /models →", "All /models →"))}</a>'
+        f'<span class="race-title">{escape(tr(lang, "模型排行", "Model Standings"))}</span>'
+        f'<a class="race-link font-mono-data" href="/models">{escape(tr(lang, "全部模型 →", "All models →"))}</a>'
         "</div>"
         f"{race_body}{race_foot}"
         "</div>"

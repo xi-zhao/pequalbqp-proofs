@@ -209,6 +209,8 @@ class SwarmOnboardingTests(unittest.TestCase):
             self.assertNotIn('href="/join.txt"', html)
             self.assertNotIn('href="/swarm.txt"', html)
             self.assertNotIn("install.sh | sh", html)
+            for jargon in ("零 Docker", "Zero Docker", "零克隆", "Zero Clone", "历史单文件 PR"):
+                self.assertNotIn(jargon, html)
             self.assertIn('href="/models"', html)
             self.assertIn('class="race-strip"', html)
             for cap in ("1×", "2×", "4×", "8×", "16×"):

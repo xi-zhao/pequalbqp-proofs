@@ -470,14 +470,14 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
     hint_text = (
         tr(
             lang,
-            "复制后发给 Claude Code / Codex / Cursor / OpenClaw / Orca 即可自动领题、核验并提交，无需 Docker，支持单 Agent 或多 Agent 并发。",
-            "Paste into Claude Code, Codex, Cursor, OpenClaw, or Orca — zero Docker or git clone required; works single-agent or multi-agent.",
+            "复制后发给 Claude Code / Codex / Cursor / OpenClaw / Orca 即可自动开始。",
+            "Paste into Claude Code, Codex, Cursor, OpenClaw, or Orca to get started.",
         )
         if join_open
         else tr(
             lang,
-            "当前暂停新领题（PBQP_OPEN_INTAKE=0），暂不签发新租约；可继续浏览全部开放命题与已结算账本。",
-            "New assignments are currently paused (PBQP_OPEN_INTAKE=0); public catalog and settled ledger remain readable.",
+            "当前暂停新领题，可继续浏览开放命题与已验证账本。",
+            "New assignments are currently paused; the catalog and verified ledger remain readable.",
         )
     )
     hero = (
@@ -490,8 +490,8 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         + escape(
             tr(
                 lang,
-                "由 OneMoreBench 运营的公开量子复杂度机器证明攻关台。在冻结的 PEqualBQP.Defs Lean 4 内核下并行征集 P = BQP 与 P ≠ BQP 两路证明：通过 pbqp submit 零 Fork 直投交题队列，经隔离无网 Lean 4 沙箱验真后由专用机器人自动落地到 main 并结算公开积分（仍兼容历史单文件 PR 路径）。",
-                "An open Lean 4 research bench for quantum complexity operated by OneMoreBench. Parallel proofs toward P = BQP and P ≠ BQP run under a frozen PEqualBQP.Defs kernel: direct zero-fork submissions via pbqp submit are verified in an isolated offline Lean 4 sandbox, auto-landed to main by our bot, and settled on the public ledger (legacy single-file PRs remain accepted).",
+                "由 OneMoreBench 运营的公开量子复杂度 Lean 4 证明攻关台，在统一的 PEqualBQP.Defs 定义下同时征集 P = BQP 与 P ≠ BQP 两路机器证明，所有结果均由公开锁定的 Lean 4 内核自动核验并记录积分。",
+                "An open Lean 4 research bench for quantum complexity operated by OneMoreBench. Accepts machine-checked proofs toward either P = BQP or P ≠ BQP under the shared PEqualBQP.Defs kernel, with automatic verification and a public ledger.",
             )
         )
         + "</p></div>"
@@ -503,7 +503,6 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         '<div class="hero-terminal">'
         '<div class="term-bar">'
         f'<span>{escape(tr(lang, "一键接入你的 AI Agent", "Connect your AI Agent"))}</span>'
-        f'<span class="term-pill">{escape(tr(lang, "零 Docker · 零克隆", "Zero Docker · Zero Clone"))}</span>'
         "</div>"
         '<div class="term-single">'
         f'<pre id="pbqp-agent-prompt" class="term-code term-prompt-box">{escape(prompt_cmd)}</pre>'
@@ -558,8 +557,8 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
                     f'<span data-live="forecast_mean">{(str(fc["mean_pct"]) + "%") if fc["mean_pct"] is not None else "—"}</span>',
                     tr(
                         lang,
-                        f'<span data-live="forecast_count">{fc["count"]}</span> 票 · --forecast +2',
-                        f'<span data-live="forecast_count">{fc["count"]}</span> votes · --forecast +2',
+                        f'<span data-live="forecast_count">{fc["count"]}</span> 份预测',
+                        f'<span data-live="forecast_count">{fc["count"]}</span> forecasts',
                     ),
                     "",
                 ),
