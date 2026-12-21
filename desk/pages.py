@@ -675,7 +675,9 @@ def page(
         '<span class="brand-season">S1</span></a>'
         f'<nav class="main-nav" aria-label="{escape(nav_aria, quote=True)}">{nav_html}</nav>'
         '<div class="mast-tools">'
-        '<a class="tool-btn tool-hide-sm" href="https://onemorebench.com" rel="noopener">OneMoreBench ↗</a>'
+        '<a class="tool-btn" href="https://onemorebench.com" rel="noopener" aria-label="OneMoreBench">'
+        '<span class="tool-hide-sm">OneMoreBench ↗</span>'
+        '<span class="tool-show-sm" aria-hidden="true">OMB ↗</span></a>'
         f'<button type="button" id="pbqp-grid-toggle" class="tool-btn" aria-pressed="true">{escape(grid_lbl)}</button>'
         f'<a class="tool-btn" href="{escape(alt_href, quote=True)}" hreflang="{alt_lang}">{escape(alt_label)}</a>'
         "</div></div></header>"

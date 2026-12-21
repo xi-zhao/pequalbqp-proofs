@@ -246,6 +246,7 @@ time { font-size: 0.9em; color: var(--secondary); }
   border-color: var(--ink);
   color: var(--white);
 }
+.tool-show-sm { display: none; }
 
 /* Dark live telemetry ribbon */
 .ticker-bar {
@@ -1370,6 +1371,9 @@ td.num, th.num { text-align: right; white-space: nowrap; }
   .mast { flex-wrap: wrap; padding-block: 6px; min-height: auto; gap: 6px; }
   .brand { font-size: 16px; gap: 8px; padding-block: 6px; }
   .brand-season, .tool-hide-sm { display: none; }
+  .tool-show-sm { display: inline; }
+  .mast-tools { gap: 4px; }
+  .mast-tools .tool-btn { height: 28px; padding: 0 7px; font-size: 11px; }
   .main-nav { order: 3; width: 100%; border-top: 1px solid var(--grid); margin-top: 2px; }
   .main-nav a { padding: 8px 9px; font-size: 12.5px; }
   .hero-copy { padding: 18px 16px; }
