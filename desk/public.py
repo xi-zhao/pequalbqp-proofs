@@ -510,7 +510,7 @@ def _models_report(ledger, board):
     models = {}
     for row in board["contributions"]:
         label = row["model"]
-        if not label or label == "unknown":
+        if not label or label == "unknown" or pages.is_synthetic_model_label(label):
             continue
         m = models.setdefault(
             label, {"label": label, "points": 0, "contributions": 0}

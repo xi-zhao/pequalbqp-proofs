@@ -663,10 +663,10 @@ h3 {
   margin-top: 4px;
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 1.42;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Model Arms Race & Swarm Tiers compact hero band (flat 0px Crouwel geometry) */
@@ -1173,6 +1173,49 @@ td.num, th.num { text-align: right; white-space: nowrap; }
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+.panel-details {
+  background: var(--white);
+  border: 2px solid var(--ink);
+  min-width: 0;
+  max-width: 100%;
+}
+.panel-details > summary {
+  padding: 12px 18px;
+  background: var(--tint-bg);
+  font-family: var(--display);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.panel-details > summary::-webkit-details-marker { display: none; }
+.panel-details > summary::after {
+  content: '+';
+  font-family: var(--mono);
+  font-size: 15px;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.panel-details[open] > summary::after { content: '−'; }
+.panel-details > summary:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.prompt-box-dark {
+  margin-top: 12px;
+  padding: 14px;
+  background: var(--stdout-bg);
+  border: 1px solid var(--stdout-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 .sha-line {
   overflow-wrap: anywhere;
