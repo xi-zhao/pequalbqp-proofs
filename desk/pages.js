@@ -168,6 +168,8 @@
           var c = data.counters;
           var a = data.agents_now;
           setText('agents_now', a.total != null ? a.total : a.active_accounts);
+          var pubCount = a.public_accounts != null ? a.public_accounts : a.active_accounts;
+          if (pubCount != null) setText('agents_public', pubCount);
           if (a.fleet_seats != null) setText('agents_fleet', a.fleet_seats);
           if (data.agents_honesty && data.agents_honesty.judging_workers != null) {
             setText('judging_workers', data.agents_honesty.judging_workers);
@@ -181,6 +183,8 @@
           setText('active_leases', a.active_leases);
           setText('pr_pending', a.pr_pending);
           setText('checked', c.checked);
+          if (c.checked_direct != null) setText('checked_direct', c.checked_direct);
+          if (c.checked_reductions != null) setText('checked_reductions', c.checked_reductions);
           setText('checked_last_hour', '+' + c.checked_last_hour + '/h');
           setText('checked_last_24h', '+' + c.checked_last_24h);
           setText('open_units', c.open);
@@ -200,9 +204,17 @@
             var latest = data.just_in[0];
             var tickerLink = document.getElementById('pbqp-ticker-text');
             if (tickerLink) {
-              var mod = latest.model && latest.model !== 'unknown' ? (' · ' + latest.model) : '';
+              var syntheticRe = /(?:^|[-_.])(?:e2e|smoke|trial|dummy)(?:$|[-_.])/i;
+              var cleanLabel = function (v, dropUnknown) {
+                var s = String(v || '').trim();
+                if (!s || (dropUnknown && s === 'unknown') || syntheticRe.test(s)) return '';
+                return s;
+              };
+              var agTok = cleanLabel(latest.agent_name, false);
+              var modTok = cleanLabel(latest.model, true);
               var who = latest.public_name || (latest.login ? ('@' + latest.login) : (lang === 'en' ? 'withheld' : '匿名账号'));
-              var ag = latest.agent_name ? ('.' + latest.agent_name) : '';
+              var ag = agTok ? ('.' + agTok) : '';
+              var mod = (modTok && modTok.toLowerCase() !== agTok.toLowerCase()) ? (' · ' + modTok) : '';
               var refPart = latest.pr != null
                 ? (' · PR #' + latest.pr)
                 : (latest.handin_id ? (' · handin ' + String(latest.handin_id).slice(0, 12)) : '');

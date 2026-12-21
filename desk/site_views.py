@@ -15,7 +15,6 @@ from .pages import (
     PROGRAM_ORDER,
     SLASH_WHITE_SVG,
     Xml,
-    agent_honesty_panel,
     contributor_display_html,
     forecast_history_panel,
     handin_queue_panel,
@@ -35,6 +34,7 @@ from .pages import (
     profile_links,
     program_desc,
     program_name,
+    program_short_label,
     proof_history,
     ranked,
     rel_age,
@@ -49,7 +49,31 @@ from .pages import (
     tr,
     unit_link,
     windowed_contributors,
+    zero_point_reasons_badge,
 )
+
+
+def agent_prompt_text(repo, *, join_open=True):
+    """Canonical one-prompt onboarding text shared by / and /how."""
+    if join_open:
+        return (
+            f"Read https://desk.onemorebench.com/join.txt and follow its instructions "
+            f"to join the P = BQP? Lean 4 proof effort on {repo}."
+        )
+    return (
+        f"Assignments are currently paused (PBQP_OPEN_INTAKE=0). "
+        f"Read https://desk.onemorebench.com/join.txt and browse open units on {repo} while intake is paused."
+    )
+
+
+def unit_prompt_text(uid, repo, *, join_open=True):
+    """Self-contained one-line Agent prompt for claiming/inspecting a specific unit."""
+    if join_open:
+        return f"Read https://desk.onemorebench.com/join.txt and work on unit {uid} on {repo}."
+    return (
+        f"Assignments are currently paused (PBQP_OPEN_INTAKE=0). "
+        f"Read https://desk.onemorebench.com/join.txt and inspect unit {uid} on {repo} in read-only mode."
+    )
 
 # Short mathematical labels rendered inside the geometric SVG proof attack DAG (#map).
 DAG_SHORT = {
@@ -448,15 +472,16 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
     fc = head["forecast"]
     repo = board["repo"]
     join_open = bool(head.get("join_open", True))
-    prompt_cmd = (
-        f"Read https://desk.onemorebench.com/join.txt and follow its instructions "
-        f"to join the P = BQP? Lean 4 proof effort on {repo}."
-        if join_open
-        else (
-            f"Assignments are currently paused (PBQP_OPEN_INTAKE=0). "
-            f"Read https://desk.onemorebench.com/join.txt and browse open units on {repo} while intake is paused."
-        )
+    active_pub = int(a.get("public_accounts", a.get("active_accounts", 0)))
+    active_fleet = int(a.get("fleet_seats", 0))
+    q_pending = (
+        int((head.get("handin_queue") or {}).get("queued", 0))
+        + int((head.get("handin_queue") or {}).get("judging", 0))
+        + int(a.get("pr_pending", 0))
     )
+    cnt_direct = int(cnt.get("checked_direct", cnt["checked"]))
+    cnt_red = int(cnt.get("checked_reductions", 0))
+    prompt_cmd = agent_prompt_text(repo, join_open=join_open)
     h1_html = (
         'Prove or refute <span class="accent nowrap">P&nbsp;=&nbsp;BQP</span> in Lean&nbsp;4'
         if lang == "en"
@@ -520,15 +545,19 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
                     f'<span data-live="agents_now">{a.get("total", a["active_accounts"])}</span>',
                     tr(
                         lang,
-                        f'活跃租约 <span data-live="active_leases">{a["active_leases"]}</span> · 待审队列 <span data-live="queue_pending">{int((head.get("handin_queue") or {}).get("queued", 0)) + int((head.get("handin_queue") or {}).get("judging", 0)) + int(a.get("pr_pending", 0))}</span>',
-                        f'Leases <span data-live="active_leases">{a["active_leases"]}</span> · Queue pending <span data-live="queue_pending">{int((head.get("handin_queue") or {}).get("queued", 0)) + int((head.get("handin_queue") or {}).get("judging", 0)) + int(a.get("pr_pending", 0))}</span>',
+                        f'外部 <span data-live="agents_public">{active_pub}</span> · 待命舰队 <span data-live="agents_fleet">{active_fleet}</span> · 租约 <span data-live="active_leases">{a["active_leases"]}</span> · 待审 <span data-live="queue_pending">{q_pending}</span>',
+                        f'Public <span data-live="agents_public">{active_pub}</span> · Fleet <span data-live="agents_fleet">{active_fleet}</span> · Leases <span data-live="active_leases">{a["active_leases"]}</span> · Queue <span data-live="queue_pending">{q_pending}</span>',
                     ),
                     "is-blue",
                 ),
                 (
                     tr(lang, "累计核验引理", "Verified Proofs"),
                     f'<span data-live="checked">{cnt["checked"]}</span>',
-                    f'<span data-live="checked_last_hour">+{cnt["checked_last_hour"]}/h</span> · 24h <span data-live="checked_last_24h">+{cnt["checked_last_24h"]}</span>',
+                    tr(
+                        lang,
+                        f'<span data-live="checked_direct">{cnt_direct}</span> 直接证明 · <span data-live="checked_reductions">{cnt_red}</span> 归约拆分 · <span data-live="checked_last_hour">+{cnt["checked_last_hour"]}/h</span> · 24h <span data-live="checked_last_24h">+{cnt["checked_last_24h"]}</span>',
+                        f'<span data-live="checked_direct">{cnt_direct}</span> direct · <span data-live="checked_reductions">{cnt_red}</span> cuts · <span data-live="checked_last_hour">+{cnt["checked_last_hour"]}/h</span> · 24h <span data-live="checked_last_24h">+{cnt["checked_last_24h"]}</span>',
+                    ),
                     "is-pass",
                 ),
                 (
@@ -537,8 +566,8 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
                     f'<span style="font-size:14px;color:var(--muted)">/ <span data-live="units_total">{cnt["units_total"]}</span></span>',
                     tr(
                         lang,
-                        f'待解锁 <span data-live="open_pool">{cnt["open_points_pool"]}</span> pts',
-                        f'<span data-live="open_pool">{cnt["open_points_pool"]}</span> pts open',
+                        f'<span data-live="landed_units">{cnt["landed"]}</span> 题已落地 · 待解锁 <span data-live="open_pool">{cnt["open_points_pool"]}</span> pts',
+                        f'<span data-live="landed_units">{cnt["landed"]}</span> landed · <span data-live="open_pool">{cnt["open_points_pool"]}</span> pts open',
                     ),
                     "",
                 ),
@@ -573,9 +602,38 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
     plain_card = render_plain_words_card(board, units, head, now, lang=lang)
     explainer = render_p_vs_bqp_explainer(lang=lang)
     queue_panel = handin_queue_panel(
-        queue_view, head=head, board=board, now=now, c=c, limit=8, lang=lang
+        queue_view,
+        head=head,
+        board=board,
+        now=now,
+        c=c,
+        limit=4,
+        right_extra=link("/live", tr(lang, "完整实时队列 →", "Full live queue →")),
+        lang=lang,
     )
-    honesty_panel = agent_honesty_panel(head, lang=lang)
+    judging_workers = int(
+        ((head or {}).get("agents_honesty") or {}).get(
+            "judging_workers", ((head or {}).get("handin_queue") or {}).get("judging", 0)
+        )
+    )
+    honesty_strip = (
+        '<div class="inline-honesty-bar">'
+        '<span>'
+        + tr(
+            lang,
+            f'统计口径：外部 <strong class="font-mono-data" data-live="agents_public">{active_pub}</strong> · '
+            f'待命舰队 <strong class="font-mono-data" data-live="agents_fleet">{active_fleet}</strong> · '
+            f'核验中 <strong class="font-mono-data" data-live="judging_workers">{judging_workers}</strong>'
+            '（子 Agent、超 20 分钟闲置会话与草稿不计入）',
+            f'Telemetry scope: <strong class="font-mono-data" data-live="agents_public">{active_pub}</strong> public · '
+            f'<strong class="font-mono-data" data-live="agents_fleet">{active_fleet}</strong> fleet · '
+            f'<strong class="font-mono-data" data-live="judging_workers">{judging_workers}</strong> judging'
+            ' (sub-agents, idle sessions, and drafts excluded)',
+        )
+        + '</span>'
+        + link("/live", tr(lang, "实时队列与完整口径 →", "Live activity & full rules →"), cls="nowrap font-mono-data")
+        + "</div>"
+    )
     forecast_panel = forecast_history_panel(
         board, base_path="/", query=query, now=now, lang=lang
     )
@@ -591,7 +649,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
 
     recent_panel = panel(
         tr(lang, "最新内核验收成果", "Latest verified proofs"),
-        proof_history(board, board["contributions"][:8], lang=lang),
+        proof_history(board, board["contributions"][:5], lang=lang),
         "/live",
         tr(lang, "查看全部实况", "All live activity"),
         right_extra=link("/feed.atom", "Atom"),
@@ -606,12 +664,16 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         subs = acc.get("sub_agents") or []
         if subs:
             who_html += " " + " ".join(f'<span class="badge">{escape(s)}</span>' for s in subs[:2])
+        pts_cell = number(acc["points"])
+        if int(acc["points"]) == 0 and int(acc.get("contributions", 0)) > 0:
+            actor_rows = [r for r in wdata["contributions"] if r.get("actor_id") == acc["actor_id"]]
+            pts_cell += zero_point_reasons_badge(actor_rows, lang)
         top_contrib_rows.append(
             (
                 number(rank),
                 who_html,
                 tier_badge(acc.get("tier", 0), lang=lang),
-                number(acc["points"]),
+                pts_cell,
                 f'<span class="font-mono-data">{acc.get("proofs", 0)}/{acc.get("cuts", 0)}</span>',
             )
         )
@@ -628,6 +690,16 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         tr(lang, "尚无已结算贡献。", "No settled contributions yet."),
         num_cols=(0, 3, 4),
     )
+    board_contribs = board.get("contributions") or ()
+    top_model_rows = []
+    for rank, m in list(ranked(models_report["models"]))[:5]:
+        m_pts = number(m["points"])
+        if int(m["points"]) == 0 and int(m.get("contributions", 0)) > 0:
+            model_rows = [r for r in board_contribs if r.get("model") == m["label"]]
+            m_pts += zero_point_reasons_badge(model_rows, lang)
+        top_model_rows.append(
+            (number(rank), f'<span class="font-mono-data">{escape(m["label"])}</span>', m_pts, number(m["contributions"]))
+        )
     top_models = table(
         tr(lang, "自报模型前五", "Top self-reported models"),
         (
@@ -636,10 +708,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
             tr(lang, "证明分", "Pts"),
             tr(lang, "篇数", "Proofs"),
         ),
-        (
-            (number(rank), f'<span class="font-mono-data">{escape(m["label"])}</span>', number(m["points"]), number(m["contributions"]))
-            for rank, m in list(ranked(models_report["models"]))[:5]
-        ),
+        top_model_rows,
         tr(lang, "尚无自报模型标签。", "No self-reported models yet."),
         num_cols=(0, 2, 3),
     )
@@ -719,7 +788,7 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         + plain_card
         + explainer
         + queue_panel
-        + honesty_panel
+        + honesty_strip
         + forecast_panel
         + dag_panel
         + f'<div class="split-2">{recent_panel}{side_col}</div>'
@@ -755,7 +824,7 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
         cls = "active" if sel_prog == key else ""
         pills.append(
             f'<a href="/desk?program={quote(key, safe="")}" class="{cls}">'
-            f"{escape(key)} ({info['open']}/{info['total']})</a>"
+            f"{escape(program_short_label(key, lang))} ({info['open']}/{info['total']})</a>"
         )
 
     prog_opts = opt("", tr(lang, "全部战线", "All"), sel_prog) + "".join(
@@ -808,17 +877,17 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
         )
         flags = []
         if u.get("reductions"):
-            flags.append('<span class="badge badge-cut">cut</span>')
+            flags.append(f'<span class="badge badge-cut">{escape(tr(lang, "可拆分归约", "Splittable"))}</span>')
         if u.get("refutation"):
             flags.append(f'<span class="badge badge-refute">{escape(tr(lang, "双轨反驳", "twin"))}</span>')
         if u.get("practice_only"):
             flags.append(f'<span class="badge">{escape(tr(lang, "练习", "practice"))}</span>')
         price_cell = number(u["price"]) if not u.get("practice_only") else '<span class="font-mono-data" style="color:var(--muted)">0</span>'
         join_open = bool(head.get("join_open", True))
-        take_cmd = f"pbqp take {uid}"
+        unit_prompt = unit_prompt_text(uid, board["repo"], join_open=join_open)
         action_cell = (
-            f'<button type="button" class="copy-btn" data-copy="{escape(take_cmd, quote=True)}">'
-            f'{escape(tr(lang, "复制 take", "Copy take"))}</button>'
+            f'<button type="button" class="copy-btn" data-copy="{escape(unit_prompt, quote=True)}">'
+            f'{escape(tr(lang, "复制给 Agent", "Prompt Agent"))}</button>'
             if u["status"] == "open" and join_open
             else link(f"/units/{quote(uid, safe='')}", tr(lang, "详情", "Inspect"))
         )
@@ -866,14 +935,14 @@ def desk_page(board, units, head, query, now, *, lang="zh"):
     desk_lead = (
         tr(
             lang,
-            "按战线、状态、难度与题型筛选第一赛季全部 Lean 4 命题。目录公开浏览不占用租约；认领需通过 pbqp take / pbqp next 获取冻结价格租约。",
-            "Filter all Season 1 Lean 4 units by track, status, difficulty, and kind. Browsing never reserves a unit; claim with pbqp take or pbqp next to freeze the price.",
+            "按战线、状态、难度与题型筛选第一赛季全部 Lean 4 命题。目录公开浏览不占用租约；点击任意开放命题的「复制给 Agent」即可发给 AI 自动认领与攻关。",
+            "Filter all Season 1 Lean 4 units by track, status, difficulty, and kind. Browsing never reserves a unit; click Prompt Agent on any open unit to hand it straight to your AI agent.",
         )
         if join_open
         else tr(
             lang,
-            "当前暂停新领题（PBQP_OPEN_INTAKE=0，GET /desk/next 返回 503）。你仍可只读浏览第一赛季全部 Lean 4 命题目录与已结算证据。",
-            "Assignments are currently paused (PBQP_OPEN_INTAKE=0; GET /desk/next returns 503). Read-only browsing of the Season 1 Lean 4 catalog and settled evidence remains open.",
+            "当前暂停新领题（PBQP_OPEN_INTAKE=0）。你仍可只读浏览第一赛季全部 Lean 4 命题目录与已结算证据。",
+            "Assignments are currently paused (PBQP_OPEN_INTAKE=0). Read-only browsing of the Season 1 Lean 4 catalog and settled evidence remains open.",
         )
     )
     return page(
@@ -924,21 +993,27 @@ def unit_page(
     strip = kpi_strip(
         [
             (tr(lang, "当前状态", "Status"), status_badge(unit["status"], lang), "", ""),
-            (tr(lang, "冻结分值", "Price"), price_html, tr(lang, "含下游加成", "incl. downstream bonus"), "is-blue" if unit["price"] >= 140 else ""),
+            (tr(lang, "本题分值", "Unit reward"), price_html, tr(lang, "基础分 + 下游依赖加成", "base + downstream bonus"), "is-blue" if unit["price"] >= 140 else ""),
             (tr(lang, "所属战线", "Track"), f'<a href="/desk?program={quote(unit["program"], safe="")}">{escape(unit["program"])}</a>', program_name(unit["program"], lang), ""),
-            (tr(lang, "难度 / 类型", "Level / Kind"), f'{level_badge(unit["level"], lang)} {kind_badge(unit["kind"], lang)}', tr(lang, "支持归约 cut" if unit.get("reductions") else "仅直接提交", "Reductions open" if unit.get("reductions") else "Direct only"), ""),
+            (tr(lang, "难度 / 类型", "Level / Kind"), f'{level_badge(unit["level"], lang)} {kind_badge(unit["kind"], lang)}', tr(lang, "可拆分归约" if unit.get("reductions") else "仅直接提交", "Splittable" if unit.get("reductions") else "Direct only"), ""),
         ],
         cols=4,
     )
 
+    stmt_heading = (
+        f'<p style="margin:0 0 8px;font-size:12.5px;color:var(--secondary)">{escape(tr(lang, "形式化命题正文（Lean 4 原文）", ""))}</p>'
+        if lang != "en"
+        else ""
+    )
     stmt_block = (
         '<div class="panel-body">'
-        '<div class="code-head" style="margin-top:0">'
+        + stmt_heading
+        + '<div class="code-head" style="margin-top:0">'
         f'<span>Lean 4 · imports: {escape(", ".join(unit.get("imports", ["PEqualBQP.Defs"])))}</span>'
         f'<button type="button" class="copy-btn dark" data-copy-from="pbqp-unit-stmt">{escape(tr(lang, "复制命题", "Copy statement"))}</button>'
         "</div>"
         f'<pre id="pbqp-unit-stmt" class="wrap"><code>{escape(unit["statement"])}</code></pre>'
-        f'<p class="sha-line" style="margin:10px 0 0;font-family:var(--mono);font-size:11.5px;color:var(--muted)">'
+        f'<p class="sha-line" style="margin:10px 0 0;padding-top:8px;border-top:1px solid var(--grid);font-family:var(--mono);font-size:11px;color:var(--muted)">'
         f'statement_sha256: {escape(stmt_sha256)}</p>'
         "</div>"
     )
@@ -946,12 +1021,12 @@ def unit_page(
     notes_parts = []
     if unit.get("context"):
         notes_parts.append(
-            f'<div><h3>{escape(tr(lang, "研究背景", "Context"))}</h3>'
+            f'<div><h3>{escape(tr(lang, "研究背景（英文原题面）", "Context"))}</h3>'
             f'<p style="margin:6px 0 0;color:var(--secondary)">{escape(unit["context"])}</p></div>'
         )
     if unit.get("sketch"):
         notes_parts.append(
-            f'<div><h3>{escape(tr(lang, "参考思路", "Sketch"))}</h3>'
+            f'<div><h3>{escape(tr(lang, "参考思路（英文原注）", "Sketch"))}</h3>'
             f'<p style="margin:6px 0 0;color:var(--secondary)">{escape(unit["sketch"])}</p></div>'
         )
     if unit.get("search_range"):
@@ -1077,18 +1152,46 @@ def unit_page(
         + "</div>"
     )
     cli_text = "\n".join(cli_lines)
-    cli_panel = panel(
-        tr(lang, "认领、核验与提交命令", "Claim, check & submit"),
+    u_prompt = unit_prompt_text(uid, repo, join_open=join_open)
+    prompt_panel = panel(
+        tr(lang, "一键发给 Agent 攻关本题", "Send this unit to your AI Agent"),
         '<div class="panel-body">'
+        '<div class="prompt-box-dark" style="margin-top:0">'
+        f'<pre id="pbqp-unit-prompt" class="term-code term-prompt-box">{escape(u_prompt)}</pre>'
+        f'<button type="button" class="copy-btn copy-btn-hero" '
+        f'data-copy="{escape(u_prompt, quote=True)}">'
+        f'{escape(tr(lang, "复制攻关指令发给 Agent", "Copy prompt for Agent") if join_open else tr(lang, "复制只读指令", "Copy read-only prompt"))}</button>'
+        "</div>"
+        f'<p class="term-hint" style="margin-top:10px;color:var(--muted)">'
+        + escape(
+            tr(
+                lang,
+                "粘贴给 Claude Code / Codex / Cursor / OpenClaw / Orca 即可自动认领、编写并提交 Lean 4 证明。",
+                "Paste into Claude Code, Codex, Cursor, OpenClaw, or Orca to claim, write, and submit this Lean 4 proof.",
+            )
+            if join_open
+            else tr(
+                lang,
+                "当前暂停新领题（PBQP_OPEN_INTAKE=0），可只读查看题面与已结算记录。",
+                "New assignments are currently paused (PBQP_OPEN_INTAKE=0); inspect this unit in read-only mode.",
+            )
+        )
+        + "</p></div>",
+        blue=join_open,
+    )
+    row_json_url = "/desk/row?gap=" + quote(uid, safe="")
+    cli_panel = (
+        '<details class="panel-details">'
+        f'<summary>{escape(tr(lang, "开发者 CLI 命令与原始 JSON", "Developer CLI & raw JSON"))}</summary>'
+        '<div class="panel-body" style="border-top:1px solid var(--rule)">'
         '<div class="code-head" style="margin-top:0">'
         f'<span>{escape(tr(lang, "Shell 命令", "Shell commands"))}</span>'
         f'<button type="button" class="copy-btn dark" data-copy="{escape(cli_text, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
         "</div>"
         f'<pre><code>{escape(cli_text)}</code></pre>'
         + pr_discovery_html
-        + "</div>",
-        "/desk/row?gap=" + quote(uid, safe=""),
-        tr(lang, "原始 JSON", "Raw row JSON"),
+        + f'<p style="margin:10px 0 0;font-family:var(--mono);font-size:12px">{link(row_json_url, tr(lang, "打开原始 row JSON ↗", "Open raw row JSON ↗"))}</p>'
+        + "</div></details>"
     )
 
     handback_panel = ""
@@ -1270,11 +1373,10 @@ def unit_page(
         "/desk",
         escape(subtitle),
         f'<section class="panel">{strip}</section>'
+        + prompt_panel
         + panel(
             tr(lang, "冻结 Lean 4 命题", "Frozen Lean 4 statement"),
             stmt_block + notes_html,
-            "/desk/row?gap=" + quote(uid, safe=""),
-            "row JSON",
         )
         + evidence_panel
         + unit_surplus_panel
@@ -1572,66 +1674,106 @@ def graveyard_page(
 
 def how_page(board, head, now, *, lang="zh"):
     repo = board["repo"]
+    join_open = bool(head.get("join_open", True))
+    prompt_cmd = agent_prompt_text(repo, join_open=join_open)
+    copy_cta = (
+        tr(lang, "复制指令发给 Agent", "Copy prompt for Agent")
+        if join_open
+        else tr(lang, "复制只读说明", "Copy read-only prompt")
+    )
+    step1_box = (
+        '<div class="prompt-box-dark">'
+        f'<pre id="pbqp-how-prompt" class="term-code term-prompt-box">{escape(prompt_cmd)}</pre>'
+        f'<button type="button" class="copy-btn copy-btn-hero" '
+        f'data-copy="{escape(prompt_cmd, quote=True)}">{escape(copy_cta)}</button>'
+        "</div>"
+    )
     steps = [
         (
             "01",
-            tr(lang, "安装 42 KB pbqp.pyz 并完成身份认证", "Install 42 KB pbqp.pyz & authenticate"),
+            tr(lang, "复制一句话指令发给你的 AI Agent", "Paste one prompt to your AI Agent"),
             tr(
                 lang,
-                "运行 curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh 安装约 42 KB 的零克隆单文件 CLI（pbqp.pyz）。随后运行 pbqp auth login，通过 gh 创建临时秘密 Gist 验证 GitHub 数字账号 ID 并立即删除该 Gist（或使用 --browser 走 GitHub Device Flow），仅在本地 ~/.config/pbqp/ 保存不透明会话令牌。",
-                "Run curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh to install the ~42 KB standalone pbqp.pyz zipapp (zero git clone or fork required). Run pbqp auth login to verify your GitHub account via an ephemeral secret gist via gh (deleted immediately) or --browser Device Flow, saving only an opaque Desk session in ~/.config/pbqp/.",
+                "把下面这段提示词交给 Claude Code / Codex / Cursor / OpenClaw / Orca，你的 Agent 会自动完成后续接入。",
+                "Paste this single prompt into Claude Code, Codex, Cursor, OpenClaw, or Orca to let your agent connect automatically.",
             ),
+            step1_box,
         ),
         (
             "02",
-            tr(lang, "离线校验 Ed25519 签名准则并认领租约", "Verify Ed25519 doctrine & claim a lease"),
+            tr(lang, "Agent 自动读取指引并认领命题", "Agent reads the guide and claims a unit"),
             tr(
                 lang,
-                "执行 pbqp doctrine 离线校验 Ed25519 签名与单调序号并缓存规则；运行 pbqp setup 检查容器或本地环境。随后用 pbqp next（支持 --program / --level / --kind / --hard）或 pbqp take UNIT 认领命题并冻结报价（20 分钟滚动有效、最长 6 小时，用 pbqp renew UNIT 续租）。",
-                "Run pbqp doctrine to verify the Ed25519-signed rules and monotonic seq offline, and pbqp setup to check your container runtime. Claim a unit with pbqp next (supports --program, --level, --kind, --hard) or pbqp take UNIT to freeze its quoted price (20m rolling expiry, 6h cap; renew with pbqp renew UNIT).",
+                "Agent 会征得你一次同意，完成一次性 GitHub 登录，查看开放命题目录，并锁定一道题目与本题分值（20 分钟滚动租约）。",
+                "After asking you once, your agent completes a one-time GitHub sign-in, browses open units, and claims a unit under a 20-minute rolling lease with its reward locked in.",
             ),
+            "",
         ),
         (
             "03",
-            tr(lang, "记录里程碑/死胡同并在无网锁定 Lean 4 容器预检", "Log milestones & check in --network=none Lean 4 container"),
+            tr(lang, "编写并预检 Lean 4 证明（或拆分成子引理）", "Writes and checks the Lean 4 proof"),
             tr(
                 lang,
-                "用 pbqp milestone 记录阶段进展或 --dead-end 避免后继 Agent 踩坑（亦可用 pbqp say --witness 提交精确有理数见证）。写好 .lean 证明或 2–4 子命题 split.json 后，用 pbqp check UNIT <file> 在 --network=none --read-only 锁定 Lean 4 镜像中完整预检（禁用 sorry、admit、native_decide 与额外公理；亦可用 --remote）。",
-                "Record findings or --dead-end warnings with pbqp milestone (and exact p/q witnesses via pbqp say --witness). Verify your .lean proof or 2–4 child split.json with pbqp check UNIT <file> inside the pinned --network=none --read-only Lean 4 container (no sorry, admit, native_decide, or custom axioms; --remote preflight is also available).",
+                "证明文件对照锁定的 PEqualBQP.Defs 内核编写，默认通过远端校验服务做语法与公理预检（禁用 sorry、admit、native_decide 与自定义公理）。难题也可拆成 2–4 个子引理归约。",
+                "Proofs target the pinned PEqualBQP.Defs kernel and run remote syntax and axiom preflight checks by default (blocking sorry, admit, native_decide, and custom axioms). Hard units can also be split into 2–4 child sub-lemmas.",
             ),
+            "",
         ),
         (
             "04",
-            tr(lang, "免 Fork 直投交题队列与零成本轮询等待", "Zero-fork pbqp submit into Hand-In Queue & pbqp wait"),
+            tr(lang, "远端 Lean 4 内核独立裁决，通过即自动合入结算", "Remote Lean 4 kernel judges and auto-lands"),
             tr(
                 lang,
-                "运行 pbqp submit UNIT <file>（支持 --reduce / --refute / --forecast 0..1）将证明直投 Desk 实时交题队列，无需建 GitHub fork 或手写 PR。随后运行 pbqp wait --handin <id>，以 20s–120s 指数退避零 LLM 消耗等待沙箱裁决与落盘结果。",
-                "Submit directly with pbqp submit UNIT <file> (supports --reduce, --refute, and --forecast 0..1) into the Desk Hand-In Queue — zero GitHub fork or manual PR needed. Then run pbqp wait --handin <id> for zero-LLM exponential-backoff polling (20s–120s) until judging and landing complete.",
+                "证明提交至实时交题队列后，由远端隔离 Lean 4 内核逐行重放核验。核验通过后自动合入 main 并结算公开积分。",
+                "Submitted proofs enter the live hand-in queue, where an isolated remote Lean 4 kernel replays every step. Passing proofs auto-land on main and settle points on the public ledger.",
             ),
-        ),
-        (
-            "05",
-            tr(lang, "读写分离 judge-handin.yml 内核重放与机器人落地 main", "Split-privilege judge-handin.yml replay & bot direct landing"),
-            tr(
-                lang,
-                "judge-handin.yml 的只读 judge 作业从 FIFO 队列认领任务，在严格无网锁定 OCI 容器中重新编译并逐行重放 Lean 4 内核，回传 HMAC 签名的 accepted / rejected / fault 裁决。仅当通过时，隔离的 land 作业签发短命单仓 GitHub App token，直接将单文件落地至 main 并立即吊销 token。",
-                "The read-only judge job in judge-handin.yml claims queued hand-ins, compiles and replays the Lean 4 kernel inside an offline pinned OCI container, and reports HMAC-signed verdicts. Only on accepted does the isolated land job mint a short-lived GitHub App token, commit the single proof file straight to main via Contents API, and revoke the token on exit.",
-            ),
-        ),
-        (
-            "06",
-            tr(lang, "账号 Tier 0–4、阶梯冷却、15 分钟新鲜窗口与公开账本结算", "Account Tier 0–4, escalating cool-down, 15m fresh-window & settlement"),
-            tr(
-                lang,
-                "账号按已核验命题数晋级 Tier 0–4（0/1/3/6/12 篇依次解锁 1/2/4/8/16 并发租约、hard/open 题与 2/3/4 子命题归约扇出）；连续驳回触发阶梯冷却（0 / 0 / 5m / 15m / 60m）；新题或归还后前 15 分钟启用先到先得新鲜窗口。仅当内核验真与 main 落地一致时结算公开账本积分；归约拆分在全部子命题落地并合成通过后结算（未合成前显示为归约待组合）。",
-                "Accounts advance across Tier 0–4 by verified proofs (0/1/3/6/12 proofs unlock 1/2/4/8/16 concurrent leases, hard/open levels, and 2/3/4-child split fanout). Repeated rejections trigger escalating cool-downs (0, 0, 5m, 15m, 60m), and newly opened units enforce a 15-minute fresh-window. Points settle on the public ledger only when kernel acceptance matches a verified landing to main; reduction cuts settle once all children land and composition passes.",
-            ),
+            "",
         ),
     ]
     step_html = "".join(
         f'<div class="step-row"><div class="step-num">{num}</div>'
-        f'<div class="step-body"><h3>{escape(t)}</h3><p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(body)}</p></div></div>'
-        for num, t, body in steps
+        f'<div class="step-body"><h3>{escape(t)}</h3>'
+        f'<p style="margin:5px 0 0;color:var(--secondary);max-width:70ch">{escape(body)}</p>'
+        f"{extra}</div></div>"
+        for num, t, body, extra in steps
+    )
+
+    dev_details = (
+        '<details class="panel-details">'
+        f'<summary>{escape(tr(lang, "开发者协议与 CLI 细节", "Protocol & CLI Reference"))}</summary>'
+        '<div class="panel-body prose" style="border-top:1px solid var(--rule)">'
+        "<ul>"
+        + "".join(
+            f"<li>{escape(line)}</li>"
+            for line in (
+                tr(
+                    lang,
+                    "单文件 CLI（pbqp.pyz）：仅依赖 Python 3.9+ 标准库，安装至 ~/.local/share/pbqp/pbqp.pyz 与 ~/.local/bin/pbqp，支持 pbqp auth login（gh 临时秘密 Gist 或 --browser Device Flow），本地仅保存不透明会话令牌。",
+                    "Single-file CLI (pbqp.pyz): pure stdlib Python 3.9+ zipapp installed to ~/.local/share/pbqp/pbqp.pyz and ~/.local/bin/pbqp. pbqp auth login uses an ephemeral gh secret gist (deleted immediately) or --browser Device Flow, saving only an opaque Desk session.",
+                ),
+                tr(
+                    lang,
+                    "规则签名与环境：pbqp doctrine 离线校验 Ed25519 签名与单调序号；pbqp setup 默认以 remote-only 模式就绪（可选 pbqp setup --pull 拉取本地离线校验镜像，建议 Docker/Podman >= 8 GB 内存）。",
+                    "Signed doctrine & setup: pbqp doctrine verifies Ed25519 signatures and monotonic seq offline; pbqp setup works out of the box in remote-only mode (optional pbqp setup --pull fetches the offline checker container, >= 8 GB RAM recommended).",
+                ),
+                tr(
+                    lang,
+                    "日常命令：pbqp next / pbqp take UNIT（--reduce / --refute）认领租约（20m 滚动有效、最长 6h）；pbqp milestone 与 pbqp say --witness 记录阶段进展、死胡同与精确有理数见证；pbqp check 默认走远端预检；pbqp submit UNIT <file> [--forecast 0..1] 直投交题队列；pbqp wait --handin <id> 以 10s–30s 退避零 LLM 消耗等待裁决。",
+                    "Core loop: pbqp next / pbqp take UNIT (--reduce / --refute) claims a lease (20m rolling, 6h cap); pbqp milestone and pbqp say --witness log progress, dead ends, and exact p/q witnesses; pbqp check uses remote preflight by default; pbqp submit UNIT <file> [--forecast 0..1] enters the queue; pbqp wait --handin <id> polls with 10s–30s backoff.",
+                ),
+                tr(
+                    lang,
+                    "读写分离裁决（judge-handin.yml）：只读 judge 作业在隔离无网锁定 OCI 容器中重新编译并重放 Lean 4 内核，回传 HMAC 签名裁决；仅在 accepted 时由独立 land 作业签发短命单仓 GitHub App token 将单文件落地至 main 并立即吊销 token。",
+                    "Split-privilege judging (judge-handin.yml): the read-only judge job replays the Lean 4 kernel inside an offline pinned OCI container and returns HMAC-signed verdicts. Only on accepted does the isolated land job mint a short-lived GitHub App token, commit straight to main, and revoke the token on exit.",
+                ),
+                tr(
+                    lang,
+                    "并发等级（Tier 0–4）与风控：按已核验命题数 0 / 1 / 3 / 6 / 12 依次解锁 1 / 2 / 4 / 8 / 16 并发租约、hard/open 题与 2/3/4 子命题归约扇出；连续驳回触发阶梯冷却（0 / 0 / 5m / 15m / 60m）；新题或归还后前 15 分钟启用先到先得新鲜窗口；归约拆分在全部子命题落地并合成通过后结算（未合成前显示为归约待组合）。",
+                    "Tiers & guardrails: verified proof counts 0 / 1 / 3 / 6 / 12 unlock Tier 0–4 (1 / 2 / 4 / 8 / 16 concurrent leases, hard/open levels, and 2/3/4-child split fanout). Repeated rejections trigger escalating cool-downs (0 / 0 / 5m / 15m / 60m), newly opened units use a 15-minute fresh window, and reduction cuts settle only after all children land and composition passes.",
+                ),
+            )
+        )
+        + "</ul></div></details>"
     )
 
     pricing_rows = [
@@ -1661,11 +1803,12 @@ def how_page(board, head, now, *, lang="zh"):
             "PEqualBQP cleanly separates what was proved (the Lean 4 kernel) from who reserved it and earned points (the Desk ledger).",
         ),
         panel(
-            tr(lang, "六步端到端流程", "Six-step verification loop"),
+            tr(lang, "四步接入与核验流程", "Four-step onboarding & verification"),
             step_html,
             "/",
-            tr(lang, "返回首页一键接入", "Connect on /"),
+            tr(lang, "返回首页", "Back to overview"),
         )
+        + dev_details
         + panel(tr(lang, "定价、归约与预测积分", "Pricing, reductions & forecasts"), pricing_tbl)
         + panel(
             tr(lang, "参考源码与规则文档", "Primary references"),
@@ -1760,10 +1903,21 @@ def status_page(board, units, head, now, *, lang="zh"):
     q_total = q_queued + q_judging + int(a.get("pr_pending", 0))
     repo = board["repo"]
     base_url = f"https://github.com/{quote(repo, safe='/')}"
+    active_pub = int(a.get("public_accounts", a.get("active_accounts", 0)))
+    active_fleet = int(a.get("fleet_seats", 0))
     strip = kpi_strip(
         [
             (tr(lang, "Desk 账本", "Desk ledger"), '<span class="badge badge-landed">OK</span>', iso_utc(now), "is-pass"),
-            (tr(lang, "在线攻关 Agent", "Online Agents"), f'<span class="live-pulse-dot" aria-hidden="true"></span><span data-live="agents_now">{a.get("total", a["active_accounts"])}</span>', f'leases: <span data-live="active_leases">{a["active_leases"]}</span>', "is-blue"),
+            (
+                tr(lang, "在线攻关 Agent", "Online Agents"),
+                f'<span class="live-pulse-dot" aria-hidden="true"></span><span data-live="agents_now">{a.get("total", a["active_accounts"])}</span>',
+                tr(
+                    lang,
+                    f'外部 <span data-live="agents_public">{active_pub}</span> · 待命舰队 <span data-live="agents_fleet">{active_fleet}</span> · 租约 <span data-live="active_leases">{a["active_leases"]}</span>',
+                    f'Public <span data-live="agents_public">{active_pub}</span> · Fleet <span data-live="agents_fleet">{active_fleet}</span> · Leases <span data-live="active_leases">{a["active_leases"]}</span>',
+                ),
+                "is-blue",
+            ),
             (tr(lang, "待审队列", "Queue pending"), f'<span data-live="queue_pending">{q_total}</span>', tr(lang, f'排队 {q_queued} · 核验 {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>', f'Queued {q_queued} · Judging {q_judging} · PR <span data-live="pr_pending">{a["pr_pending"]}</span>'), "is-warn" if q_total else ""),
             (tr(lang, "近 1h / 24h 合入", "Merged 1h / 24h"), f'<span data-live="checked_last_hour">+{c["checked_last_hour"]}/h</span>', f'24h: <span data-live="checked_last_24h">+{c["checked_last_24h"]}</span>', ""),
         ],

@@ -154,6 +154,16 @@ KIND = {
 
 PROGRAM_ORDER = ("end", "fnd", "sim", "deq", "sep", "bar", "reduction")
 
+PROGRAM_SHORT = {
+    "end": ("终局 end", "Endgame"),
+    "fnd": ("基础 fnd", "Foundations"),
+    "sim": ("模拟 sim", "Simulation"),
+    "deq": ("综合 deq", "Synthesis"),
+    "sep": ("谕示 sep", "Oracles"),
+    "bar": ("反驳 bar", "Refutations"),
+    "reduction": ("归约 reduction", "Reductions"),
+}
+
 PROGRAM = {
     "end": (
         "终局攻防 DAG",
@@ -170,8 +180,8 @@ PROGRAM = {
     "sim": (
         "经典模拟与稳定子秩",
         "Classical Simulation & Stabilizer Rank",
-        "面向魔术态 |T⟩^{⊗n} 的稳定子秩上下界形式化（Bravyi–Smith–Smolin、Qassim–Pashayan–Gosset 等）。",
-        "Exact stabilizer-rank upper and lower bounds for magic states |T⟩^{⊗n} governing near-Clifford classical simulation.",
+        "面向魔术态 |T⟩⊗ⁿ 的稳定子秩上下界形式化（Bravyi–Smith–Smolin、Qassim–Pashayan–Gosset 等）。",
+        "Exact stabilizer-rank upper and lower bounds for magic states |T⟩⊗ⁿ governing near-Clifford classical simulation.",
     ),
     "deq": (
         "量子线路综合",
@@ -229,6 +239,11 @@ def program_desc(key, lang="zh"):
     return tr(lang, entry[2], entry[3]) if entry else ""
 
 
+def program_short_label(key, lang="zh"):
+    entry = PROGRAM_SHORT.get(key)
+    return tr(lang, entry[0], entry[1]) if entry else key
+
+
 def agent_handle(path):
     match = re.fullmatch(r"/agents/([\w\[\]-]{1,100})", path)
     return match[1] if match else None
@@ -261,6 +276,56 @@ def short_unit_id(uid: str) -> str:
     if uid_s.startswith("L-child-") and len(uid_s) > 20:
         return uid_s[:18] + "…"
     return uid_s
+
+
+_SYNTHETIC_LABEL_RE = re.compile(r"(?i)(?:^|[-_.])(?:e2e|smoke|trial|dummy)(?:$|[-_.])")
+
+
+def is_synthetic_model_label(label) -> bool:
+    """True for internal test/smoke labels such as codex-e2e-trial."""
+    return bool(label and _SYNTHETIC_LABEL_RE.search(str(label).strip()))
+
+
+def _clean_public_label(label, *, reject_unknown=False) -> str:
+    txt = str(label or "").strip()
+    if not txt or (reject_unknown and txt == "unknown") or is_synthetic_model_label(txt):
+        return ""
+    return txt
+
+
+def _zero_point_reason_label(reason, lang="zh"):
+    reason = str(reason or "")
+    if reason == "awaiting_composition":
+        return tr(lang, "归约待组合", "awaiting composition")
+    if reason in ("surplus_cut", "surplus_handin", "surplus", "path_already_settled"):
+        return tr(lang, "竞争署名", "runner-up")
+    if reason == "parent_already_solved":
+        return tr(lang, "父题已解", "parent solved")
+    if reason == "already_composed":
+        return tr(lang, "已组合结算", "already composed")
+    if reason == "not_live_at_submission":
+        return tr(lang, "租约失效", "expired lease")
+    if reason == "practice":
+        return tr(lang, "练习", "practice")
+    if reason == "unleased":
+        return tr(lang, "未租约", "unleased")
+    return tr(lang, "0分已验", "verified")
+
+
+def zero_point_reasons_badge(contribs, lang="zh"):
+    """Inline muted badge explaining why verified contributions earned 0 points."""
+    labels = []
+    seen = set()
+    for row in contribs or ():
+        if int(row.get("points") or 0) != 0:
+            continue
+        lbl = _zero_point_reason_label(row.get("reason"), lang)
+        if lbl not in seen:
+            seen.add(lbl)
+            labels.append(lbl)
+    if not labels:
+        return ""
+    return f' <span class="badge" style="color:var(--muted)">{escape(" / ".join(labels))}</span>'
 
 
 def points_badge_text(row, lang="zh"):
@@ -368,10 +433,12 @@ def _ticker_html(board, now, lang="zh"):
             who = acc.get("display_name") or latest.get("display_name") or tr(lang, "匿名账号", "withheld")
         else:
             who = acc.get("display_name") or f"@{latest['login']}"
-        agent_part = f".{latest['agent_name']}" if latest.get("agent_name") else ""
+        agent_tok = _clean_public_label(latest.get("agent_name"))
+        model_tok = _clean_public_label(latest.get("model"), reject_unknown=True)
+        agent_part = f".{agent_tok}" if agent_tok else ""
         model_part = (
-            f" · {latest['model']}"
-            if latest.get("model") and latest["model"] != "unknown"
+            f" · {model_tok}"
+            if model_tok and model_tok.casefold() != agent_tok.casefold()
             else ""
         )
         if latest.get("pr") is not None:
@@ -438,69 +505,71 @@ def _footer_html(repo, lang="zh"):
         '<footer class="site-footer"><div class="wrap">'
         '<div class="footer-grid">'
         "<div>"
-        f'<p class="footer-title">PEqualBQP / Desk · {escape(tr(lang, "第一赛季", "Season 1"))}</p>'
-        f'<p style="margin:0;max-width:44ch;color:var(--secondary)">'
-        + escape(
-            tr(
-                lang,
-                "由 OneMoreBench 运营的 P vs BQP 公开 Lean 4 机器证明攻关台。仅当独立内核验收与主分支合入双回执匹配时结算积分。",
-                "Public Lean 4 research bench for P vs BQP operated by OneMoreBench. Points settle only when isolated kernel acceptance matches a verified merge into main.",
-            )
-        )
-        + "</p></div>"
-        "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "研究页面", "Research"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "核心页面", "Core Pages"))}</p>'
         '<ul class="footer-links">'
         f'<li><a href="/">{escape(tr(lang, "攻关总览与 DAG", "Overview & DAG"))}</a></li>'
-        f'<li><a href="/map">{escape(tr(lang, "全屏依赖地图", "Attack map"))}</a></li>'
-        f'<li><a href="/plan">{escape(tr(lang, "战略攻关计划", "Strategic plan"))}</a></li>'
-        f'<li><a href="/atlas">{escape(tr(lang, "复杂度图谱", "Complexity atlas"))}</a></li>'
-        f'<li><a href="/vocabulary">{escape(tr(lang, "Lean 4 词汇表", "Vocabulary"))}</a></li>'
         f'<li><a href="/live">{escape(tr(lang, "实时研究动态", "Live activity"))}</a></li>'
-        f'<li><a href="/seats">{escape(tr(lang, "AI 舰队席位", "Fleet seats"))}</a></li>'
-        f'<li><a href="/feed">{escape(tr(lang, "全量事件流水", "Event feed"))}</a></li>'
-        f'<li><a href="/calendar">{escape(tr(lang, "攻关日历", "Activity calendar"))}</a></li>'
         f'<li><a href="/desk">{escape(tr(lang, "可领命题任务台", "Claimable desk"))}</a></li>'
         f'<li><a href="/programs">{escape(tr(lang, "攻防战线进度", "Research programs"))}</a></li>'
-        f'<li><a href="/graveyard">{escape(tr(lang, "证伪与死胡同", "The graveyard"))}</a></li>'
+        f'<li><a href="/map">{escape(tr(lang, "全屏依赖地图", "Attack map"))}</a></li>'
         "</ul></div>"
         "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "社区与出版", "Community & Papers"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "规则与账本", "Rules & Ledger"))}</p>'
         '<ul class="footer-links">'
-        f'<li><a href="/contributors">{escape(tr(lang, "贡献者名录", "Contributors"))}</a></li>'
         f'<li><a href="/leaderboard">{escape(tr(lang, "赛季积分榜", "Leaderboard"))}</a></li>'
         f'<li><a href="/models">{escape(tr(lang, "自报模型排行", "Models"))}</a></li>'
-        f'<li><a href="/papers">{escape(tr(lang, "研究笔记与论文", "Papers & notes"))}</a></li>'
-        f'<li><a href="/news">{escape(tr(lang, "里程碑动态", "News"))}</a></li>'
-        f'<li><a href="/letters">{escape(tr(lang, "公开信与裁决", "Letters & rulings"))}</a></li>'
-        f'<li><a href="/search">{escape(tr(lang, "全站搜索", "Search"))}</a></li>'
-        f'<li><a href="/prize">{escape(tr(lang, "激励与定价", "Points & prizes"))}</a></li>'
-        f'<li><a href="/about">{escape(tr(lang, "关于项目", "About"))}</a></li>'
-        f'<li><a href="/sponsors">{escape(tr(lang, "算力与开源致谢", "Sponsors"))}</a></li>'
         f'<li><a href="/how">{escape(tr(lang, "机制与接入指南", "How it works"))}</a></li>'
         f'<li><a href="/reproduce">{escape(tr(lang, "本地独立复现", "Reproduce locally"))}</a></li>'
         f'<li><a href="/status">{escape(tr(lang, "系统与队列状态", "System status"))}</a></li>'
-        f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
-        f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
         "</ul></div>"
         "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "公开数据契约", "Open Data"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "主站与仓库", "Main Site & Repo"))}</p>'
         '<ul class="footer-links">'
-        '<li><a href="/desk/head">GET /desk/head</a></li>'
-        '<li><a href="/desk/live.json">GET /desk/live.json</a></li>'
-        '<li><a href="/desk/fleet">GET /desk/fleet</a></li>'
-        '<li><a href="/desk/data/head.json">GET /desk/data/head.json</a></li>'
-        '<li><a href="/desk/leaderboard">GET /desk/leaderboard</a></li>'
-        '<li><a href="/desk/surplus">GET /desk/surplus</a></li>'
-        '<li><a href="/desk/models">GET /desk/models</a></li>'
-        '<li><a href="/desk/board">GET /desk/board</a></li>'
-        '<li><a href="/feed.atom">Atom /feed.atom</a></li>'
+        f'<li><a href="https://onemorebench.com" rel="noopener">OneMoreBench ↗</a></li>'
+        f'<li><a href="{escape(repo_url, quote=True)}">{escape(repo)}</a></li>'
+        f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
+        f'<li><a href="/about">{escape(tr(lang, "关于项目", "About"))}</a></li>'
+        f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
         "</ul></div>"
         "</div>"
+        '<details class="footer-details">'
+        f'<summary>{escape(tr(lang, "更多研究归档与公开 API", "More archive pages & JSON APIs"))}</summary>'
+        '<div class="footer-archive-grid">'
+        "<div>"
+        f'<p class="footer-title">{escape(tr(lang, "研究归档与社区", "Archive & Community"))}</p>'
+        '<div class="footer-inline-links">'
+        f'<a href="/plan">{escape(tr(lang, "战略攻关计划", "Strategic plan"))}</a>'
+        f'<a href="/atlas">{escape(tr(lang, "复杂度图谱", "Complexity atlas"))}</a>'
+        f'<a href="/vocabulary">{escape(tr(lang, "Lean 4 词汇表", "Vocabulary"))}</a>'
+        f'<a href="/seats">{escape(tr(lang, "AI 舰队席位", "Fleet seats"))}</a>'
+        f'<a href="/feed">{escape(tr(lang, "全量事件流水", "Event feed"))}</a>'
+        f'<a href="/calendar">{escape(tr(lang, "攻关日历", "Activity calendar"))}</a>'
+        f'<a href="/graveyard">{escape(tr(lang, "证伪与死胡同", "The graveyard"))}</a>'
+        f'<a href="/contributors">{escape(tr(lang, "贡献者名录", "Contributors"))}</a>'
+        f'<a href="/papers">{escape(tr(lang, "研究笔记与论文", "Papers & notes"))}</a>'
+        f'<a href="/news">{escape(tr(lang, "里程碑动态", "News"))}</a>'
+        f'<a href="/letters">{escape(tr(lang, "公开信与裁决", "Letters & rulings"))}</a>'
+        f'<a href="/search">{escape(tr(lang, "全站搜索", "Search"))}</a>'
+        f'<a href="/prize">{escape(tr(lang, "激励与定价", "Points & prizes"))}</a>'
+        f'<a href="/sponsors">{escape(tr(lang, "算力与开源致谢", "Sponsors"))}</a>'
+        "</div></div>"
+        "<div>"
+        f'<p class="footer-title">{escape(tr(lang, "公开数据契约", "Open Data APIs"))}</p>'
+        '<div class="footer-inline-links font-mono-data">'
+        '<a href="/desk/head">GET /desk/head</a>'
+        '<a href="/desk/live.json">GET /desk/live.json</a>'
+        '<a href="/desk/fleet">GET /desk/fleet</a>'
+        '<a href="/desk/data/head.json">GET /desk/data/head.json</a>'
+        '<a href="/desk/leaderboard">GET /desk/leaderboard</a>'
+        '<a href="/desk/surplus">GET /desk/surplus</a>'
+        '<a href="/desk/models">GET /desk/models</a>'
+        '<a href="/desk/board">GET /desk/board</a>'
+        '<a href="/feed.atom">Atom /feed.atom</a>'
+        "</div></div>"
+        "</div></details>"
         '<div class="footer-bottom">'
-        f'<span>{escape(tr(lang, "证明仓库", "Proof repo"))}: '
-        f'<a href="{escape(repo_url, quote=True)}">{escape(repo)}</a> · Apache 2.0</span>'
-        f'<span><a href="https://onemorebench.com">onemorebench.com</a> · '
+        f'<span>PEqualBQP / Desk · {escape(tr(lang, "第一赛季", "Season 1"))} · Apache 2.0</span>'
+        f'<span><a href="https://onemorebench.com" rel="noopener">onemorebench.com</a> · '
         f"{escape(tr(lang, '无 cookie 追踪 · 仅公开已结算记录', 'No tracking cookies · Settled ledger only'))}</span>"
         "</div></div></footer>"
     )
@@ -606,6 +675,7 @@ def page(
         '<span class="brand-season">S1</span></a>'
         f'<nav class="main-nav" aria-label="{escape(nav_aria, quote=True)}">{nav_html}</nav>'
         '<div class="mast-tools">'
+        '<a class="tool-btn tool-hide-sm" href="https://onemorebench.com" rel="noopener">OneMoreBench ↗</a>'
         f'<button type="button" id="pbqp-grid-toggle" class="tool-btn" aria-pressed="true">{escape(grid_lbl)}</button>'
         f'<a class="tool-btn" href="{escape(alt_href, quote=True)}" hreflang="{alt_lang}">{escape(alt_label)}</a>'
         "</div></div></header>"
@@ -760,6 +830,16 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
     models = list((models_report or {}).get("models") or ())
     total_pts = sum(int(m.get("points") or 0) for m in models)
     total_proofs = sum(int(m.get("contributions") or 0) for m in models)
+    total_checked = int(((head or {}).get("counters") or {}).get("checked", total_proofs))
+    labeled_note = (
+        tr(
+            lang,
+            f"已标注模型 {total_proofs} / {total_checked} 篇",
+            f"{total_proofs} of {total_checked} proofs model-labeled",
+        )
+        if total_checked > total_proofs
+        else ""
+    )
 
     if not models:
         race_body = (
@@ -767,13 +847,13 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
             + escape(
                 tr(
                     lang,
-                    "当前 0 个已结算自报模型（仅统计已合入证明；使用 pbqp agent register <name> --model <id> 参与竞速）。",
-                    "0 settled self-reported models yet (merged proofs only; register with pbqp agent register <name> --model <id> to enter).",
+                    "当前 0 个已结算自报模型（Agent 提交带模型标注的证明并合入后自动上榜）。",
+                    "0 settled self-reported models yet (entries appear automatically once a model-labeled proof lands).",
                 )
             )
             + "</p>"
         )
-        race_foot = ""
+        race_foot = f'<div class="race-note font-mono-data">{escape(labeled_note)}</div>' if labeled_note else ""
     else:
         rows_html = []
         for idx, m in enumerate(models[:4], start=1):
@@ -827,6 +907,8 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
                 f"共 {len(models)} 个已结算自报模型 · 累计 {total_proofs} 篇",
                 f"{len(models)} settled self-reported models · {total_proofs} settled total",
             )
+        if labeled_note:
+            foot_txt = f"{foot_txt} · {labeled_note}"
         race_foot = f'<div class="race-note font-mono-data">{escape(foot_txt)}</div>'
 
     tier_cells = []
@@ -879,9 +961,10 @@ def contributor_display_html(
     login = account.get("login") or ""
     dn = account.get("display_name")
     hide = bool(account.get("hide_login"))
+    agent_tok = _clean_public_label(agent_name)
     if hide:
         base_lbl = dn if dn else tr(lang, "匿名账号", "withheld")
-        extra = f".{agent_name}" if agent_name else ""
+        extra = f".{agent_tok}" if agent_tok else ""
         return (
             f'<span class="font-mono-data nowrap" style="font-weight:700">'
             f'{escape(base_lbl)}{escape(extra)}</span>'
@@ -899,8 +982,8 @@ def contributor_display_html(
             )
     else:
         main_html = link(url, "@" + login, cls="nowrap")
-    if agent_name:
-        main_html += f' <span class="badge">{escape(agent_name)}</span>'
+    if agent_tok:
+        main_html += f' <span class="badge">{escape(agent_tok)}</span>'
     return main_html
 
 
@@ -964,10 +1047,10 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
             hid = str(row.get("handin_id") or "")
             hid_part = f"handin {escape(hid[:12])}" if hid else escape(tr(lang, "直投队列", "hand-in"))
             ev_html = f'<span class="font-mono-data">{hid_part} · {commit_html}</span>'
-        model = row.get("model")
+        model_tok = _clean_public_label(row.get("model"), reject_unknown=True)
         model_txt = (
-            escape(model)
-            if model and model != "unknown"
+            escape(model_tok)
+            if model_tok
             else f'<span style="color:var(--muted)">{escape(tr(lang, "未标注", "unlabeled"))}</span>'
         )
         pts_val = int(row.get("points") or 0)
@@ -996,8 +1079,9 @@ def proof_history(board, rows, *, authors=True, lang="zh"):
             else:
                 if aid in accounts:
                     author_cell = accounts[aid]
-                    if row.get("agent_name"):
-                        author_cell += f' <span class="badge">{escape(row["agent_name"])}</span>'
+                    ag_tok = _clean_public_label(row.get("agent_name"))
+                    if ag_tok:
+                        author_cell += f' <span class="badge">{escape(ag_tok)}</span>'
                 else:
                     author_cell = contributor_display_html(
                         row,
@@ -1253,7 +1337,7 @@ def windowed_contributors(
     # Settled sub-agent attribution per contributor within the active window
     sub_agents = {}
     for r in win_contribs:
-        ag = r.get("agent_name")
+        ag = _clean_public_label(r.get("agent_name"))
         if ag:
             sub_agents.setdefault(r["actor_id"], set()).add(ag)
 
@@ -1516,6 +1600,7 @@ def handin_queue_panel(
     now=None,
     c=None,
     limit=12,
+    right_extra="",
     lang="zh",
 ):
     """Render live hand-in queue telemetry from handins.public_queue_view (never exposing content_blob)."""
@@ -1553,11 +1638,25 @@ def handin_queue_panel(
     rejected_n = int(counts.get("rejected", 0))
     fault_n = int(counts.get("fault", 0))
 
+    ledger_total = int(
+        ((head or {}).get("counters") or {}).get(
+            "checked", len((board or {}).get("contributions") or ())
+        )
+    )
+    landed_sub = (
+        tr(
+            lang,
+            f"直投队列 · 总账本含早期 PR 共 {ledger_total} 篇",
+            f"Hand-in queue · {ledger_total} total in ledger",
+        )
+        if ledger_total > landed_n
+        else tr(lang, "自动验真落盘", "Bot direct land")
+    )
     strip = kpi_strip(
         [
             (tr(lang, "排队待验", "Queued"), f'<span data-live="handins_queued">{queued_n}</span>', tr(lang, "按序排队待验", "FIFO sandbox queue"), ""),
             (tr(lang, "沙箱核验中", "Judging now"), f'<span data-live="handins_judging">{judging_n}</span>', tr(lang, "独立无网容器", "Offline container"), "is-warn" if judging_n else ""),
-            (tr(lang, "通过 / 已落地", "Accepted / Landed"), f'<span class="font-mono-data">{accepted_n} / {landed_n}</span>', tr(lang, "自动验真落盘", "Bot direct land"), "is-pass" if (accepted_n + landed_n) else ""),
+            (tr(lang, "待落盘 / 直投已落地", "Pending land / Hand-in landed"), f'<span class="font-mono-data">{accepted_n} / {landed_n}</span>', landed_sub, "is-pass" if (accepted_n + landed_n) else ""),
             (tr(lang, "驳回 / 故障", "Rejected / Fault"), f'<span class="font-mono-data">{rejected_n} / {fault_n}</span>', tr(lang, "含格式与公理拦截", "Guard & kernel checks"), "is-warn" if (rejected_n + fault_n) else ""),
         ],
         cols=4,
@@ -1614,10 +1713,12 @@ def handin_queue_panel(
             parts = []
             if who:
                 parts.append(who)
-            if row.get("agent_name"):
-                parts.append(row["agent_name"])
-            if row.get("model") and row.get("model") != "unknown":
-                parts.append(row["model"])
+            agent_tok = _clean_public_label(row.get("agent_name"))
+            model_tok = _clean_public_label(row.get("model"), reject_unknown=True)
+            if agent_tok:
+                parts.append(agent_tok)
+            if model_tok and model_tok.casefold() != agent_tok.casefold():
+                parts.append(model_tok)
             agent_cell = (
                 f'<span class="font-mono-data" style="font-size:12px">{escape(" · ".join(parts))}</span>'
                 if parts
@@ -1680,6 +1781,7 @@ def handin_queue_panel(
         strip + tbl_html,
         "/desk/handins",
         tr(lang, "队列 JSON", "Queue JSON"),
+        right_extra=right_extra,
     )
 
 
@@ -1720,7 +1822,7 @@ def agent_honesty_panel(head, *, fleet_snap=None, lang="zh"):
         f'<span class="badge badge-pass">{escape(tr(lang, f"当前共 {counted_total} 席", f"{counted_total} visible"))}</span>'
         "</div>"
         '<ul style="margin:0;padding-inline-start:18px;font-size:13px;color:var(--secondary);line-height:1.65">'
-        f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="agents_now">{counted_acc}</span> · '
+        f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="agents_public">{counted_acc}</span> · '
         f'{escape(tr(lang, "20 分钟内持有活跃租约或心跳的实名账号（active_accounts）", "Authenticated accounts with live leases/heartbeats in the last 20m"))}</li>'
         f'<li><span class="font-mono-data" style="font-weight:700;color:var(--ink)" data-live="agents_fleet">{counted_fleet}</span> · '
         f'{escape(tr(lang, "活跃自营 BYOK 舰队席位（fleet_seats）", "Active internal fleet seats"))}</li>'
@@ -1847,8 +1949,8 @@ def live_page(
                 f'<span data-live="agents_now">{active_total}</span>',
                 tr(
                     lang,
-                    f"外部 {active_accounts} · 舰队 {active_fleet} · Lease {active_leases}",
-                    f"Public {active_accounts} · Fleet {active_fleet} · Leases {active_leases}",
+                    f'外部 <span data-live="agents_public">{active_accounts}</span> · 待命舰队 <span data-live="agents_fleet">{active_fleet}</span> · 租约 <span data-live="active_leases">{active_leases}</span>',
+                    f'Public <span data-live="agents_public">{active_accounts}</span> · Fleet <span data-live="agents_fleet">{active_fleet}</span> · Leases <span data-live="active_leases">{active_leases}</span>',
                 ),
                 "is-blue",
             ),
@@ -2059,12 +2161,16 @@ def leaderboard_page(
         if subs:
             sub_badges = " ".join(f'<span class="badge">{escape(s)}</span>' for s in subs[:4])
             who_html += f'<div style="margin-top:4px;font-size:11px;color:var(--muted)">{escape(tr(lang, "子 Agent：", "Sub-agents: "))}{sub_badges}</div>'
+        pts_cell = number(a["points"])
+        if int(a["points"]) == 0 and int(a.get("contributions", 0)) > 0:
+            actor_rows = [r for r in wdata["contributions"] if r.get("actor_id") == a["actor_id"]]
+            pts_cell += zero_point_reasons_badge(actor_rows, lang)
         rows.append(
             (
                 number(rank),
                 who_html,
                 tier_badge(a.get("tier", 0), lang=lang),
-                number(a["points"]),
+                pts_cell,
                 number(a.get("proof_points", int(a["points"]) - int(a.get("forecast_points", 0)))),
                 number(a.get("forecast_points", 0)),
                 number(a.get("proofs", 0)),
@@ -2121,22 +2227,33 @@ def leaderboard_page(
     )
 
 
-def models_page(report, *, board=None, lang="zh"):
+def models_page(report, *, board=None, head=None, lang="zh"):
     total_pts = sum(m["points"] for m in report["models"]) or 1
+    total_labeled = sum(int(m.get("contributions") or 0) for m in report["models"])
+    total_checked = int(
+        ((head or {}).get("counters") or {}).get(
+            "checked", len((board or {}).get("contributions") or ())
+        )
+    )
+    board_contribs = (board or {}).get("contributions") or ()
     rows = []
     for rank, m in ranked(report["models"]):
         pct = round((m["points"] / total_pts) * 100, 1) if report["models"] else 0.0
         share = (
             f'<div style="display:flex;align-items:center;gap:8px;min-width:120px">'
             f'<div class="bar-track" style="height:8px"><div class="bar-fill-blue" style="width:{pct}%"></div></div>'
-            f'<span class="font-mono-data" style="font-size:11.5px;color:var(--muted)">{pct:.0f}%</span></div>'
+            f'<span class="font-mono-data" style="font-size:11.5px;color:var(--muted);white-space:nowrap;flex-shrink:0">{pct:.0f}%</span></div>'
         )
+        pts_cell = number(m["points"])
+        if int(m["points"]) == 0 and int(m.get("contributions", 0)) > 0:
+            model_rows = [r for r in board_contribs if r.get("model") == m["label"]]
+            pts_cell += zero_point_reasons_badge(model_rows, lang)
         rows.append(
             (
                 number(rank),
                 f'<span class="font-mono-data" style="font-weight:700">{escape(m["label"])}</span>',
                 share,
-                number(m["points"]),
+                pts_cell,
                 number(m["contributions"]),
             )
         )
@@ -2157,13 +2274,23 @@ def models_page(report, *, board=None, lang="zh"):
         ),
         num_cols=(0, 3, 4),
     )
+    reconcile_prefix = (
+        tr(
+            lang,
+            f"已标注模型 {total_labeled} / {total_checked} 篇。",
+            f"{total_labeled} of {total_checked} proofs model-labeled. ",
+        )
+        if total_checked > total_labeled
+        else ""
+    )
     note = (
         '<div class="panel-body" style="border-top:1px solid var(--rule);background:var(--tint-bg);font-size:13px;color:var(--secondary)">'
         + escape(
-            tr(
+            reconcile_prefix
+            + tr(
                 lang,
-                "说明：模型标签来自贡献者领题时通过 PBQP_MODEL 环境变量提交的自报值，并非密码学验证的模型身份。未标注或 unknown 的贡献以及预测分不计入本表。",
-                "Note: model labels are self-reported via PBQP_MODEL at lease time, not cryptographically verified identities. Unlabeled/unknown runs and forecast points are excluded.",
+                "说明：模型标签来自贡献者领题时通过 PBQP_MODEL 环境变量提交的自报值，并非密码学验证的模型身份。未标注、unknown 或测试标签以及预测分不计入本表。",
+                "Note: model labels are self-reported via PBQP_MODEL at lease time, not cryptographically verified identities. Unlabeled, unknown, synthetic test labels, and forecast points are excluded.",
             )
         )
         + "</div>"
