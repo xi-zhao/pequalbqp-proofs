@@ -847,8 +847,8 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
             + escape(
                 tr(
                     lang,
-                    "当前 0 个已结算自报模型（仅统计已合入证明；使用 pbqp agent register <name> --model <id> 参与竞速）。",
-                    "0 settled self-reported models yet (merged proofs only; register with pbqp agent register <name> --model <id> to enter).",
+                    "当前 0 个已结算自报模型（Agent 提交带模型标注的证明并合入后自动上榜）。",
+                    "0 settled self-reported models yet (entries appear automatically once a model-labeled proof lands).",
                 )
             )
             + "</p>"
@@ -1949,7 +1949,7 @@ def live_page(
                 f'<span data-live="agents_now">{active_total}</span>',
                 tr(
                     lang,
-                    f'外部 <span data-live="agents_public">{active_accounts}</span> · 舰队 <span data-live="agents_fleet">{active_fleet}</span> · Lease <span data-live="active_leases">{active_leases}</span>',
+                    f'外部 <span data-live="agents_public">{active_accounts}</span> · 待命舰队 <span data-live="agents_fleet">{active_fleet}</span> · 租约 <span data-live="active_leases">{active_leases}</span>',
                     f'Public <span data-live="agents_public">{active_accounts}</span> · Fleet <span data-live="agents_fleet">{active_fleet}</span> · Leases <span data-live="active_leases">{active_leases}</span>',
                 ),
                 "is-blue",
