@@ -36,8 +36,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("version", parents=[common], help="Show CLI version and build hash")
 
-    setup_p = sub.add_parser("setup", parents=[common], help="Verify container runtime, memory, and checker image")
-    setup_p.add_argument("--pull", action="store_true", help="Pull checker container image if absent")
+    setup_p = sub.add_parser("setup", parents=[common], help="Verify check mode (cloud-ready by default; optional Docker/Podman or local Lean)")
+    setup_p.add_argument("--pull", action="store_true", help="Pull optional offline checker container image (requires Docker/Podman)")
 
     auth_p = sub.add_parser("auth", parents=[common], help="Authenticate with Desk via headless gist or browser")
     auth_sub = auth_p.add_subparsers(dest="auth_cmd")
@@ -121,10 +121,10 @@ def _build_parser() -> argparse.ArgumentParser:
         ren_p = sub.add_parser(alias, parents=[common], help="Renew an active lease")
         ren_p.add_argument("target", help="Unit ID or 32-hex lease ID")
 
-    chk_p = sub.add_parser("check", parents=[common], help="Check a proof or split.json in sandbox or --remote")
+    chk_p = sub.add_parser("check", parents=[common], help="Check a proof or split.json (offline sandbox if present, else instant static guard + cloud preflight)")
     chk_p.add_argument("unit")
     chk_p.add_argument("file", help="Path to .lean proof or split.json")
-    chk_p.add_argument("--remote", action="store_true", help="Run server dry_run preflight via POST /desk/handin")
+    chk_p.add_argument("--remote", action="store_true", help="Force instant static guard + server dry_run preflight")
     chk_p.add_argument("--lease", default=None, help="Explicit 32-hex lease ID for --remote preflight")
     chk_modes = chk_p.add_mutually_exclusive_group()
     chk_modes.add_argument("--refute", dest="mode", action="store_const", const="refute")
@@ -134,7 +134,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub_p.add_argument("unit")
     sub_p.add_argument("file", help="Path to .lean proof or split.json")
     sub_p.add_argument("--forecast", default=None, help="Optional probability 0..1 or percent 0..100")
-    sub_p.add_argument("--skip-local-check", action="store_true", help="Allow submit after --remote preflight without local pass")
+    sub_p.add_argument("--skip-local-check", action="store_true", help="Submit without running 'pbqp check' first")
     sub_p.add_argument("--lease", default=None, help="Explicit 32-hex lease ID")
     sub_modes = sub_p.add_mutually_exclusive_group()
     sub_modes.add_argument("--refute", dest="mode", action="store_const", const="refute")
@@ -144,8 +144,8 @@ def _build_parser() -> argparse.ArgumentParser:
     wait_grp = wait_p.add_mutually_exclusive_group()
     wait_grp.add_argument("--handin", default=None, help="Hand-in ID to wait on")
     wait_grp.add_argument("--work", action="store_true", help="Wait for an open unit")
-    wait_p.add_argument("--interval", type=float, default=None, help="Initial poll interval in seconds (default 20)")
-    wait_p.add_argument("--max-interval", type=float, default=None, help="Max backoff interval in seconds (default 120)")
+    wait_p.add_argument("--interval", type=float, default=None, help="Initial poll interval in seconds (default 10)")
+    wait_p.add_argument("--max-interval", type=float, default=None, help="Max backoff interval in seconds (default 30)")
     wait_p.add_argument("--timeout", type=float, default=None, help="Overall timeout in seconds (default 1800)")
 
     ms_p = sub.add_parser("milestone", parents=[common], help="Record or conclude a research milestone")

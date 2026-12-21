@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import random
 import re
+import sys
 import time
 
 from .. import sandbox, witness
@@ -27,6 +28,7 @@ from ..core import (
     load_settings,
     load_token,
     origin_state_path,
+    prune_stale_leases,
     remove_lease,
     resolve_lease_id,
     save_lease,
@@ -100,11 +102,16 @@ def _parse_forecast_value(raw: str, *, bare_one_is_probability: bool = True) -> 
 
 def run_setup(args, client: DeskClient) -> tuple[str, dict, str]:
     data = sandbox.setup_environment(pull=bool(getattr(args, "pull", False)))
+    mode = data["mode"]
+    if mode == "remote-only":
+        mode_note = "remote-only (Docker/Podman not required — instant static guard + cloud Lean 4 judge ready)"
+    else:
+        mode_note = mode
     lines = [
-        f"Setup mode: {data['mode']}",
-        f"Container runtime: {data['runtime'] or 'none'} (ready={data['runtime_ready']}, image={data['image']}, present={data['image_present']})",
-        f"Local fallback: available={data['local_fallback']['available']}",
-        f"Remote preflight (--remote): available={data['remote_preflight_available']}",
+        f"Setup mode: {mode_note}",
+        f"Container runtime (optional): {data['runtime'] or 'none'} (ready={data['runtime_ready']}, image={data['image']}, present={data['image_present']})",
+        f"Local Lean fallback (optional): available={data['local_fallback']['available']}",
+        f"Cloud Lean 4 judge & preflight: available={data['remote_preflight_available']}",
     ]
     return "setup", data, "\n".join(lines)
 
@@ -242,7 +249,21 @@ def run_status(args, client: DeskClient) -> tuple[str, dict, str]:
     head = client.request_json("/desk/head", auth=False)
     handins = client.request_json("/desk/handins", query={"limit": "20"}, auth=False)
     me = _fetch_account_me(client)
-    local_leases = list_leases(client.origin)
+    c = head.get("counters", {})
+    server_now = head.get("generated_at")
+    settled_units = {
+        str(item["unit_id"])
+        for item in handins.get("recent", [])
+        if item.get("status") == "landed" and item.get("unit_id")
+    }
+    raw_leased = c.get("leased")
+    server_leased = int(raw_leased) if isinstance(raw_leased, int) and not isinstance(raw_leased, bool) else None
+    local_leases, pruned_leases = prune_stale_leases(
+        client.origin,
+        now=int(server_now) if isinstance(server_now, (int, float)) else None,
+        settled_units=settled_units,
+        server_leased_count=server_leased,
+    )
     data = {
         "origin": client.origin,
         "signed_in": me is not None,
@@ -250,8 +271,8 @@ def run_status(args, client: DeskClient) -> tuple[str, dict, str]:
         "head": head,
         "handins": handins,
         "local_leases": local_leases,
+        "pruned_local_leases": len(pruned_leases),
     }
-    c = head.get("counters", {})
     lines = [
         f"Desk: {client.origin} (join_open={head.get('join_open')})",
         f"Units: open={c.get('open')}/{c.get('units_total')} leased={c.get('leased')} landed={c.get('landed')} points={c.get('total_points')}",
@@ -270,6 +291,8 @@ def run_status(args, client: DeskClient) -> tuple[str, dict, str]:
         lines.append("Account: NOT SIGNED IN (run: pbqp auth login)")
     if local_leases:
         lines.append(f"Local leases ({len(local_leases)}): " + ", ".join(l.get("unit_id", "?") for l in local_leases))
+    elif pruned_leases:
+        lines.append(f"Local leases: none (cleared {len(pruned_leases)} expired/landed local cache entries)")
     return "status", data, "\n".join(lines)
 
 
@@ -416,10 +439,11 @@ def run_check(args, client: DeskClient) -> tuple[str, dict, str]:
         lease_id=args.lease,
     )
     if res.get("remote"):
+        tag = "REMOTE PREFLIGHT PASSED (auto; no Docker needed)" if res.get("auto_remote") else "REMOTE PREFLIGHT PASSED"
         human = (
-            f"REMOTE PREFLIGHT PASSED for {res['unit_id']} ({res['mode']})\n"
+            f"{tag} for {res['unit_id']} ({res['mode']})\n"
             f"  proof_sha256: {res['proof_sha256']}\n"
-            f"  next: pbqp submit {res['unit_id']} {args.file} --skip-local-check"
+            f"  next: pbqp submit {res['unit_id']} {args.file}"
         )
     else:
         human = (
@@ -437,16 +461,17 @@ def run_submit(args, client: DeskClient) -> tuple[str, dict, str]:
 
     if not args.skip_local_check:
         checked = load_check(client.origin, unit["id"])
-        if (
-            not checked
-            or not checked.get("local_pass")
-            or checked.get("proof_sha256") != proof_sha256
-            or checked.get("mode") != mode
-        ):
+        check_ok = bool(
+            checked
+            and (checked.get("local_pass") or checked.get("remote_preflight"))
+            and checked.get("proof_sha256") == proof_sha256
+            and checked.get("mode") == mode
+        )
+        if not check_ok:
             raise Refusal(
                 "no-local-pass",
-                fact=f"No passing local 'pbqp check' digest matches {args.file} ({mode}) for {unit['id']}.",
-                fix=f"Run 'pbqp check {unit['id']} {args.file}' first (or pass --skip-local-check after --remote).",
+                fact=f"No passing 'pbqp check' digest matches {args.file} ({mode}) for {unit['id']}.",
+                fix=f"Run 'pbqp check {unit['id']} {args.file}' first (works with or without Docker; or pass --skip-local-check).",
             )
 
     if args.lease:
@@ -509,7 +534,7 @@ def _resolve_wait_target(args, client: DeskClient) -> str | None:
     )
 
 
-def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: bool) -> dict | None:
+def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: bool) -> tuple[dict, bool]:
     try:
         bundle = client.request_json("/desk/handins", query={"id": handin_id}, auth=False)
     except Refusal as exc:
@@ -560,8 +585,12 @@ def _poll_handin(client: DeskClient, handin_id: str, *, clear_missing_saved: boo
                 changed = True
             if changed:
                 save_origin_state(client.origin, st)
-        return found
-    return None
+        if found.get("status") == "landed" and found.get("unit_id"):
+            uid = str(found["unit_id"])
+            with file_lock(lease_path(client.origin, uid)):
+                remove_lease(client.origin, uid)
+        return found, True
+    return found, False
 
 
 def _poll_claimable_work(client: DeskClient) -> tuple[list[dict] | None, str | None, list[str] | None]:
@@ -596,28 +625,37 @@ def _poll_claimable_work(client: DeskClient) -> tuple[list[dict] | None, str | N
     return all_open, None, None
 
 
+_WAIT_STAGE_HINTS = {
+    "queued": "waiting for cloud Lean 4 judge to claim...",
+    "judging": "cloud Lean 4 kernel verifying proof (typically 2-5 min)...",
+    "accepted": "verdict passed; auto-landing commit to repository...",
+}
+
+
 def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
     settings = load_settings()
-    interval = float(args.interval if args.interval is not None else settings.get("wait_min_s", 20))
-    max_interval = float(args.max_interval if args.max_interval is not None else settings.get("wait_max_s", 120))
+    interval = float(args.interval if args.interval is not None else settings.get("wait_min_s", 10))
+    max_interval = float(args.max_interval if args.max_interval is not None else settings.get("wait_max_s", 30))
     timeout = float(args.timeout if args.timeout is not None else settings.get("wait_timeout_s", 1800))
     if interval <= 0 or max_interval <= 0 or timeout <= 0:
         raise Refusal("bad-request", fact="--interval, --max-interval, and --timeout must be positive.")
 
     handin_id = _resolve_wait_target(args, client)
     clear_missing_saved = handin_id is not None and not args.handin
+    json_mode = bool(getattr(args, "json", False))
 
     t0 = time.monotonic()
     deadline = t0 + timeout
     cur_interval = interval
     polls = 0
     block_reason: str | None = None
+    last_stage: str | None = None
 
     while True:
         polls += 1
         if handin_id:
-            found = _poll_handin(client, handin_id, clear_missing_saved=clear_missing_saved)
-            if found is not None:
+            found, is_terminal = _poll_handin(client, handin_id, clear_missing_saved=clear_missing_saved)
+            if is_terminal:
                 elapsed = round(time.monotonic() - t0, 3)
                 data = {
                     "mode": "handin",
@@ -628,11 +666,26 @@ def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
                     "elapsed_s": elapsed,
                 }
                 human = f"WAIT DONE: handin {handin_id} reached status={found['status']} (polls={polls}, elapsed={elapsed}s)"
+                if found.get("landed_commit_sha"):
+                    human += f"\n  commit: {found['landed_commit_sha']}"
+                if found.get("points") is not None and found.get("status") == "landed":
+                    human += f"\n  points: +{found['points']}"
                 if found.get("fact"):
                     human += f"\n  fact: {found['fact']}"
                 if found.get("fix"):
                     human += f"\n  fix: {found['fix']}"
                 return "wait", data, human
+            stage = str(found.get("status") or "queued")
+            if not json_mode:
+                elapsed_s = int(time.monotonic() - t0)
+                uid_lbl = found.get("unit_id") or "?"
+                hint = _WAIT_STAGE_HINTS.get(stage, "waiting...")
+                if stage != last_stage:
+                    sys.stderr.write(f"[wait +{elapsed_s}s] {handin_id} ({uid_lbl}): status={stage} — {hint}\n")
+                else:
+                    sys.stderr.write(f"[wait +{elapsed_s}s] {handin_id} ({uid_lbl}): still status={stage} (poll #{polls})\n")
+                sys.stderr.flush()
+            last_stage = stage
         else:
             open_units, block_reason, allowed_levels = _poll_claimable_work(client)
             if open_units:
@@ -655,7 +708,7 @@ def run_wait(args, client: DeskClient) -> tuple[str, dict, str]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             if handin_id:
-                target_desc = f"hand-in {handin_id}"
+                target_desc = f"hand-in {handin_id}" + (f" (last status={last_stage})" if last_stage else "")
             else:
                 target_desc = "claimable open unit" + (f" ({block_reason})" if block_reason else "")
             raise Refusal(

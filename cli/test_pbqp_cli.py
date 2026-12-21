@@ -372,8 +372,13 @@ sys.exit(1)
         self.assertTrue(setup_res["data"]["ready"])
         self.assertEqual(setup_res["data"]["mode"], "local-fallback")
 
-        # Setup outside repo with no container runtime refuses with no-runtime
-        proc_nr, err_nr = self._run_json("setup", "--json", expect_ok=False, cwd=self.tmp)
+        # Setup outside repo with no container runtime succeeds in remote-only mode (Docker optional!)
+        _, setup_rem = self._run_json("setup", "--json", cwd=self.tmp)
+        self.assertTrue(setup_rem["data"]["ready"])
+        self.assertEqual(setup_rem["data"]["mode"], "remote-only")
+
+        # Explicit --pull without Docker/Podman still refuses with no-runtime
+        proc_nr, err_nr = self._run_json("setup", "--pull", "--json", expect_ok=False, cwd=self.tmp)
         self.assertEqual(proc_nr.returncode, 2)
         self.assertEqual(err_nr["refused"], "no-runtime")
 
@@ -421,16 +426,25 @@ sys.exit(1)
         self.assertEqual(proc_nlp.returncode, 2)
         self.assertEqual(err_nlp["refused"], "no-local-pass")
 
-        # Remote dry_run check works without container runtime
-        _, chk_rem = self._run_json("check", uid, str(proof_file), "--remote", "--json")
+        # Broken sorry draft is caught instantly offline even with NO Docker and NO local Lean!
+        sorry_file = self.tmp / "L_fnd_4_sorry.lean"
+        sorry_file.write_text(
+            f"import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.L_fnd_4 : ({stmt}) := by\n  sorry\n",
+            encoding="utf-8",
+        )
+        proc_sorry, err_sorry = self._run_json("check", uid, str(sorry_file), "--json", expect_ok=False, cwd=self.tmp)
+        self.assertEqual(proc_sorry.returncode, 1)
+        self.assertEqual(err_sorry["refused"], "sorry")
+
+        # Plain 'pbqp check' without Docker automatically runs instant static guard + remote preflight!
+        _, chk_rem = self._run_json("check", uid, str(proof_file), "--json", cwd=self.tmp)
         self.assertTrue(chk_rem["data"]["valid_preflight"])
+        self.assertTrue(chk_rem["data"]["auto_remote"])
+        self.assertEqual(chk_rem["data"]["backend"], "remote-preflight")
 
-        # Still refuses submit without --skip-local-check, succeeds WITH --skip-local-check
-        _, err_nlp2 = self._run_json("submit", uid, str(proof_file), "--json", expect_ok=False)
-        self.assertEqual(err_nlp2["refused"], "no-local-pass")
-
+        # Submit succeeds directly WITHOUT --skip-local-check after passing check!
         _, sub_res = self._run_json(
-            "submit", uid, str(proof_file), "--skip-local-check", "--forecast", "0.65", "--json"
+            "submit", uid, str(proof_file), "--forecast", "0.65", "--json"
         )
         hid = sub_res["data"]["id"]
         self.assertEqual(sub_res["data"]["status"], "queued")
@@ -478,6 +492,10 @@ sys.exit(1)
         )
         self.assertEqual(wait_res["data"]["status"], "landed")
         self.assertGreaterEqual(wait_res["data"]["polls"], 1)
+
+        # Landed unit's local lease cache must be removed automatically!
+        _, status_after_land = self._run_json("status", "--json")
+        self.assertEqual(status_after_land["data"]["local_leases"], [])
 
         # Take another unit and test drop; then standalone forecast (advance clock past 1h from the submit forecast)
         _, next2 = self._run_json("next", "--json")
@@ -867,6 +885,89 @@ sys.exit(1)
         r_d2 = subprocess.run([sys.executable, "-I", str(custom_pyz_path), "--origin", sq_origin, "doctrine", "--json"], env=self.base_env, capture_output=True, text=True)
         self.assertEqual(r_d2.returncode, 2)
         self.assertEqual(json.loads(r_d2.stdout)["refused"], "doctrine-tampered")
+
+    def test_09_zero_docker_static_guards_stale_lease_pruning_and_wait_progress(self):
+        self._sign_in_alice()
+        _, nxt = self._run_json("next", "--unit", "L-fnd-4", "--json")
+        uid = nxt["data"]["gap"]["id"]
+        stmt = nxt["data"]["gap"]["statement"]
+
+        # 1. Instant static guards reject axiom, missing theorem, and sorry without Docker
+        bad_axiom = self.tmp / "bad_axiom.lean"
+        bad_axiom.write_text(
+            f"import PEqualBQP.Defs\naxiom cheat : True\ntheorem PEqualBQP.Outside.L_fnd_4 : ({stmt}) := by\n  trivial\n",
+            encoding="utf-8",
+        )
+        p_ax, err_ax = self._run_json("check", uid, str(bad_axiom), "--json", expect_ok=False, cwd=self.tmp)
+        self.assertEqual(p_ax.returncode, 1)
+        self.assertEqual(err_ax["refused"], "axiom")
+
+        bad_nothm = self.tmp / "bad_nothm.lean"
+        bad_nothm.write_text("import PEqualBQP.Defs\nlemma helper : True := trivial\n", encoding="utf-8")
+        p_nt, err_nt = self._run_json("check", uid, str(bad_nothm), "--json", expect_ok=False, cwd=self.tmp)
+        self.assertEqual(p_nt.returncode, 1)
+        self.assertEqual(err_nt["refused"], "no-theorem")
+
+        # 2. Seed an expired local lease cache alongside active L-fnd-4; status must prune ONLY expired one
+        leases_dir = next((self.config_dir / "leases").iterdir())
+        (leases_dir / "L-old-1.json").write_text(
+            json.dumps({"id": "c" * 32, "unit_id": "L-old-1", "expires_at": self.clock() - 60}),
+            encoding="utf-8",
+        )
+        _, st_res = self._run_json("status", "--json")
+        self.assertEqual([l["unit_id"] for l in st_res["data"]["local_leases"]], ["L-fnd-4"])
+        self.assertEqual(st_res["data"]["pruned_local_leases"], 1)
+        self.assertFalse((leases_dir / "L-old-1.json").exists())
+
+        # 3. Human-mode pbqp wait streams stage progress (queued -> judging -> accepted -> landed) on stderr
+        good_file = self.tmp / "good_fnd4.lean"
+        good_file.write_text(
+            f"import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.L_fnd_4 : ({stmt}) := by\n  trivial\n",
+            encoding="utf-8",
+        )
+        _, chk = self._run_json("check", uid, str(good_file), "--json", cwd=self.tmp)
+        self.assertTrue(chk["data"]["auto_remote"])
+        _, sub = self._run_json("submit", uid, str(good_file), "--json")
+        hid = sub["data"]["id"]
+
+        def advance_stages():
+            from desk import handins
+            time.sleep(0.08)
+            with self.ledger.tx() as c:
+                claimed = handins.claim(c, self.ledger, {"worker_id": "prog-judge"}, self.clock() + 1)
+                hi = claimed["handin"]
+            time.sleep(0.08)
+            with self.ledger.tx() as c:
+                v = {
+                    "schema": "pbqp-verdict/1",
+                    "verdict": "accepted",
+                    "kind": "check",
+                    "proof_sha256": hi["proof_sha256"],
+                    "statement_sha256": hi["statement_sha256"],
+                    "children": [],
+                    "fact": "ok",
+                    "fix": "",
+                }
+                handins.verdict(
+                    c, self.ledger,
+                    {"handin_id": hi["id"], "claim_token": hi["claim_token"], "status": "accepted", "verdict": v},
+                    self.clock() + 2,
+                )
+            time.sleep(0.08)
+            with self.ledger.tx() as c:
+                handins.verdict(
+                    c, self.ledger,
+                    {"handin_id": hi["id"], "status": "landed", "landed_commit_sha": "d" * 40},
+                    self.clock() + 3,
+                )
+
+        threading.Thread(target=advance_stages, daemon=True).start()
+        proc_wait = self._run_pyz("wait", "--handin", hid, "--interval", "0.03", "--max-interval", "0.04", "--timeout", "5")
+        self.assertEqual(proc_wait.returncode, 0, proc_wait.stderr)
+        self.assertIn("WAIT DONE:", proc_wait.stdout)
+        self.assertIn("commit: " + "d" * 40, proc_wait.stdout)
+        self.assertIn("status=queued", proc_wait.stderr)
+        self.assertIn("status=judging", proc_wait.stderr)
 
 
 if __name__ == "__main__":
