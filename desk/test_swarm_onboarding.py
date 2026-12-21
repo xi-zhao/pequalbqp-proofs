@@ -196,20 +196,20 @@ class SwarmOnboardingTests(unittest.TestCase):
         self.assertEqual(jp_code, 200)
         self.assertIn("/swarm.txt", join_paused)
 
-    def test_homepage_swarm_tab_and_model_race_strip_zh_and_en(self):
-        # 1) Empty ledger state: honest 0 settled models, both tabs, tier ladder, zero CJK leak in EN
+    def test_homepage_single_onboarding_entry_and_model_race_strip_zh_and_en(self):
+        # 1) Empty ledger state: single copy-and-go prompt, no redundant tabs/links, honest 0 settled models, zero CJK leak in EN
         for lang in ("zh", "en"):
             code, _, html = self._request(self.app, f"/?lang={lang}")
             self.assertEqual(code, 200)
-            self.assertIn('id="qs-tab-single"', html)
-            self.assertIn('id="qs-tab-swarm"', html)
-            self.assertIn('id="qs-panel-single"', html)
-            self.assertIn('id="qs-panel-swarm"', html)
+            self.assertEqual(html.count('id="pbqp-copy-prompt"'), 1)
+            self.assertIn('id="pbqp-agent-prompt"', html)
             self.assertIn("https://desk.onemorebench.com/join.txt", html)
-            self.assertIn("https://desk.onemorebench.com/swarm.txt", html)
-            self.assertIn('href="/swarm.txt"', html)
+            self.assertNotIn('id="qs-tab-single"', html)
+            self.assertNotIn('id="qs-tab-swarm"', html)
+            self.assertNotIn('href="/join.txt"', html)
+            self.assertNotIn('href="/swarm.txt"', html)
+            self.assertNotIn("install.sh | sh", html)
             self.assertIn('href="/models"', html)
-            self.assertEqual(html.count("install.sh | sh"), 2)
             self.assertIn('class="race-strip"', html)
             for cap in ("1×", "2×", "4×", "8×", "16×"):
                 self.assertIn(cap, html)
@@ -244,13 +244,12 @@ class SwarmOnboardingTests(unittest.TestCase):
                 cjk_hits = _CJK_RE.findall(cleaned)
                 self.assertEqual(cjk_hits, [], f"CJK leaked in EN homepage (populated): {cjk_hits[:10]}")
 
-        # 3) Paused intake homepage omits pbqp next & install.sh | sh across BOTH tabs, no CJK leak in EN
+        # 3) Paused intake homepage shows honest paused notice, omits pbqp next & install.sh | sh, no CJK leak in EN
         for lang in ("zh", "en"):
             code, _, paused_html = self._request(self.paused_app, f"/?lang={lang}")
             self.assertEqual(code, 200)
             self.assertIn("PBQP_OPEN_INTAKE=0", paused_html)
-            self.assertIn('id="qs-tab-swarm"', paused_html)
-            self.assertIn("/swarm.txt", paused_html)
+            self.assertEqual(paused_html.count('id="pbqp-copy-prompt"'), 1)
             self.assertNotIn("pbqp next", paused_html)
             self.assertNotIn("install.sh | sh", paused_html)
             if lang == "en":
@@ -258,10 +257,10 @@ class SwarmOnboardingTests(unittest.TestCase):
                 cjk_hits = _CJK_RE.findall(cleaned)
                 self.assertEqual(cjk_hits, [], f"CJK leaked in EN homepage (paused): {cjk_hits[:10]}")
 
-        # 4) Subpath rebasing preserves /sub prefix on /swarm.txt and /models
+        # 4) Subpath rebasing preserves /sub prefix on navigation and /models
         code, _, sub_html = self._request(self.app, "/?lang=en", script_name="/sub")
         self.assertEqual(code, 200)
-        self.assertIn('href="/sub/swarm.txt"', sub_html)
+        self.assertIn('href="/sub/desk"', sub_html)
         self.assertIn('href="/sub/models"', sub_html)
 
     def test_model_race_strip_edge_cases_and_xss_escaping(self):
@@ -302,7 +301,7 @@ class SwarmOnboardingTests(unittest.TestCase):
         self.assertIn("badge-tier-3", pages.tier_badge(3))
         self.assertIn("badge-tier-4", pages.tier_badge(4))
 
-    def test_pages_js_syntax_tab_behavior_and_crouwel_css_invariants(self):
+    def test_pages_js_syntax_copy_behavior_and_crouwel_css_invariants(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node binary must be available on PATH for pages.js syntax check")
         proc = subprocess.run(
@@ -313,62 +312,51 @@ class SwarmOnboardingTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"node --check failed: {proc.stderr}")
 
-        # Verify progressive-enhancement quickstart 2-tab click & keyboard behavior
+        # Verify single-click copy button behavior on #pbqp-copy-prompt
         js_harness = r"""
 const fs = require('fs');
 const vm = require('vm');
 const js = fs.readFileSync(process.argv[1], 'utf8');
-function mkEl(attrs, classes) {
-  const listeners = {};
-  const attrMap = Object.assign({}, attrs);
-  const cls = new Set(classes || []);
-  return {
-    hidden: !!attrs.hidden,
-    focused: false,
-    classList: {
-      toggle(c, f) { if (f) cls.add(c); else cls.delete(c); },
-      add(c) { cls.add(c); },
-      remove(c) { cls.delete(c); },
-      contains(c) { return cls.has(c); }
-    },
-    getAttribute(k) { return k in attrMap ? attrMap[k] : null; },
-    setAttribute(k, v) { attrMap[k] = String(v); },
-    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
-    dispatch(ev, payload) { (listeners[ev] || []).forEach(fn => fn(payload || {})); },
-    focus() { this.focused = true; },
-    querySelectorAll() { return []; },
-    querySelector() { return null; }
-  };
-}
-const tSingle = mkEl({'data-qs-tab': 'single', 'aria-selected': 'true', 'tabindex': '0'}, ['term-tab', 'is-active']);
-const tSwarm = mkEl({'data-qs-tab': 'swarm', 'aria-selected': 'false', 'tabindex': '-1'}, ['term-tab']);
-const pSingle = mkEl({'data-qs-panel': 'single'}, ['term-panel']);
-const pSwarm = mkEl({'data-qs-panel': 'swarm', hidden: true}, ['term-panel', 'is-hidden']);
-const root = {
-  querySelectorAll(sel) {
-    if (sel === '[data-qs-tab]') return [tSingle, tSwarm];
-    if (sel === '[data-qs-panel]') return [pSingle, pSwarm];
-    return [];
-  }
+let copiedVal = null;
+const attrs = { 'data-copy': 'Read https://desk.onemorebench.com/join.txt' };
+const cls = new Set(['copy-btn', 'copy-btn-hero']);
+const btn = {
+  textContent: 'Copy prompt for Agent',
+  classList: {
+    add(c) { cls.add(c); },
+    remove(c) { cls.delete(c); },
+    contains(c) { return cls.has(c); }
+  },
+  getAttribute(k) { return k in attrs ? attrs[k] : null; },
+  setAttribute(k, v) { attrs[k] = String(v); },
+  closest(sel) { return sel === '[data-copy]' ? btn : null; }
 };
+let docClick = null;
 vm.runInNewContext(js, {
   document: {
     documentElement: { lang: 'en', getAttribute: () => 'on', setAttribute: () => {} },
     body: { getAttribute: () => null },
     getElementById: () => null,
-    addEventListener: () => {},
-    querySelectorAll(sel) { return sel === '[data-qs-root]' ? [root] : []; }
+    addEventListener(ev, fn) { if (ev === 'click') docClick = fn; },
+    querySelectorAll() { return []; }
   },
-  window: { localStorage: { getItem: () => null, setItem: () => {} } },
-  navigator: {}
+  window: {
+    isSecureContext: true,
+    setTimeout() {},
+    localStorage: { getItem: () => null, setItem: () => {} }
+  },
+  navigator: {
+    clipboard: {
+      writeText(t) { copiedVal = t; return Promise.resolve(); }
+    }
+  }
 });
-tSwarm.dispatch('click');
-if (!tSwarm.classList.contains('is-active') || tSwarm.getAttribute('aria-selected') !== 'true') process.exit(11);
-if (pSwarm.hidden || !pSingle.hidden) process.exit(12);
-tSwarm.dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} });
-if (!tSingle.focused || !tSingle.classList.contains('is-active') || pSingle.hidden || !pSwarm.hidden) process.exit(13);
-tSingle.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} });
-if (!tSwarm.focused || !tSwarm.classList.contains('is-active') || pSwarm.hidden || !pSingle.hidden) process.exit(14);
+if (!docClick) process.exit(10);
+docClick({ target: btn });
+setTimeout(() => {
+  if (copiedVal !== 'Read https://desk.onemorebench.com/join.txt') process.exit(11);
+  if (btn.textContent !== 'Copied' || !btn.classList.contains('copied')) process.exit(12);
+}, 10);
 """
         beh = subprocess.run(
             [node, "-e", js_harness, str(ROOT / "desk" / "pages.js")],
@@ -376,7 +364,7 @@ if (!tSwarm.focused || !tSwarm.classList.contains('is-active') || pSwarm.hidden 
             text=True,
             check=False,
         )
-        self.assertEqual(beh.returncode, 0, f"pages.js tab switcher test failed ({beh.returncode}): {beh.stderr}")
+        self.assertEqual(beh.returncode, 0, f"pages.js copy button test failed ({beh.returncode}): {beh.stderr}")
 
         css = (ROOT / "desk" / "pages.css").read_text(encoding="utf-8")
         self.assertNotIn("box-shadow", css)

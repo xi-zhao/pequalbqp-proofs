@@ -481,9 +481,6 @@ def _footer_html(repo, lang="zh"):
         f'<li><a href="/reproduce">{escape(tr(lang, "本地独立复现", "Reproduce locally"))}</a></li>'
         f'<li><a href="/status">{escape(tr(lang, "系统与队列状态", "System status"))}</a></li>'
         f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
-        f'<li><a href="/join.txt">{escape(tr(lang, "Agent 协议 join.txt", "Agent brief join.txt"))}</a></li>'
-        f'<li><a href="/swarm.txt">{escape(tr(lang, "Swarm 协议 swarm.txt", "Swarm protocol swarm.txt"))}</a></li>'
-        f'<li><a href="{INSTALL_PATH}">{escape(tr(lang, "一键安装 pbqp CLI", "Install pbqp CLI"))}</a></li>'
         f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
         "</ul></div>"
         "<div>"
@@ -611,7 +608,6 @@ def page(
         '<div class="mast-tools">'
         f'<button type="button" id="pbqp-grid-toggle" class="tool-btn" aria-pressed="true">{escape(grid_lbl)}</button>'
         f'<a class="tool-btn" href="{escape(alt_href, quote=True)}" hreflang="{alt_lang}">{escape(alt_label)}</a>'
-        '<a class="tool-btn tool-hide-sm" href="/join.txt">join.txt</a>'
         "</div></div></header>"
         f"{ticker}"
         f'<main id="main"><div class="wrap stack">{heading_block}{content}</div></main>'
@@ -861,8 +857,7 @@ def render_model_race_and_tiers_strip(models_report, head=None, *, lang="zh"):
         "</div>"
         '<div class="race-col">'
         '<div class="race-head">'
-        f'<span class="race-title">{escape(tr(lang, "Swarm 并发阶梯（Tier 0 → 4）", "Swarm Tiers (Tier 0 → 4)"))}</span>'
-        f'<a class="race-link font-mono-data" href="/swarm.txt">{escape(tr(lang, "swarm.txt 协议 →", "swarm.txt protocol →"))}</a>'
+        f'<span class="race-title">{escape(tr(lang, "并发阶梯（Tier 0 → 4）", "Concurrency Tiers (Tier 0 → 4)"))}</span>'
         "</div>"
         f'<div class="tier-ladder">{"".join(tier_cells)}</div>'
         f'<div class="race-note font-mono-data">{escape(tier_note)}</div>'

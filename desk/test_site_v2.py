@@ -383,7 +383,9 @@ class SiteV2ParityTests(unittest.TestCase):
                 self._assert_csp_and_svgs(home_html)
                 self.assertIn("PEqualBQP Desk</title>", home_html)
                 self.assertIn("In plain words" if lang == "en" else "白话进度", home_html)
-                self.assertIn("curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh", home_html)
+                self.assertIn('id="pbqp-copy-prompt"', home_html)
+                self.assertIn("https://desk.onemorebench.com/join.txt", home_html)
+                self.assertNotIn("install.sh | sh", home_html)
                 self.assertIn("UniformNand", home_html)
                 self.assertIn("PEqualBQP.Defs", home_html)
                 self.assertIn("TRUTH 11", home_html)
@@ -947,9 +949,10 @@ class SiteV2ParityTests(unittest.TestCase):
                     self.assertNotIn("L-end-4/5/6", html)
                     self.assertNotIn("(+0 pts)", html)
 
-            # Check homepage specifics: dynamic focus without L-end-4, no duplicate install bar, 7-track span, honest cut badge, nowrap
+            # Check homepage specifics: dynamic focus without L-end-4, single clean agent prompt (no install.sh clutter), 7-track span, honest cut badge, nowrap
             _, _, home = self.request(f"/?lang={lang}")
-            self.assertEqual(home.count("install.sh | sh"), 2)  # once in Hero data-copy, once in Hero <pre>
+            self.assertEqual(home.count('id="pbqp-copy-prompt"'), 1)
+            self.assertNotIn("install.sh | sh", home)
             self.assertIn("L-end-5", home)
             self.assertIn("L-end-6", home)
             self.assertIn("归约待组合" if lang == "zh" else "cut · awaiting composition", home)

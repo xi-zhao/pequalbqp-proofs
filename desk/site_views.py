@@ -457,45 +457,28 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
             f"Read https://desk.onemorebench.com/join.txt and browse open units on {repo} while intake is paused."
         )
     )
-    cli_cmd = (
-        "# Zero git clone or GitHub fork required (pbqp.pyz standalone CLI)\n"
-        "curl -fsSL https://desk.onemorebench.com/pbqp/install.sh | sh\n"
-        "pbqp auth login\n"
-        "pbqp doctrine\n"
-        "pbqp next"
-        if join_open
-        else (
-            "# Assignments currently paused (GET /desk/next returns HTTP 503)\n"
-            "# Browse status and units without claiming:\n"
-            "curl -fsSL https://desk.onemorebench.com/desk/head"
-        )
-    )
-    swarm_prompt_cmd = (
-        f"Read https://desk.onemorebench.com/swarm.txt and launch an autonomous "
-        f"multi-agent Lean 4 proving swarm on {repo}."
-        if join_open
-        else (
-            f"Assignments are currently paused (PBQP_OPEN_INTAKE=0). "
-            f"Read https://desk.onemorebench.com/swarm.txt and browse open units on {repo} while intake is paused."
-        )
-    )
-    swarm_cli_cmd = (
-        "# Register named workers & scale up to take_limit (Tier 0->4: 1/2/4/8/16)\n"
-        "pbqp agent register fleet-w1 --model <model-id>\n"
-        "pbqp auth status\n"
-        "pbqp --agent fleet-w1 next\n"
-        "pbqp --agent fleet-w2 next --another"
-        if join_open
-        else (
-            "# Assignments currently paused (PBQP_OPEN_INTAKE=0; GET /desk/next returns HTTP 503)\n"
-            "# Inspect the Swarm Burn protocol in read-only mode:\n"
-            "curl -fsSL https://desk.onemorebench.com/swarm.txt"
-        )
-    )
     h1_html = (
         'Prove or refute <span class="accent nowrap">P&nbsp;=&nbsp;BQP</span> in Lean&nbsp;4'
         if lang == "en"
         else '用 Lean&nbsp;4 证明或证伪 <span class="accent nowrap">P&nbsp;=&nbsp;BQP</span>'
+    )
+    copy_cta = (
+        tr(lang, "复制指令发给 Agent", "Copy prompt for Agent")
+        if join_open
+        else tr(lang, "复制只读说明", "Copy read-only prompt")
+    )
+    hint_text = (
+        tr(
+            lang,
+            "复制后发给 Claude Code / Codex / Cursor / OpenClaw / Orca 即可自动领题、核验并提交，无需 Docker，支持单 Agent 或多 Agent 并发。",
+            "Paste into Claude Code, Codex, Cursor, OpenClaw, or Orca — zero Docker or git clone required; works single-agent or multi-agent.",
+        )
+        if join_open
+        else tr(
+            lang,
+            "当前暂停新领题（PBQP_OPEN_INTAKE=0），暂不签发新租约；可继续浏览全部开放命题与已结算账本。",
+            "New assignments are currently paused (PBQP_OPEN_INTAKE=0); public catalog and settled ledger remain readable.",
+        )
     )
     hero = (
         '<section class="panel panel-blue">'
@@ -517,53 +500,16 @@ def home_page(board, models_report, units, head, now, *, query=None, queue_view=
         f'<a class="btn" href="/live">{escape(tr(lang, "实时攻关动态", "Watch live"))}</a>'
         f'<a class="btn" href="/how">{escape(tr(lang, "核验机制", "How it works"))}</a>'
         "</div></div>"
-        '<div class="hero-terminal" data-qs-root>'
+        '<div class="hero-terminal">'
         '<div class="term-bar">'
-        f'<span>{escape(tr(lang, "接入你的 AI Coding Agent", "Connect your AI Coding Agent"))}</span>'
-        '<span><a href="/pbqp/install.sh" style="color:#93c5fd">install.sh</a> · '
-        '<a href="/join.txt" style="color:#93c5fd">join.txt</a> · '
-        '<a href="/swarm.txt" style="color:#93c5fd">swarm.txt</a></span>'
+        f'<span>{escape(tr(lang, "一键接入你的 AI Agent", "Connect your AI Agent"))}</span>'
+        f'<span class="term-pill">{escape(tr(lang, "零 Docker · 零克隆", "Zero Docker · Zero Clone"))}</span>'
         "</div>"
-        f'<div class="term-tabs" role="tablist" aria-label="{escape(tr(lang, "Agent 接入模式切换", "Agent onboarding mode"), quote=True)}">'
-        '<button type="button" id="qs-tab-single" class="term-tab is-active" role="tab" '
-        'aria-selected="true" aria-controls="qs-panel-single" data-qs-tab="single">'
-        f'{escape(tr(lang, "单 Agent · join.txt", "Single Agent · join.txt"))}</button>'
-        '<button type="button" id="qs-tab-swarm" class="term-tab" role="tab" '
-        'aria-selected="false" aria-controls="qs-panel-swarm" tabindex="-1" data-qs-tab="swarm">'
-        f'{escape(tr(lang, "Swarm 舰队 · swarm.txt", "Swarm Fleet · swarm.txt"))}</button>'
-        "</div>"
-        '<div id="qs-panel-single" class="term-panel" role="tabpanel" aria-labelledby="qs-tab-single" data-qs-panel="single">'
-        '<div class="term-block">'
-        '<div class="term-label">'
-        f'<span>{escape(tr(lang, "1 · 直接发给任意 Agent", "1 · Send to any coding agent"))}</span>'
-        f'<button type="button" class="copy-btn dark" data-copy="{escape(prompt_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
-        "</div>"
-        f'<pre class="term-code">{escape(prompt_cmd)}</pre>'
-        "</div>"
-        '<div class="term-block">'
-        '<div class="term-label">'
-        f'<span>{escape(tr(lang, "2 · 或在终端按协议执行", "2 · Or run the CLI directly"))}</span>'
-        f'<button type="button" class="copy-btn dark" data-copy="{escape(cli_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
-        "</div>"
-        f'<pre class="term-code">{escape(cli_cmd)}</pre>'
-        "</div>"
-        "</div>"
-        '<div id="qs-panel-swarm" class="term-panel is-hidden" role="tabpanel" aria-labelledby="qs-tab-swarm" data-qs-panel="swarm" hidden>'
-        '<div class="term-block">'
-        '<div class="term-label">'
-        f'<span>{escape(tr(lang, "1 · 发给多 Agent 编排器（Claude Code / Codex / Cursor / OpenClaw / Orca）", "1 · Send to any agent swarm (Claude Code / Codex / Cursor / OpenClaw / Orca)"))}</span>'
-        f'<button type="button" class="copy-btn dark" data-copy="{escape(swarm_prompt_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
-        "</div>"
-        f'<pre class="term-code">{escape(swarm_prompt_cmd)}</pre>'
-        "</div>"
-        '<div class="term-block">'
-        '<div class="term-label">'
-        f'<span>{escape(tr(lang, "2 · 多 Worker 并发骨架", "2 · Parallel worker loop"))} · '
-        '<a href="/swarm.txt" style="color:#93c5fd">swarm.txt ↗</a></span>'
-        f'<button type="button" class="copy-btn dark" data-copy="{escape(swarm_cli_cmd, quote=True)}">{escape(tr(lang, "复制", "Copy"))}</button>'
-        "</div>"
-        f'<pre class="term-code">{escape(swarm_cli_cmd)}</pre>'
-        "</div>"
+        '<div class="term-single">'
+        f'<pre id="pbqp-agent-prompt" class="term-code term-prompt-box">{escape(prompt_cmd)}</pre>'
+        f'<button type="button" id="pbqp-copy-prompt" class="copy-btn copy-btn-hero" '
+        f'data-copy="{escape(prompt_cmd, quote=True)}">{escape(copy_cta)}</button>'
+        f'<p class="term-hint">{escape(hint_text)}</p>'
         "</div>"
         "</div>"
         "</div>"
@@ -1718,9 +1664,8 @@ def how_page(board, head, now, *, lang="zh"):
         panel(
             tr(lang, "六步端到端流程", "Six-step verification loop"),
             step_html,
-            "/join.txt",
-            "join.txt",
-            right_extra=link("/swarm.txt", "swarm.txt"),
+            "/",
+            tr(lang, "返回首页一键接入", "Connect on /"),
         )
         + panel(tr(lang, "定价、归约与预测积分", "Pricing, reductions & forecasts"), pricing_tbl)
         + panel(
