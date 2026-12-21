@@ -301,10 +301,12 @@ class FirstTimeUxTests(unittest.TestCase):
         for lang in ("zh", "en"):
             code, _, home = self.request(f"/?lang={lang}")
             self.assertEqual(code, 200)
-            # Top header link back to onemorebench.com
+            # Top header link back to onemorebench.com stays visible on mobile via compact OMB ↗ label
             mast_tools = home.split('<div class="mast-tools">', 1)[1].split("</div>", 1)[0]
             self.assertIn('href="https://onemorebench.com"', mast_tools)
+            self.assertNotIn('class="tool-btn tool-hide-sm" href="https://onemorebench.com"', mast_tools)
             self.assertIn("OneMoreBench ↗", mast_tools)
+            self.assertIn('class="tool-show-sm" aria-hidden="true">OMB ↗</span>', mast_tools)
             # Footer has 3 concise visible columns + collapsed archive/API details retaining all routes
             footer = home.split('<footer class="site-footer">', 1)[1].split("</footer>", 1)[0]
             self.assertEqual(footer.count("footer-links"), 3)
