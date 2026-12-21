@@ -25,15 +25,15 @@
   },
   "no-runtime": {
     "exit": 2,
-    "fix": "install Docker or Podman (or local elan/lake checkout), or run: pbqp check <unit> <file> --remote"
+    "fix": "Docker/Podman is optional: run 'pbqp setup' (without --pull) or 'pbqp check <unit> <file>' to use cloud judging directly, or start Docker/Podman for offline checks"
   },
   "low-runtime-memory": {
     "exit": 2,
-    "fix": "give Docker or Podman at least 8 GB of memory (12 GB recommended), then run: pbqp setup"
+    "fix": "give Docker or Podman at least 8 GB of memory (12 GB recommended), or pass PBQP_CONTAINER_RUNTIME=none to use cloud judging"
   },
   "no-local-pass": {
     "exit": 2,
-    "fix": "check the file locally first: pbqp check <unit> <file> (or pbqp check <unit> <file> --remote with pbqp submit --skip-local-check)"
+    "fix": "run 'pbqp check <unit> <file>' first (works with or without Docker; or pass --skip-local-check)"
   },
   "no-live-lease": {
     "exit": 2,

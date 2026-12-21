@@ -651,6 +651,39 @@ def list_leases(origin: str) -> list[dict]:
     return out
 
 
+def prune_stale_leases(
+    origin: str,
+    *,
+    now: int | None = None,
+    settled_units: set[str] | None = None,
+    server_leased_count: int | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """Remove expired or already-settled local lease cache files; return (active, pruned)."""
+    folder = config_dir() / "leases" / origin_key(origin)
+    if not folder.is_dir():
+        return [], []
+    now_ts = int(now) if now is not None else int(time.time())
+    settled = settled_units or set()
+    active: list[dict] = []
+    pruned: list[dict] = []
+    for p in sorted(folder.glob("*.json")):
+        rec = _read_json(p)
+        if not rec:
+            p.unlink(missing_ok=True)
+            continue
+        uid = str(rec.get("unit_id") or "")
+        exp = rec.get("expires_at")
+        is_expired = isinstance(exp, (int, float)) and not isinstance(exp, bool) and int(exp) <= now_ts
+        is_settled = bool(uid and uid in settled)
+        none_leased_on_server = server_leased_count == 0
+        if is_expired or is_settled or none_leased_on_server:
+            p.unlink(missing_ok=True)
+            pruned.append(rec)
+        else:
+            active.append(rec)
+    return active, pruned
+
+
 def resolve_lease_id(origin: str, unit_or_lease: str) -> tuple[str, str | None]:
     """Return (lease_id, unit_id_or_None) from either a 32-hex lease ID or a saved unit ID."""
     if _HEX_32.fullmatch(unit_or_lease):

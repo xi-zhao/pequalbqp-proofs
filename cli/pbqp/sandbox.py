@@ -90,6 +90,94 @@ def _image_present(runtime: str, image_ref: str) -> bool:
         return False
 
 
+def _elan_extra_path() -> str:
+    elan_bins = []
+    if os.environ.get("ELAN_HOME"):
+        elan_bins.append(str(Path(os.environ["ELAN_HOME"]) / "bin"))
+    elan_bins.append(str(Path.home() / ".elan" / "bin"))
+    return os.pathsep.join([p for p in elan_bins if p] + [os.environ.get("PATH", "")])
+
+
+def _strip_lean_comments(src: str) -> str:
+    """Strip Lean line (--) and nested block (/- ... -/) comments while preserving string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("/-", i):
+            start, depth, i = i, 1, i + 2
+            while i < n and depth:
+                if src.startswith("/-", i):
+                    depth, i = depth + 1, i + 2
+                elif src.startswith("-/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            if depth:
+                raise Refusal("guard", fact="Unterminated Lean block comment ('/-' without '-/').", exit_code=1)
+            out.append("".join("\n" if ch == "\n" else " " for ch in src[start:i]))
+            continue
+        if src.startswith("--", i):
+            nl = src.find("\n", i)
+            i = n if nl < 0 else nl
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i : j + 1])
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+_STATIC_SORRY_RE = re.compile(r"(?<![A-Za-z0-9_'])(?:sorry|admit)(?![A-Za-z0-9_'])")
+_STATIC_AXIOM_RE = re.compile(r"(?<![A-Za-z0-9_'])axiom(?![A-Za-z0-9_'])")
+_STATIC_FORBIDDEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_'])(?:unsafe|implemented_by|extern|native_decide|bv_decide|run_cmd|run_tac|run_elab|run_meta|by_elab|include_str|lcProof|lcUnreachable)(?![A-Za-z0-9_'])"
+)
+_STATIC_TOP_THM_RE = re.compile(r"^\s*theorem\s+(PEqualBQP\.Outside\.[A-Za-z0-9_]+)(?![A-Za-z0-9_'!?.])", re.M)
+
+
+def static_preflight_check(unit: dict, mode: str, lean_src: str, lean_bytes: bytes) -> None:
+    """Fast pure-Python static guard (zero Docker/Lean required) catching sorry, axioms, and missing theorem declarations."""
+    if not lean_src.strip():
+        raise Refusal("guard", fact="Proof file is empty.", exit_code=1)
+    if len(lean_bytes) > 512 * 1024:
+        raise Refusal("too-big", fact=f"Proof file is {len(lean_bytes)} bytes (limit 524288 bytes).", exit_code=1)
+    # Validate line-1 '-- PBQP <claim>' header for typed value/search units.
+    compute_kernel_statement(unit, lean_bytes)
+    stripped = _strip_lean_comments(lean_src)
+    if _STATIC_SORRY_RE.search(stripped):
+        raise Refusal(
+            "sorry",
+            fact="Proof contains 'sorry' or 'admit' (caught by instant local static check).",
+            exit_code=1,
+        )
+    if _STATIC_AXIOM_RE.search(stripped):
+        raise Refusal(
+            "axiom",
+            fact="Proof declares a custom 'axiom' (only propext, Classical.choice, and Quot.sound are allowed).",
+            exit_code=1,
+        )
+    bad = _STATIC_FORBIDDEN_RE.search(stripped)
+    if bad:
+        raise Refusal(
+            "guard",
+            fact=f"Proof uses forbidden token {bad.group(0)!r} (caught by instant local static check).",
+            exit_code=1,
+        )
+    if not _STATIC_TOP_THM_RE.search(stripped):
+        raise Refusal(
+            "no-theorem",
+            fact="No top-level 'theorem PEqualBQP.Outside.<Name>' declaration found in proof file.",
+            exit_code=1,
+        )
+
+
 def detect_environment() -> dict:
     """Inspect Docker/Podman availability, host memory, checker image, and local fallback."""
     settings = load_settings()
@@ -116,11 +204,7 @@ def detect_environment() -> dict:
                     runtime = cand
 
     repo_root = _find_repo_root()
-    elan_bins = []
-    if os.environ.get("ELAN_HOME"):
-        elan_bins.append(str(Path(os.environ["ELAN_HOME"]) / "bin"))
-    elan_bins.append(str(Path.home() / ".elan" / "bin"))
-    extra_path = os.pathsep.join([p for p in elan_bins if p] + [os.environ.get("PATH", "")])
+    extra_path = _elan_extra_path()
     elan_path = shutil.which("lake", path=extra_path) or shutil.which("elan", path=extra_path)
     node_path = shutil.which("node", path=extra_path)
     local_ready = bool(repo_root and elan_path and node_path)
@@ -144,7 +228,7 @@ def detect_environment() -> dict:
 
 
 def setup_environment(*, pull: bool = False) -> dict:
-    """Check runtime readiness, pull checker image if requested, or verify fallback."""
+    """Check runtime readiness; succeed in remote-only mode when Docker/local Lean are absent unless --pull was requested."""
     env = detect_environment()
     settings = load_settings()
     if env["runtime_ready"]:
@@ -173,15 +257,22 @@ def setup_environment(*, pull: bool = False) -> dict:
         env["ready"] = True
         return env
 
+    if pull:
+        raise Refusal(
+            "no-runtime",
+            fact="Cannot pull container checker image because neither Docker nor Podman is running.",
+            fix="Start Docker/Podman to pull the optional offline checker image, or run 'pbqp setup' without --pull to use cloud judging directly.",
+        )
+
     if env["local_fallback"]["available"]:
         env["mode"] = "local-fallback"
         env["ready"] = True
         return env
 
-    raise Refusal(
-        "no-runtime",
-        fact="Neither a running Docker/Podman daemon nor a local Lean/lake checker checkout was found.",
-    )
+    # Docker and local Lean are optional: built-in static guard + cloud Lean 4 judge work out of the box!
+    env["mode"] = "remote-only"
+    env["ready"] = True
+    return env
 
 
 def _search_shard(unit: dict) -> list[int]:
@@ -339,6 +430,69 @@ def _run_checker_process(cmd: list[str], *, timeout_s: int, proof_sha256: str, e
     )
 
 
+def _run_remote_preflight(
+    client: DeskClient,
+    unit: dict,
+    mode: str,
+    split_obj: dict | None,
+    lean_src: str,
+    lean_bytes: bytes,
+    proof_sha256: str,
+    statement_sha256: str,
+    *,
+    lease_id: str | None = None,
+    auto_fallback: bool = False,
+) -> dict:
+    """Run instant local static guard (catches sorry/axioms offline) then Desk dry_run preflight."""
+    static_preflight_check(unit, mode, lean_src, lean_bytes)
+    lid = lease_id
+    if not lid:
+        saved = load_lease(client.origin, unit["id"])
+        lid = saved.get("id") if saved else None
+    if not lid:
+        raise Refusal(
+            "no-live-lease",
+            fact=f"Remote preflight requires an active lease for {unit['id']}.",
+            fix=f"Run 'pbqp take {unit['id']}' (or 'pbqp next') first — no Docker needed.",
+        )
+    payload: dict = {
+        "lease": lid,
+        "unit": unit["id"],
+        "kind": mode,
+        "content": lean_src,
+        "dry_run": True,
+    }
+    if split_obj is not None:
+        payload["split_json"] = {k: v for k, v in split_obj.items() if k != "lean"}
+    res = client.request_json("/desk/handin", body=payload, auth=True)
+    backend = "remote-preflight"
+    save_check(
+        client.origin,
+        unit["id"],
+        {
+            "unit_id": unit["id"],
+            "mode": mode,
+            "proof_sha256": proof_sha256,
+            "statement_sha256": statement_sha256,
+            "local_pass": False,
+            "remote_preflight": True,
+            "static_pass": True,
+            "backend": backend,
+            "checked_at": int(time.time()),
+        },
+    )
+    return {
+        "unit_id": unit["id"],
+        "mode": mode,
+        "remote": True,
+        "auto_remote": auto_fallback,
+        "backend": backend,
+        "proof_sha256": proof_sha256,
+        "statement_sha256": statement_sha256,
+        **res,
+    }
+
+
 def check_unit(
     client: DeskClient,
     unit: dict,
@@ -348,56 +502,45 @@ def check_unit(
     remote: bool = False,
     lease_id: str | None = None,
 ) -> dict:
-    """Verify a proof or split.json locally in container/Lean sandbox or remotely via dry_run."""
+    """Verify a proof or split.json locally in container/Lean sandbox, or auto-fallback to static guard + remote preflight."""
     mode, split_obj, lean_src, lean_bytes = load_proof_input(file_path, unit, requested_mode)
     proof_sha256 = hashlib.sha256(lean_bytes).hexdigest()
     statement_sha256 = hashlib.sha256(unit["statement"].encode("utf-8")).hexdigest()
     settings = load_settings()
 
     if remote:
-        lid = lease_id
-        if not lid:
-            saved = load_lease(client.origin, unit["id"])
-            lid = saved.get("id") if saved else None
-        if not lid:
-            raise Refusal(
-                "no-live-lease",
-                fact=f"Remote preflight requires an active lease for {unit['id']}.",
-                fix=f"Run 'pbqp take {unit['id']}' first, or check locally without --remote.",
-            )
-        payload = {
-            "lease": lid,
-            "unit": unit["id"],
-            "kind": mode,
-            "content": lean_src,
-            "dry_run": True,
-        }
-        if split_obj is not None:
-            payload["split_json"] = {k: v for k, v in split_obj.items() if k != "lean"}
-        res = client.request_json("/desk/handin", body=payload, auth=True)
-        save_check(
-            client.origin,
-            unit["id"],
-            {
-                "unit_id": unit["id"],
-                "mode": mode,
-                "proof_sha256": proof_sha256,
-                "statement_sha256": statement_sha256,
-                "local_pass": False,
-                "remote_preflight": True,
-                "checked_at": int(time.time()),
-            },
+        return _run_remote_preflight(
+            client,
+            unit,
+            mode,
+            split_obj,
+            lean_src,
+            lean_bytes,
+            proof_sha256,
+            statement_sha256,
+            lease_id=lease_id,
+            auto_fallback=False,
         )
-        return {
-            "unit_id": unit["id"],
-            "mode": mode,
-            "remote": True,
-            "proof_sha256": proof_sha256,
-            "statement_sha256": statement_sha256,
-            **res,
-        }
 
     env = detect_environment()
+    use_container = bool(env["runtime_ready"] and env["image_present"])
+    use_local_fallback = bool(not use_container and env["local_fallback"]["available"])
+
+    if not use_container and not use_local_fallback:
+        # No Docker/Podman image or local Lean checkout: run instant static check + remote preflight seamlessly!
+        return _run_remote_preflight(
+            client,
+            unit,
+            mode,
+            split_obj,
+            lean_src,
+            lean_bytes,
+            proof_sha256,
+            statement_sha256,
+            lease_id=lease_id,
+            auto_fallback=True,
+        )
+
     kernel_stmt = compute_kernel_statement(unit, lean_bytes)
     kernel_mode = "check" if unit.get("kind") == "refute" and mode == "refute" else mode
     timeout_s = int(settings.get("check_timeout_split_s", 3600) if mode == "reduce" else settings.get("check_timeout_s", 1800))
@@ -410,7 +553,7 @@ def check_unit(
         proof_tmp.write_bytes(lean_bytes)
         stmt_tmp.write_text(kernel_stmt, encoding="utf-8")
 
-        if env["runtime_ready"] and env["image_present"]:
+        if use_container:
             if env["low_memory"]:
                 raise Refusal("low-runtime-memory", fact="Container runtime has less than 8 GB of memory.")
             cmd = [
@@ -436,7 +579,7 @@ def check_unit(
             ]
             backend = f"container:{env['runtime']}"
             verdict = _run_checker_process(cmd, timeout_s=timeout_s, proof_sha256=proof_sha256)
-        elif env["local_fallback"]["available"]:
+        else:
             repo_root = env["local_fallback"]["repo_root"]
             checker_py = str(Path(repo_root) / "tools" / "checker_entry.py")
             import sys
@@ -452,19 +595,8 @@ def check_unit(
                 str(repo_root),
             ]
             backend = "local-fallback"
-            child_env = dict(os.environ, PEQUALBQP_ALLOWED_IMPORTS=allowed_imports)
+            child_env = dict(os.environ, PEQUALBQP_ALLOWED_IMPORTS=allowed_imports, PATH=_elan_extra_path())
             verdict = _run_checker_process(cmd, timeout_s=timeout_s, proof_sha256=proof_sha256, env_vars=child_env)
-        elif env["runtime_ready"] and not env["image_present"]:
-            raise Refusal(
-                "no-runtime",
-                fact=f"Container runtime {env['runtime']} is ready, but checker image {env['image']} is not pulled.",
-                fix="Run 'pbqp setup --pull', or run 'pbqp check <unit> <file> --remote'.",
-            )
-        else:
-            raise Refusal(
-                "no-runtime",
-                fact="No container runtime (Docker/Podman with checker image) or local Lean checker found.",
-            )
 
     if split_obj is not None and mode == "reduce":
         lean_children = verdict.get("children") or []
