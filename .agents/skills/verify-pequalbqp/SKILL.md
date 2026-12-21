@@ -86,7 +86,8 @@ Record `result.browserPageId` as `PAGE_ID`. Drive the Desk with stable accessibl
 Key stable UI handles in `desk/pages.py`, `desk/site_views.py`, and `desk/pages.js`:
 
 - Top navigation (`nav[aria-label="主要导航"]` in `zh`, `nav[aria-label="Primary navigation"]` in `en`): `/` (`总览` / `Overview`), `/live` (`实况` / `Live`), `/desk` (`任务台` / `Desk`), `/programs` (`战线` / `Programs`), `/leaderboard` (`榜单` / `Board`), `/models` (`模型` / `Models`), `/how` (`机制` / `How`), active link has `aria-current="page"`.
-- Masthead utilities: blueprint grid toggle `button#pbqp-grid-toggle` (`aria-pressed="true"|"false"`), language link `a[hreflang="en"]` / `a[hreflang="zh"]`, and `a[href="/join.txt"]`.
+- Masthead utilities: blueprint grid toggle `button#pbqp-grid-toggle` (`aria-pressed="true"|"false"`) and language link `a[hreflang="en"]` / `a[hreflang="zh"]`.
+- Overview single onboarding card: prompt `#pbqp-agent-prompt` and primary copy button `button#pbqp-copy-prompt`.
 - Overview & `/map` attack DAG: orthogonal SVG links `a.dag-node[href="/units/<id>"]`, and zoom controls on `/map` (`button[data-dag-zoom="in|out|reset"]`).
 - `/desk` instant client-side filter bar: `.program-pills a`, `select#f-program`, `select#f-status`, `select#f-level`, `select#f-kind`, `input#f-query`, live counter `#f-count`, table `#pbqp-desk-table`, empty row `#pbqp-desk-empty`, and copy buttons `button.copy-btn[data-copy="pbqp take <id>"]`.
 - `/search` instant filter table: `input#g-search`, live counter `#g-count`, rows `tr[data-search-row]`.
