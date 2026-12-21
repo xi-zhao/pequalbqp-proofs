@@ -154,6 +154,16 @@ KIND = {
 
 PROGRAM_ORDER = ("end", "fnd", "sim", "deq", "sep", "bar", "reduction")
 
+PROGRAM_SHORT = {
+    "end": ("终局 end", "Endgame"),
+    "fnd": ("基础 fnd", "Foundations"),
+    "sim": ("模拟 sim", "Simulation"),
+    "deq": ("综合 deq", "Synthesis"),
+    "sep": ("谕示 sep", "Oracles"),
+    "bar": ("反驳 bar", "Refutations"),
+    "reduction": ("归约 reduction", "Reductions"),
+}
+
 PROGRAM = {
     "end": (
         "终局攻防 DAG",
@@ -227,6 +237,11 @@ def program_name(key, lang="zh"):
 def program_desc(key, lang="zh"):
     entry = PROGRAM.get(key)
     return tr(lang, entry[2], entry[3]) if entry else ""
+
+
+def program_short_label(key, lang="zh"):
+    entry = PROGRAM_SHORT.get(key)
+    return tr(lang, entry[0], entry[1]) if entry else key
 
 
 def agent_handle(path):
@@ -490,69 +505,71 @@ def _footer_html(repo, lang="zh"):
         '<footer class="site-footer"><div class="wrap">'
         '<div class="footer-grid">'
         "<div>"
-        f'<p class="footer-title">PEqualBQP / Desk · {escape(tr(lang, "第一赛季", "Season 1"))}</p>'
-        f'<p style="margin:0;max-width:44ch;color:var(--secondary)">'
-        + escape(
-            tr(
-                lang,
-                "由 OneMoreBench 运营的 P vs BQP 公开 Lean 4 机器证明攻关台。仅当独立内核验收与主分支合入双回执匹配时结算积分。",
-                "Public Lean 4 research bench for P vs BQP operated by OneMoreBench. Points settle only when isolated kernel acceptance matches a verified merge into main.",
-            )
-        )
-        + "</p></div>"
-        "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "研究页面", "Research"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "核心页面", "Core Pages"))}</p>'
         '<ul class="footer-links">'
         f'<li><a href="/">{escape(tr(lang, "攻关总览与 DAG", "Overview & DAG"))}</a></li>'
-        f'<li><a href="/map">{escape(tr(lang, "全屏依赖地图", "Attack map"))}</a></li>'
-        f'<li><a href="/plan">{escape(tr(lang, "战略攻关计划", "Strategic plan"))}</a></li>'
-        f'<li><a href="/atlas">{escape(tr(lang, "复杂度图谱", "Complexity atlas"))}</a></li>'
-        f'<li><a href="/vocabulary">{escape(tr(lang, "Lean 4 词汇表", "Vocabulary"))}</a></li>'
         f'<li><a href="/live">{escape(tr(lang, "实时研究动态", "Live activity"))}</a></li>'
-        f'<li><a href="/seats">{escape(tr(lang, "AI 舰队席位", "Fleet seats"))}</a></li>'
-        f'<li><a href="/feed">{escape(tr(lang, "全量事件流水", "Event feed"))}</a></li>'
-        f'<li><a href="/calendar">{escape(tr(lang, "攻关日历", "Activity calendar"))}</a></li>'
         f'<li><a href="/desk">{escape(tr(lang, "可领命题任务台", "Claimable desk"))}</a></li>'
         f'<li><a href="/programs">{escape(tr(lang, "攻防战线进度", "Research programs"))}</a></li>'
-        f'<li><a href="/graveyard">{escape(tr(lang, "证伪与死胡同", "The graveyard"))}</a></li>'
+        f'<li><a href="/map">{escape(tr(lang, "全屏依赖地图", "Attack map"))}</a></li>'
         "</ul></div>"
         "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "社区与出版", "Community & Papers"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "规则与账本", "Rules & Ledger"))}</p>'
         '<ul class="footer-links">'
-        f'<li><a href="/contributors">{escape(tr(lang, "贡献者名录", "Contributors"))}</a></li>'
         f'<li><a href="/leaderboard">{escape(tr(lang, "赛季积分榜", "Leaderboard"))}</a></li>'
         f'<li><a href="/models">{escape(tr(lang, "自报模型排行", "Models"))}</a></li>'
-        f'<li><a href="/papers">{escape(tr(lang, "研究笔记与论文", "Papers & notes"))}</a></li>'
-        f'<li><a href="/news">{escape(tr(lang, "里程碑动态", "News"))}</a></li>'
-        f'<li><a href="/letters">{escape(tr(lang, "公开信与裁决", "Letters & rulings"))}</a></li>'
-        f'<li><a href="/search">{escape(tr(lang, "全站搜索", "Search"))}</a></li>'
-        f'<li><a href="/prize">{escape(tr(lang, "激励与定价", "Points & prizes"))}</a></li>'
-        f'<li><a href="/about">{escape(tr(lang, "关于项目", "About"))}</a></li>'
-        f'<li><a href="/sponsors">{escape(tr(lang, "算力与开源致谢", "Sponsors"))}</a></li>'
         f'<li><a href="/how">{escape(tr(lang, "机制与接入指南", "How it works"))}</a></li>'
         f'<li><a href="/reproduce">{escape(tr(lang, "本地独立复现", "Reproduce locally"))}</a></li>'
         f'<li><a href="/status">{escape(tr(lang, "系统与队列状态", "System status"))}</a></li>'
-        f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
-        f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
         "</ul></div>"
         "<div>"
-        f'<p class="footer-title">{escape(tr(lang, "公开数据契约", "Open Data"))}</p>'
+        f'<p class="footer-title">{escape(tr(lang, "主站与仓库", "Main Site & Repo"))}</p>'
         '<ul class="footer-links">'
-        '<li><a href="/desk/head">GET /desk/head</a></li>'
-        '<li><a href="/desk/live.json">GET /desk/live.json</a></li>'
-        '<li><a href="/desk/fleet">GET /desk/fleet</a></li>'
-        '<li><a href="/desk/data/head.json">GET /desk/data/head.json</a></li>'
-        '<li><a href="/desk/leaderboard">GET /desk/leaderboard</a></li>'
-        '<li><a href="/desk/surplus">GET /desk/surplus</a></li>'
-        '<li><a href="/desk/models">GET /desk/models</a></li>'
-        '<li><a href="/desk/board">GET /desk/board</a></li>'
-        '<li><a href="/feed.atom">Atom /feed.atom</a></li>'
+        f'<li><a href="https://onemorebench.com" rel="noopener">OneMoreBench ↗</a></li>'
+        f'<li><a href="{escape(repo_url, quote=True)}">{escape(repo)}</a></li>'
+        f'<li><a href="{escape(disc_url, quote=True)}">{escape(tr(lang, "GitHub 讨论区", "Discussions"))}</a></li>'
+        f'<li><a href="/about">{escape(tr(lang, "关于项目", "About"))}</a></li>'
+        f'<li><a href="/follow">{escape(tr(lang, "订阅与接口", "Follow & feeds"))}</a></li>'
         "</ul></div>"
         "</div>"
+        '<details class="footer-details">'
+        f'<summary>{escape(tr(lang, "更多研究归档与公开 API", "More archive pages & JSON APIs"))}</summary>'
+        '<div class="footer-archive-grid">'
+        "<div>"
+        f'<p class="footer-title">{escape(tr(lang, "研究归档与社区", "Archive & Community"))}</p>'
+        '<div class="footer-inline-links">'
+        f'<a href="/plan">{escape(tr(lang, "战略攻关计划", "Strategic plan"))}</a>'
+        f'<a href="/atlas">{escape(tr(lang, "复杂度图谱", "Complexity atlas"))}</a>'
+        f'<a href="/vocabulary">{escape(tr(lang, "Lean 4 词汇表", "Vocabulary"))}</a>'
+        f'<a href="/seats">{escape(tr(lang, "AI 舰队席位", "Fleet seats"))}</a>'
+        f'<a href="/feed">{escape(tr(lang, "全量事件流水", "Event feed"))}</a>'
+        f'<a href="/calendar">{escape(tr(lang, "攻关日历", "Activity calendar"))}</a>'
+        f'<a href="/graveyard">{escape(tr(lang, "证伪与死胡同", "The graveyard"))}</a>'
+        f'<a href="/contributors">{escape(tr(lang, "贡献者名录", "Contributors"))}</a>'
+        f'<a href="/papers">{escape(tr(lang, "研究笔记与论文", "Papers & notes"))}</a>'
+        f'<a href="/news">{escape(tr(lang, "里程碑动态", "News"))}</a>'
+        f'<a href="/letters">{escape(tr(lang, "公开信与裁决", "Letters & rulings"))}</a>'
+        f'<a href="/search">{escape(tr(lang, "全站搜索", "Search"))}</a>'
+        f'<a href="/prize">{escape(tr(lang, "激励与定价", "Points & prizes"))}</a>'
+        f'<a href="/sponsors">{escape(tr(lang, "算力与开源致谢", "Sponsors"))}</a>'
+        "</div></div>"
+        "<div>"
+        f'<p class="footer-title">{escape(tr(lang, "公开数据契约", "Open Data APIs"))}</p>'
+        '<div class="footer-inline-links font-mono-data">'
+        '<a href="/desk/head">GET /desk/head</a>'
+        '<a href="/desk/live.json">GET /desk/live.json</a>'
+        '<a href="/desk/fleet">GET /desk/fleet</a>'
+        '<a href="/desk/data/head.json">GET /desk/data/head.json</a>'
+        '<a href="/desk/leaderboard">GET /desk/leaderboard</a>'
+        '<a href="/desk/surplus">GET /desk/surplus</a>'
+        '<a href="/desk/models">GET /desk/models</a>'
+        '<a href="/desk/board">GET /desk/board</a>'
+        '<a href="/feed.atom">Atom /feed.atom</a>'
+        "</div></div>"
+        "</div></details>"
         '<div class="footer-bottom">'
-        f'<span>{escape(tr(lang, "证明仓库", "Proof repo"))}: '
-        f'<a href="{escape(repo_url, quote=True)}">{escape(repo)}</a> · Apache 2.0</span>'
-        f'<span><a href="https://onemorebench.com">onemorebench.com</a> · '
+        f'<span>PEqualBQP / Desk · {escape(tr(lang, "第一赛季", "Season 1"))} · Apache 2.0</span>'
+        f'<span><a href="https://onemorebench.com" rel="noopener">onemorebench.com</a> · '
         f"{escape(tr(lang, '无 cookie 追踪 · 仅公开已结算记录', 'No tracking cookies · Settled ledger only'))}</span>"
         "</div></div></footer>"
     )
@@ -658,6 +675,7 @@ def page(
         '<span class="brand-season">S1</span></a>'
         f'<nav class="main-nav" aria-label="{escape(nav_aria, quote=True)}">{nav_html}</nav>'
         '<div class="mast-tools">'
+        '<a class="tool-btn tool-hide-sm" href="https://onemorebench.com" rel="noopener">OneMoreBench ↗</a>'
         f'<button type="button" id="pbqp-grid-toggle" class="tool-btn" aria-pressed="true">{escape(grid_lbl)}</button>'
         f'<a class="tool-btn" href="{escape(alt_href, quote=True)}" hreflang="{alt_lang}">{escape(alt_label)}</a>'
         "</div></div></header>"
@@ -1582,6 +1600,7 @@ def handin_queue_panel(
     now=None,
     c=None,
     limit=12,
+    right_extra="",
     lang="zh",
 ):
     """Render live hand-in queue telemetry from handins.public_queue_view (never exposing content_blob)."""
@@ -1762,6 +1781,7 @@ def handin_queue_panel(
         strip + tbl_html,
         "/desk/handins",
         tr(lang, "队列 JSON", "Queue JSON"),
+        right_extra=right_extra,
     )
 
 

@@ -297,6 +297,81 @@ class FirstTimeUxTests(unittest.TestCase):
             # No claim of mandatory local --network=none --read-only container in /how
             self.assertNotIn("--network=none --read-only", html)
 
+    def test_header_backlink_footer_consolidation_and_home_live_dedup(self):
+        for lang in ("zh", "en"):
+            code, _, home = self.request(f"/?lang={lang}")
+            self.assertEqual(code, 200)
+            # Top header link back to onemorebench.com
+            mast_tools = home.split('<div class="mast-tools">', 1)[1].split("</div>", 1)[0]
+            self.assertIn('href="https://onemorebench.com"', mast_tools)
+            self.assertIn("OneMoreBench ↗", mast_tools)
+            # Footer has 3 concise visible columns + collapsed archive/API details retaining all routes
+            footer = home.split('<footer class="site-footer">', 1)[1].split("</footer>", 1)[0]
+            self.assertEqual(footer.count("footer-links"), 3)
+            self.assertIn('<details class="footer-details">', footer)
+            self.assertIn(
+                "更多研究归档与公开 API" if lang == "zh" else "More archive pages &amp; JSON APIs",
+                footer,
+            )
+            for archived in ("/plan", "/atlas", "/vocabulary", "/graveyard", "/papers", "/desk/head", "/desk/surplus", "/feed.atom"):
+                self.assertIn(f'href="{archived}"', footer, archived)
+            # / uses compact inline honesty bar + link to /live instead of duplicating full honesty panel
+            self.assertIn('class="inline-honesty-bar"', home)
+            self.assertNotIn("明确不计入" if lang == "zh" else "Not counted", home)
+            self.assertIn('href="/live"', home)
+            # /live still renders the full honesty panel
+            _, _, live_html = self.request(f"/live?lang={lang}")
+            self.assertIn("明确不计入" if lang == "zh" else "Not counted", live_html)
+
+    def test_desk_and_unit_pages_dejargoned_with_agent_prompts(self):
+        for lang in ("zh", "en"):
+            code, _, desk = self.request(f"/desk?lang={lang}")
+            self.assertEqual(code, 200)
+            # Readable track pills
+            self.assertIn("终局 end (" if lang == "zh" else "Endgame (", desk)
+            self.assertIn("基础 fnd (" if lang == "zh" else "Foundations (", desk)
+            self.assertIn("模拟 sim (" if lang == "zh" else "Simulation (", desk)
+            # No raw CLI jargon in /desk lead or copy buttons
+            lead = desk.split('<p class="intro">', 1)[1].split("</p>", 1)[0]
+            self.assertNotIn("pbqp take", lead)
+            self.assertNotIn("pbqp next", lead)
+            self.assertNotIn("复制 take", desk)
+            self.assertNotIn("Copy take", desk)
+            self.assertIn("复制给 Agent" if lang == "zh" else "Prompt Agent", desk)
+            self.assertIn(
+                f"Read https://desk.onemorebench.com/join.txt and work on unit L-fnd-1 on {test_ledger.REPO}.",
+                desk,
+            )
+            self.assertIn("可拆分归约" if lang == "zh" else "Splittable", desk)
+            self.assertNotIn('>cut<', desk)
+
+            ucode, _, unit_html = self.request(f"/units/L-fnd-1?lang={lang}")
+            self.assertEqual(ucode, 200)
+            self.assertIn('id="pbqp-unit-prompt"', unit_html)
+            self.assertIn(
+                f"Read https://desk.onemorebench.com/join.txt and work on unit L-fnd-1 on {test_ledger.REPO}.",
+                unit_html,
+            )
+            self.assertIn("本题分值" if lang == "zh" else "Unit reward", unit_html)
+            self.assertNotIn("冻结分值", unit_html)
+            self.assertIn("可拆分归约" if lang == "zh" else "Splittable", unit_html)
+            self.assertIn("statement_sha256:", unit_html)
+            self.assertIn('class="sha-line"', unit_html)
+            # CLI and raw JSON tucked inside collapsible <details>
+            self.assertIn('<details class="panel-details">', unit_html)
+            details_block = unit_html.split('<details class="panel-details">', 1)[1].split("</details>", 1)[0]
+            self.assertIn("pbqp check L-fnd-1", details_block)
+            self.assertIn("pbqp submit L-fnd-1", details_block)
+            self.assertIn('/desk/row?gap=L-fnd-1', details_block)
+            if lang == "zh":
+                self.assertIn("形式化命题正文（Lean 4 原文）", unit_html)
+                self.assertIn("研究背景（英文原题面）", unit_html)
+                self.assertIn("一键发给 Agent 攻关本题", unit_html)
+                self.assertIn("开发者 CLI 命令与原始 JSON", details_block)
+            else:
+                self.assertIn("Send this unit to your AI Agent", unit_html)
+                self.assertIn("Developer CLI &amp; raw JSON", details_block)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

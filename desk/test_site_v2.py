@@ -974,7 +974,10 @@ class SiteV2ParityTests(unittest.TestCase):
             self.assertIn(f'title="{sample_child}"', desk_html)
             self.assertIn(f">{short_child}<", desk_html)
             self.assertIn(f">{short_open_child}<", desk_html)
-            self.assertIn(f"pbqp take {open_child}", desk_html)
+            self.assertIn(
+                f"Read https://desk.onemorebench.com/join.txt and work on unit {open_child} on {test_ledger.REPO}.",
+                desk_html,
+            )
             self.assertIn("max-width:460px", desk_html)
             self.assertIn("overflow-wrap:anywhere", desk_html)
 
