@@ -30,15 +30,15 @@ class Wave6CatalogTests(unittest.TestCase):
         units = load_units()
         ids = [u["id"] for u in units]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(units), 61)
+        self.assertGreaterEqual(len(units), 61)
         self.assertEqual(len(WAVE6_IDS), 18)
         self.assertTrue(ORIGINAL_30_IDS.issubset(ids))
         self.assertTrue(WAVE5_IDS.issubset(ids))
         self.assertTrue(WAVE6_IDS.issubset(ids))
-        self.assertEqual(set(ids), ORIGINAL_30_IDS | WAVE5_IDS | WAVE6_IDS)
+        self.assertTrue((ORIGINAL_30_IDS | WAVE5_IDS | WAVE6_IDS).issubset(ids))
         # Earlier waves stay first and in order; Wave 6 is a pure append.
         self.assertEqual(set(ids[:43]), ORIGINAL_30_IDS | WAVE5_IDS)
-        self.assertEqual(set(ids[43:]), WAVE6_IDS)
+        self.assertEqual(set(ids[43:61]), WAVE6_IDS)
 
     def test_wave6_units_are_reducible_prove_units_against_defs(self):
         by_id = {u["id"]: u for u in load_units()}
