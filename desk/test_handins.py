@@ -1364,6 +1364,52 @@ class HandinProtocolTests(unittest.TestCase):
         )
         self.assertEqual(st_end_ok, 200)
 
+    def test_handin_accepts_up_to_512kib_matching_file_guard_and_cli(self):
+        from cli.pbqp import sandbox
+
+        file_guard = handins._file_guard()
+        self.assertEqual(handins.MAX_CONTENT_BYTES, 512 * 1024)
+        self.assertEqual(file_guard.MAX_FILE_BYTES, 512 * 1024)
+
+        tok = self._mint(test_ledger.ALICE, agent_name="size-parity")
+        lease = self._take(test_ledger.ALICE, "L-fnd-1")
+        unit = self.ledger.units["L-fnd-1"]
+
+        pad_140k = 140 * 1024 - len(VALID_L_FND_1.encode("utf-8"))
+        src_140k = VALID_L_FND_1 + "-- " + ("a" * (pad_140k - 4)) + "\n"
+        self.assertEqual(len(src_140k.encode("utf-8")), 140 * 1024)
+        sandbox.static_preflight_check(unit, "check", src_140k, src_140k.encode("utf-8"))
+
+        st_ok, _, res_ok = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": lease["id"], "unit": "L-fnd-1", "content": src_140k},
+            token=tok,
+            agent="size-parity",
+        )
+        self.assertEqual(st_ok, 201, res_ok)
+
+        pad_over = 512 * 1024 + 1 - len(VALID_L_FND_1.encode("utf-8"))
+        src_over = VALID_L_FND_1 + "-- " + ("b" * (pad_over - 4)) + "\n"
+        self.assertEqual(len(src_over.encode("utf-8")), 512 * 1024 + 1)
+        st_big, _, res_big = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": lease["id"], "unit": "L-fnd-1", "content": src_over},
+            token=tok,
+            agent="size-parity",
+        )
+        self.assertEqual((st_big, res_big["refused"]), (422, "too-big"))
+        self.assertIn("512 KiB", res_big["fix"])
+
+        st_env, _, _ = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": lease["id"], "unit": "L-fnd-1", "content": "a" * (1025 * 1024)},
+            token=tok,
+        )
+        self.assertEqual(st_env, 413)
+
 
 if __name__ == "__main__":
     unittest.main()
