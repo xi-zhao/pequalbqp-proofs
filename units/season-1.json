@@ -506,7 +506,7 @@
       "program": "fnd",
       "level": "hard",
       "kind": "prove",
-      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n), PEqualBQP.Circuit.mat (C.reverse.map (fun g : PEqualBQP.Gate n => match g with | .S q => PEqualBQP.Gate.Sdg q | .Sdg q => PEqualBQP.Gate.S q | .T q => PEqualBQP.Gate.Tdg q | .Tdg q => PEqualBQP.Gate.T q | g' => g')) = Matrix.conjTranspose (PEqualBQP.Circuit.mat C)",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n), PEqualBQP.Circuit.mat (C.reverse.map (fun g : PEqualBQP.Gate n => PEqualBQP.Gate.casesOn (motive := fun _ => PEqualBQP.Gate n) g PEqualBQP.Gate.H PEqualBQP.Gate.Sdg PEqualBQP.Gate.S PEqualBQP.Gate.Tdg PEqualBQP.Gate.T PEqualBQP.Gate.X PEqualBQP.Gate.Z PEqualBQP.Gate.CNOT PEqualBQP.Gate.CZ)) = Matrix.conjTranspose (PEqualBQP.Circuit.mat C)",
       "imports": ["PEqualBQP.Defs"],
       "reductions": true,
       "context": "Circuit inversion: reversing a circuit and swapping S ↔ S†, T ↔ T† yields exactly the adjoint (inverse) operator. Every Clifford+T circuit therefore has an explicit inverse circuit with the same T-count and Cliffordness.",
