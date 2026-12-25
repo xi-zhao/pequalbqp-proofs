@@ -59,24 +59,72 @@ def check_structure(catalog: dict) -> list[dict]:
     return units
 
 
+_LEAN_CHECK_SCRIPT = """import Lean
+open Lean
+
+unsafe def main (args : List String) : IO UInt32 := do
+  let [jsonPath] := args | do
+    IO.eprintln "expected units json path"
+    return 2
+  initSearchPath (← findSysroot)
+  enableInitializersExecution
+  let baseEnv ← importModules #[{ module := `PEqualBQP.Defs }] {}
+    (trustLevel := 0) (loadExts := true)
+  let raw ← IO.FS.readFile jsonPath
+  let json ← IO.ofExcept (Json.parse raw)
+  let arr ← IO.ofExcept json.getArr?
+  let mut failed := false
+  for entry in arr do
+    let uid ← IO.ofExcept (entry.getObjValAs? String "id")
+    let kind ← IO.ofExcept (entry.getObjValAs? String "kind")
+    let stmt ← IO.ofExcept (entry.getObjValAs? String "statement")
+    let termSrc ← match kind with
+      | "prove" | "refute" => pure stmt
+      | "value" | "search" => pure s!"∀ (_k : Nat), ({stmt}) _k"
+      | _ => throw (IO.userError s!"{uid}: unsupported kind {kind}")
+    match Parser.runParserCategory baseEnv `term termSrc uid with
+    | .error e =>
+      IO.eprintln s!"{uid}: parse error: {e}"
+      failed := true
+    | .ok _ =>
+      let src := "set_option autoImplicit false\\ntheorem PEqualBQPChecker.recorded :\\n(\\n" ++ termSrc ++ "\\n) := sorry\\n"
+      let (stmtEnv', msgs) ← Elab.process src baseEnv {} (fileName := uid)
+      if msgs.hasErrors then
+        IO.eprintln s!"{uid}: elaboration failed"
+        for m in msgs.toList do
+          if m.severity matches .error then
+            IO.eprintln (← m.toString)
+        failed := true
+      else
+        match stmtEnv'.find? `PEqualBQPChecker.recorded with
+        | none =>
+          IO.eprintln s!"{uid}: missing PEqualBQPChecker.recorded declaration"
+          failed := true
+        | some rec =>
+          let mut missing : Array Name := #[]
+          for c in rec.type.getUsedConstantsAsSet do
+            if (baseEnv.find? c).isNone then
+              missing := missing.push c
+          unless missing.isEmpty do
+            IO.eprintln s!"{uid}: statement uses auxiliary constants not in PEqualBQP.Defs: {missing.toList}"
+            failed := true
+  return if failed then 1 else 0
+"""
+
+
 def check_lean_types(units: list[dict]) -> None:
-    lines = ["import PEqualBQP.Defs", ""]
-    for idx, u in enumerate(units):
-        stmt = u["statement"]
-        kind = u["kind"]
-        if kind in {"prove", "refute"}:
-            lines.append(f"noncomputable def _catalogCheck_{idx} : Prop := {stmt}")
-        elif kind in {"value", "search"}:
-            lines.append(f"noncomputable def _catalogCheck_{idx} : ℕ → Prop := {stmt}")
-        else:
-            raise ValueError(f"unsupported kind for Lean check: {kind}")
-    code = "\n".join(lines) + "\n"
-    with tempfile.NamedTemporaryFile("w", suffix=".lean", encoding="utf-8", delete=False) as tf:
-        tf.write(code)
-        tmp_path = Path(tf.name)
+    payload = [{"id": u["id"], "kind": u["kind"], "statement": u["statement"]} for u in units]
+    with (
+        tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as jf,
+        tempfile.NamedTemporaryFile("w", suffix=".lean", encoding="utf-8", delete=False) as lf,
+    ):
+        json.dump(payload, jf, ensure_ascii=False)
+        json_path = Path(jf.name)
+        lf.write(_LEAN_CHECK_SCRIPT)
+        script_path = Path(lf.name)
     try:
         res = subprocess.run(
-            ["lake", "env", "lean", str(tmp_path)],
+            ["lake", "env", "lean", "--run", str(script_path), str(json_path)],
             cwd=ROOT / "lean",
             capture_output=True,
             text=True,
@@ -84,7 +132,8 @@ def check_lean_types(units: list[dict]) -> None:
         if res.returncode != 0:
             raise RuntimeError(f"Lean statement elaboration failed:\n{res.stdout}\n{res.stderr}")
     finally:
-        tmp_path.unlink(missing_ok=True)
+        json_path.unlink(missing_ok=True)
+        script_path.unlink(missing_ok=True)
 
 
 def main() -> int:
