@@ -1180,6 +1180,190 @@ class HandinProtocolTests(unittest.TestCase):
         self.assertEqual(rc_conflict, 0)
         self.assertEqual(conflict_calls, [("GET", "repos/xi-zhao/pequalbqp-proofs/contents/lean/PEqualBQP/Outside/L_fnd_1.lean?ref=main")])
 
+    def test_standalone_refute_kernel_mode_and_twin_track_contrast(self):
+        import base64
+
+        tok_a = self._mint(test_ledger.ALICE)
+        tok_b = self._mint(test_ledger.BOB)
+        with self.ledger.tx() as c:
+            lease_bar = self.ledger.next(
+                c, test_ledger.ALICE, self.now, unit="L-bar-1", mode="refute", model="refuter-bar"
+            )["lease"]
+            lease_end = self.ledger.next(
+                c, test_ledger.BOB, self.now, unit="L-end-8", mode="refute", model="refuter-end"
+            )["lease"]
+
+        bar_src = "import PEqualBQP.Defs\n\ntheorem PEqualBQP.Outside.L_bar_1 : True := trivial\n"
+        st_bar, _, sub_bar = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": lease_bar["id"], "unit": "L-bar-1", "kind": "refute", "content": bar_src},
+            token=tok_a,
+        )
+        self.assertEqual(st_bar, 201)
+        st_end, _, sub_end = self._call(
+            "POST",
+            "/desk/handin",
+            {"lease": lease_end["id"], "unit": "L-end-8", "kind": "refute", "content": VALID_L_END_8},
+            token=tok_b,
+        )
+        self.assertEqual(st_end, 201)
+
+        _, _, c_bar = self._call("POST", "/desk/judge/claim", {"worker_id": "w-bar"}, hmac_key=JUDGE_KEY)
+        _, _, c_end = self._call("POST", "/desk/judge/claim", {"worker_id": "w-end"}, hmac_key=JUDGE_KEY)
+        hi_bar = c_bar["handin"]
+        hi_end = c_end["handin"]
+
+        self.assertEqual(hi_bar["unit_id"], "L-bar-1")
+        self.assertEqual(hi_bar["kind"], "refute")
+        self.assertEqual(hi_bar.get("kernel_mode"), "check")
+        self.assertEqual(hi_end["unit_id"], "L-end-8")
+        self.assertEqual(hi_end["kind"], "refute")
+        self.assertEqual(hi_end.get("kernel_mode"), "refute")
+
+        worker = _load_worker_mod()
+        for label, hi, src, expected_mode in (
+            ("L-bar-1", hi_bar, bar_src, "check"),
+            ("L-end-8", hi_end, VALID_L_END_8, "refute"),
+        ):
+            with self.subTest(run_checker=label):
+                wdir = self.tmp / f"chk_{label}"
+                wdir.mkdir()
+                proof_p = wdir / "proof.lean"
+                stmt_p = wdir / "statement.txt"
+                meta_p = wdir / "handin.json"
+                verdict_p = wdir / "verdict.json"
+                proof_p.write_text(src, encoding="utf-8")
+                stmt_p.write_text(hi["statement"], encoding="utf-8")
+                meta_p.write_text(json.dumps({k: v for k, v in hi.items() if k != "content_blob"}), encoding="utf-8")
+                seen_cmd = {}
+
+                def fake_run(cmd, **kw):
+                    seen_cmd["cmd"] = cmd
+                    v = _make_verdict(hi["proof_sha256"], hi["statement_sha256"], verdict="accepted", kind=expected_mode)
+                    return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(v) + "\n", stderr="")
+
+                with (
+                    patch.object(worker.shutil, "which", side_effect=lambda x: "/usr/bin/docker" if x == "docker" else None),
+                    patch.object(worker.subprocess, "run", side_effect=fake_run),
+                ):
+                    rc = worker.main(
+                        [
+                            "run-checker",
+                            "--handin-json", str(meta_p),
+                            "--image", "ghcr.io/xi-zhao/pequalbqp-checker:latest",
+                            "--out-verdict", str(verdict_p),
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(seen_cmd["cmd"][-1], expected_mode)
+
+        v_bar_refute = _make_verdict(hi_bar["proof_sha256"], hi_bar["statement_sha256"], verdict="accepted", kind="refute")
+        st_bar_bad, _, r_bar_bad = self._call(
+            "POST",
+            "/desk/judge/verdict",
+            {"handin_id": sub_bar["id"], "claim_token": hi_bar["claim_token"], "status": "accepted", "verdict": v_bar_refute},
+            hmac_key=JUDGE_KEY,
+        )
+        self.assertEqual(st_bar_bad, 400)
+        self.assertIn("verdict kind mismatch", r_bar_bad.get("error", "") + r_bar_bad.get("fact", ""))
+
+        v_bar_check = _make_verdict(hi_bar["proof_sha256"], hi_bar["statement_sha256"], verdict="accepted", kind="check")
+        st_bar_ok, _, _ = self._call(
+            "POST",
+            "/desk/judge/verdict",
+            {"handin_id": sub_bar["id"], "claim_token": hi_bar["claim_token"], "status": "accepted", "verdict": v_bar_check},
+            hmac_key=JUDGE_KEY,
+        )
+        self.assertEqual(st_bar_ok, 200)
+
+        wdir_bar = self.tmp / "chk_L-bar-1"
+        captured_conflict = []
+
+        def fake_gh_conflict(token, path, *, method="GET", body=None):
+            return 200, {"content": base64.b64encode(b"-- conflicting\n").decode("ascii")}
+
+        def fake_desk_conflict(url, endpoint, key, payload, **kw):
+            captured_conflict.append(payload)
+            st_c, _, res_c = self._call("POST", "/desk/judge/verdict", payload, hmac_key=JUDGE_KEY)
+            if st_c != 200:
+                raise worker.WorkerError(f"Desk {endpoint} failed with HTTP {st_c}: {res_c}")
+            return res_c
+
+        with self.ledger.tx() as c:
+            saved_bar = dict(c.execute("SELECT * FROM handins WHERE id=?", (sub_bar["id"],)).fetchone())
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GH_TOKEN": "ghs_token_1234567890",
+                    "GITHUB_REPOSITORY": "xi-zhao/pequalbqp-proofs",
+                    "PBQP_DESK_URL": "https://desk.example.test",
+                    "PBQP_JUDGE_KEY": JUDGE_KEY.decode("utf-8"),
+                },
+                clear=False,
+            ),
+            patch.object(worker, "_github_api_call", side_effect=fake_gh_conflict),
+            patch.object(worker, "signed_desk_post", side_effect=fake_desk_conflict),
+        ):
+            rc_conflict = worker.main(
+                [
+                    "land",
+                    "--handin-json", str(wdir_bar / "handin.json"),
+                    "--proof-file", str(wdir_bar / "proof.lean"),
+                    "--verdict-file", str(wdir_bar / "verdict.json"),
+                    "--branch", "main",
+                ]
+            )
+        self.assertEqual(rc_conflict, 0)
+        self.assertEqual(captured_conflict[0]["verdict"]["kind"], "check")
+        self.assertEqual(captured_conflict[0]["verdict"]["reason_code"], "path_already_exists")
+
+        with self.ledger.tx() as c:
+            c.execute(
+                "UPDATE handins SET status=?, verdict_json=?, verdict_sha256=?, reason_code=?, fact=?, fix=?, judged_at=? WHERE id=?",
+                (
+                    saved_bar["status"],
+                    saved_bar["verdict_json"],
+                    saved_bar["verdict_sha256"],
+                    saved_bar["reason_code"],
+                    saved_bar["fact"],
+                    saved_bar["fix"],
+                    saved_bar["judged_at"],
+                    sub_bar["id"],
+                ),
+            )
+
+        st_bar_land, _, _ = self._call(
+            "POST",
+            "/desk/judge/verdict",
+            {"handin_id": sub_bar["id"], "status": "landed", "landed_commit_sha": "d" * 40},
+            hmac_key=JUDGE_KEY,
+        )
+        self.assertEqual(st_bar_land, 200)
+        _, _, head = self._call("GET", "/desk/head")
+        self.assertEqual(head["counters"]["refuted"], 1)
+
+        v_end_check = _make_verdict(hi_end["proof_sha256"], hi_end["statement_sha256"], verdict="accepted", kind="check")
+        st_end_bad, _, r_end_bad = self._call(
+            "POST",
+            "/desk/judge/verdict",
+            {"handin_id": sub_end["id"], "claim_token": hi_end["claim_token"], "status": "accepted", "verdict": v_end_check},
+            hmac_key=JUDGE_KEY,
+        )
+        self.assertEqual(st_end_bad, 400)
+        self.assertIn("verdict kind mismatch", r_end_bad.get("error", "") + r_end_bad.get("fact", ""))
+
+        v_end_refute = _make_verdict(hi_end["proof_sha256"], hi_end["statement_sha256"], verdict="accepted", kind="refute")
+        st_end_ok, _, _ = self._call(
+            "POST",
+            "/desk/judge/verdict",
+            {"handin_id": sub_end["id"], "claim_token": hi_end["claim_token"], "status": "accepted", "verdict": v_end_refute},
+            hmac_key=JUDGE_KEY,
+        )
+        self.assertEqual(st_end_ok, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
