@@ -343,6 +343,7 @@ def cmd_claim(args: argparse.Namespace) -> int:
             "handin_id": handin["id"],
             "unit_id": handin["unit_id"],
             "kind": handin["kind"],
+            "kernel_mode": handin.get("kernel_mode") or handin["kind"],
             "path": handin["path"],
             "proof_sha256": handin["proof_sha256"],
             "statement_sha256": handin["statement_sha256"],
@@ -371,7 +372,7 @@ def cmd_run_checker(args: argparse.Namespace) -> int:
 
     proof_file = Path(args.proof_file or (Path(args.handin_json).parent / "proof.lean"))
     stmt_file = Path(args.statement_file or (Path(args.handin_json).parent / "statement.txt"))
-    kind = args.kind or meta.get("kind") or "check"
+    kind = args.kind or meta.get("kernel_mode") or meta.get("kind") or "check"
     if kind not in ("check", "refute", "reduce"):
         raise WorkerError(f"invalid kind: {kind!r}")
 
@@ -780,7 +781,7 @@ def cmd_land(args: argparse.Namespace) -> int:
             if not args.no_report_desk:
                 judge_key_inner = os.environ.pop("PBQP_JUDGE_KEY", "")
                 desk_url_inner = args.desk_url or os.environ.get("PBQP_DESK_URL", "")
-                kind_inner = handin.get("kind") or verdict.get("kind") or "check"
+                kind_inner = handin.get("kernel_mode") or verdict.get("kind") or handin.get("kind") or "check"
                 stmt_sha_inner = handin.get("statement_sha256") or verdict.get("statement_sha256") or ""
                 conflict_verdict = _build_verdict_doc(
                     verdict="rejected",

@@ -25,7 +25,7 @@ from . import frozen
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BODY = 8192
 _BODY_LIMITS = {
-    "/desk/handin": 256 * 1024,
+    "/desk/handin": 1024 * 1024,
     "/desk/receipts": 128 * 1024,
     "/desk/judge/verdict": 128 * 1024,
     "/desk/milestone": 16 * 1024,
