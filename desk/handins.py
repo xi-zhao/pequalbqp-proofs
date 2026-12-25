@@ -130,6 +130,10 @@ def _compatible_kind(unit, kind):
     return False
 
 
+def kernel_mode(unit, kind):
+    return "check" if unit and unit.get("kind") == "refute" and kind == "refute" else kind
+
+
 def _next_free_reduction_path(c, ledger, unit_id, slug):
     used = set(ledger.landed)
     used.update(r[0] for r in c.execute("SELECT path FROM receipts WHERE unit_id=? AND kind='merged'", (unit_id,)))
@@ -729,6 +733,7 @@ def claim(c, ledger, body, now):
             "id": row["id"],
             "unit_id": row["unit_id"],
             "kind": row["kind"],
+            "kernel_mode": kernel_mode(unit, row["kind"]),
             "path": row["path"],
             "statement": unit["statement"],
             "imports": list(unit.get("imports") or ("PEqualBQP.Defs",)),
@@ -747,15 +752,16 @@ def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger, *
     if verdict_doc is None:
         return None, None, None, None, None
     _req(isinstance(verdict_doc, dict), "verdict must be a JSON object")
+    unit = catalog.get(row["unit_id"])
+    expected_kind = kernel_mode(unit, row["kind"])
     if "proof_sha256" in verdict_doc:
         _req(verdict_doc["proof_sha256"] == row["proof_sha256"], "verdict proof_sha256 mismatch")
     if "kind" in verdict_doc:
-        _req(verdict_doc["kind"] == row["kind"], "verdict kind mismatch")
+        _req(verdict_doc["kind"] == expected_kind, "verdict kind mismatch")
     if "verdict" in verdict_doc and status in ("accepted", "rejected", "fault"):
         _req(verdict_doc["verdict"] == status, "verdict outcome mismatch")
     if "statement_sha256" in verdict_doc and status == "accepted":
         expected_shas = {row["statement_sha256"]}
-        unit = catalog.get(row["unit_id"])
         if unit and unit["kind"] in TYPED:
             try:
                 expected_shas.add(_digest(proof_goal(unit, row["content_blob"].encode("utf-8"))))
@@ -772,7 +778,6 @@ def _validate_verdict_doc(c, row, status, verdict_doc, catalog, study, ledger, *
             "accepted reduce verdict requires 2..4 distinct valid child propositions",
         )
         if check_reduce_policy:
-            unit = catalog.get(row["unit_id"])
             if unit is not None:
                 _check_split_lineage(study, ledger, unit, row["statement_sha256"], kids)
             _check_split_fanout(c, ledger, row["actor_id"], kids)

@@ -856,7 +856,7 @@ class SiteV2ParityTests(unittest.TestCase):
                     "verdict": {
                         "schema": "pbqp-verdict/1",
                         "verdict": "accepted",
-                        "kind": "refute",
+                        "kind": "check",
                         "proof_sha256": cl_b1["proof_sha256"],
                         "statement_sha256": cl_b1["statement_sha256"],
                     },
