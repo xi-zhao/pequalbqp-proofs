@@ -402,20 +402,20 @@ class SecurityHardeningTests(unittest.TestCase):
         _, _, p = self._call("GET", "/desk/next?unit=L-fnd-1", token=tok)
         lid = p["lease"]["id"]
 
-        st_140k, _, err_140k = self._call(
+        st_520k, _, err_520k = self._call(
             "POST",
             "/desk/handin",
-            {"lease": lid, "unit": "L-fnd-1", "content": "a" * (140 * 1024)},
+            {"lease": lid, "unit": "L-fnd-1", "content": "a" * (520 * 1024)},
             token=tok,
         )
-        self.assertEqual((st_140k, err_140k["refused"]), (422, "too-big"))
-        st_260k, _, _ = self._call(
+        self.assertEqual((st_520k, err_520k["refused"]), (422, "too-big"))
+        st_over_1m, _, _ = self._call(
             "POST",
             "/desk/handin",
-            {"lease": lid, "unit": "L-fnd-1", "content": "a" * (260 * 1024)},
+            {"lease": lid, "unit": "L-fnd-1", "content": "a" * (1025 * 1024)},
             token=tok,
         )
-        self.assertEqual(st_260k, 413)
+        self.assertEqual(st_over_1m, 413)
 
         for i in range(3):
             st, _, _ = self._call(

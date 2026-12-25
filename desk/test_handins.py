@@ -181,7 +181,7 @@ class HandinProtocolTests(unittest.TestCase):
                 "import PEqualBQP.Defs\nnamespace PEqualBQP.Outside.L_fnd_1\ndef x := 1\nend PEqualBQP.Outside.L_fnd_1\n",
                 "no-theorem",
             ),
-            ("too-big", VALID_L_FND_1 + ("-- " + "x" * 100 + "\n") * 1200, "too-big"),
+            ("too-big", VALID_L_FND_1 + ("-- " + "x" * 100 + "\n") * 5200, "too-big"),
             ("ghp-secret", VALID_L_FND_1 + "-- ghp_abcdefghijklmnop1234\n", "held-by-screen"),
             ("pat-secret", VALID_L_FND_1 + "-- github_pat_11AAAAAA_bbbbbbbbbbbb\n", "held-by-screen"),
             ("pem-secret", VALID_L_FND_1 + "-- -----BEGIN RSA PRIVATE KEY-----\n", "held-by-screen"),
@@ -200,11 +200,10 @@ class HandinProtocolTests(unittest.TestCase):
                 self.assertTrue(res["fact"])
                 self.assertTrue(res["fix"])
 
-        # Body > 256 KiB hits 413 at HTTP envelope gate
         st413, _, _ = self._call(
             "POST",
             "/desk/handin",
-            {"lease": lease["id"], "unit": "L-fnd-1", "content": "a" * (257 * 1024)},
+            {"lease": lease["id"], "unit": "L-fnd-1", "content": "a" * (1025 * 1024)},
             token=tok,
         )
         self.assertEqual(st413, 413)

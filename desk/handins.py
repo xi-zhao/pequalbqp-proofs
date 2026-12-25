@@ -12,7 +12,7 @@ from .lease_time import REASSIGNMENT, covered
 from .quantum_claim import TYPED, proof_goal
 
 PREFIX = "lean/PEqualBQP/Outside/"
-MAX_CONTENT_BYTES = 112 * 1024
+MAX_CONTENT_BYTES = 512 * 1024
 MAX_SPLIT_BYTES = 128 * 1024
 MAX_SPLIT_CHILD_CHARS = 2000
 MAX_SPLIT_DEPTH = 6
@@ -551,7 +551,7 @@ def submit(c, ledger, actor, body, now):
             reason,
             refused="too-big",
             fact=reason,
-            fix="Trim the proof file to at most 112 KiB before submitting.",
+            fix=f"Trim the proof file to at most {MAX_CONTENT_BYTES // 1024} KiB before submitting.",
         )
 
     if _SECRET_LEAK_RE.search(content):
