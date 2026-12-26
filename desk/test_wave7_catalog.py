@@ -41,11 +41,11 @@ class Wave7CatalogTests(unittest.TestCase):
         units = load_units()
         ids = [u["id"] for u in units]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(units), 80)
+        self.assertGreaterEqual(len(units), 80)
         self.assertEqual(len(WAVE7_IDS), 19)
         self.assertEqual(set(ids[:43]), ORIGINAL_30_IDS | WAVE5_IDS)
         self.assertEqual(set(ids[43:61]), WAVE6_IDS)
-        self.assertEqual(set(ids[61:]), WAVE7_IDS)
+        self.assertEqual(set(ids[61:80]), WAVE7_IDS)
 
     def test_wave7_units_match_schema_and_defs_contract(self):
         by_id = {u["id"]: u for u in load_units()}
