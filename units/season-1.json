@@ -1525,6 +1525,1462 @@
       "context": "Gottesman–Knill complexity theorem in UniformLanguages (Clifford-only BQP ⊆ P): any language decided by a uniform polynomial-size QGate family using only {H, CNOT} (no non-Clifford T or rnand) lies in P. Together with L-end-18, proves that any separation P ≠ BQP requires BOTH superposition (H) AND non-Clifford gates (T or rnand).",
       "sketch": "Propagate the readout observable Z_output backwards in the Heisenberg picture through the {H, CNOT} circuit as (-1)^s ∏_j X_j^{a_j} Z_j^{b_j}: H_q updates (s, a_q, b_q) ↦ (s ⊕ (a_q ∧ b_q), b_q, a_q) and CNOT(c,t) (c ≠ t) updates (b_c, a_t) ↦ (b_c ⊕ b_t, a_t ⊕ a_c) with zero sign flip (L-fnd-22). If a ≠ 0 then acceptance = 1/2 (contradicting the 2/3–1/3 gap); hence a = 0 and acceptance = s ⊕ (b · initial x), computable in deterministic polynomial TM0 time.",
       "dead": []
+    },
+    {
+      "id": "L-fnd-24",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n) (x y : PEqualBQP.Bits n), ∃ a b c d : ℤ, ((Real.sqrt 2 : ℂ) ^ C.length) * PEqualBQP.Circuit.mat C x y = (a : ℂ) + (b : ℂ) * PEqualBQP.omega + (c : ℂ) * PEqualBQP.omega ^ 2 + (d : ℂ) * PEqualBQP.omega ^ 3",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact dyadic-cyclotomic ring closure for Clifford+T circuits: every matrix entry of an n-qubit circuit C of length L, scaled by (√2)^L, lies in ℤ[ω] = ℤ + ℤω + ℤω² + ℤω³. Shared algebraic foundation for exact Feynman path-sum simulation (BQP ⊆ PP/PSPACE) and denominator-exponent T-count bounds.",
+      "sketch": "Induct on C in reverse (snoc). Show ℤ[ω] is closed under addition, multiplication (using ω⁴ = -1), and multiplication by √2 = ω - ω³. Every gate g satisfies √2 * g.mat x z ∈ ℤ[ω] (H cancels 1/√2, S/Sdg use ±ω², T uses ω, Tdg uses -ω³, and X/Z/CNOT/CZ are integer matrices).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-25",
+      "depends_on": [
+        "L-fnd-24"
+      ],
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (gs : List (PEqualBQP.UniformLanguages.QGate w)) (x y : PEqualBQP.Bits w), ∃ a b c d : ℤ, ((Real.sqrt 2 : ℂ) ^ gs.length) * PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket x) y = (a : ℂ) + (b : ℂ) * PEqualBQP.omega + (c : ℂ) * PEqualBQP.omega ^ 2 + (d : ℂ) * PEqualBQP.omega ^ 3",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact dyadic-cyclotomic ring closure in UniformLanguages.QGate: every amplitude of runQ gs |x⟩, scaled by (√2)^{|gs|}, lies in ℤ[ω]. Enables exact integer-coordinate TM0 simulation for product-state {H, T} circuits (L-end-20) and Feynman path-sum bridges for BQP ⊆ P.",
+      "sketch": "Induct on gs generalizing the scaled amplitude vector: base ket x has entries in {0, 1} ⊆ ℤ[ω]. For each QGate step (rnand, CNOT, T, H), verify that multiplying by √2 * g.mat preserves ℤ[ω] coordinates (using √2 = ω - ω³ and ω⁴ = -1).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-26",
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (k : ℕ) (c : ℂ), 1 ≤ k → (PEqualBQP.Circuit.mat [PEqualBQP.Gate.H (0 : Fin 1), PEqualBQP.Gate.Tdg (0 : Fin 1), PEqualBQP.Gate.H (0 : Fin 1), PEqualBQP.Gate.T (0 : Fin 1)]) ^ k ≠ c • (1 : PEqualBQP.Op 1)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Solovay–Kitaev infinite-order seed in Clifford+T: unlike the finite Clifford group, the four-gate word V = T · H · T† · H has infinite projective order in PSU(2), generating an irrational Bloch-sphere rotation that unlocks approximate phase-gate synthesis for Shor's algorithm (L-deq-24, L-deq-25).",
+      "sketch": "Compute det(V) = 1 and tr(V) = 1 + 1/√2. By 2×2 Cayley–Hamilton, u_k := (√2)^k · tr(V^k) satisfies u_{k+2} = (1 + √2) u_{k+1} - 2 u_k with u_0 = 2, u_1 = 1 + √2. Writing u_k = p_k + q_k √2 ∈ ℤ[√2], induction shows p_k is odd for every k ≥ 1, whereas V^k = c • 1 forces c = ±1 and u_k = ±2 (√2)^k (even p_k), contradiction.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-27",
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "(∀ (n : ℕ) (q : Fin n), PEqualBQP.Circuit.mat [PEqualBQP.Gate.Tdg q, PEqualBQP.Gate.X q, PEqualBQP.Gate.T q] = (star PEqualBQP.omega) • PEqualBQP.Circuit.mat [PEqualBQP.Gate.X q, PEqualBQP.Gate.S q]) ∧ (PEqualBQP.ccz * (PEqualBQP.Gate.X (0 : Fin 3)).mat * PEqualBQP.ccz = (PEqualBQP.Gate.X (0 : Fin 3)).mat * (PEqualBQP.Gate.CZ (1 : Fin 3) (2 : Fin 3)).mat)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Gottesman–Chuang Clifford hierarchy level-3 (C₃) characterization: both T and CCZ conjugate Pauli X strictly outside the Pauli group C₁ yet inside the Clifford group C₂ (T X T† = ω* S X and CCZ X₀ CCZ = X₀ CZ₁₂), pinpointing the exact algebraic phase transition between classical simulability (C₂) and universality (C₃).",
+      "sketch": "For T X T† = ω* (S X), lift the 2×2 identity matT * matX * matTdg = (star omega) • (matS * matX) via onQubit_mul using star omega * Complex.I = omega. For CCZ X₀ CCZ = X₀ CZ₁₂, compare entrywise on all (x, y : Bits 3): when x 1 = 1 ∧ x 2 = 1 the two CCZ phases multiply to -1, matching CZ(1, 2).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-13",
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, Matrix.of (fun x y : PEqualBQP.Bits n => (1 / (Real.sqrt ((2 ^ n : ℕ) : ℝ) : ℂ)) * Complex.exp (2 * (Real.pi : ℂ) * Complex.I * (((∑ q : Fin n, (x q : ℕ) * 2 ^ q.val) * (∑ q : Fin n, (y q : ℕ) * 2 ^ q.val) : ℕ) : ℂ) / ((2 ^ n : ℕ) : ℂ))) ∈ Matrix.unitaryGroup (PEqualBQP.Bits n) ℂ",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor factoring project milestone 1/4: exact unitarity of the n-qubit Quantum Fourier Transform (QFT_n) for every register width n : ℕ, generalizing L-deq-19 (QFT₂) to arbitrary input lengths and anchoring quantum period finding.",
+      "sketch": "Show the little-endian map x ↦ ∑ q, (x q : ℕ) * 2^q.val is a bijection Bits n ≃ Fin (2^n). Reindex the (y, z) entry of QFT_nᴴ * QFT_n as (1 / 2^n) ∑_{k < 2^n} exp(2πi k (val z - val y) / 2^n) and evaluate the geometric sum (1 if y = z, 0 if y ≠ z).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-14",
+      "depends_on": [
+        "L-sep-13"
+      ],
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n r x₀ M : ℕ) (s : ℤ) (y : PEqualBQP.Bits n), 1 ≤ r → 1 ≤ M → x₀ + (M - 1) * r < 2 ^ n → 2 * (M : ℤ) * |(r : ℤ) * ((∑ q : Fin n, (y q : ℕ) * 2 ^ q.val : ℕ) : ℤ) - s * ((2 ^ n : ℕ) : ℤ)| ≤ ((2 ^ n : ℕ) : ℤ) → let val : PEqualBQP.Bits n → ℕ := fun b => ∑ q : Fin n, (b q : ℕ) * 2 ^ q.val; let QFT : PEqualBQP.Op n := Matrix.of (fun a b => (1 / (Real.sqrt ((2 ^ n : ℕ) : ℝ) : ℂ)) * Complex.exp (2 * (Real.pi : ℂ) * Complex.I * ((val a * val b : ℕ) : ℂ) / ((2 ^ n : ℕ) : ℂ))); let ψ : PEqualBQP.Amp n := fun b => if ∃ j : Fin M, val b = x₀ + j.val * r then 1 / (Real.sqrt (M : ℝ) : ℂ) else 0; (4 / Real.pi ^ 2) * ((M : ℝ) / ((2 ^ n : ℕ) : ℝ)) ≤ Complex.normSq (Matrix.mulVec QFT ψ y)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor factoring project milestone 2/4: Fourier interference peak lower bound for quantum period finding. Applying QFT_n to an M-term periodic superposition |x₀ + j r⟩ concentrates measurement probability at least (4 / π²) · (M / 2^n) on every peak y satisfying 2 M |r y - s 2^n| ≤ 2^n.",
+      "sketch": "Factor out the unit-modulus phase exp(2πi x₀ y / 2^n) to reduce (QFT *ᵥ ψ) y to (1 / √(M · 2^n)) ∑_{j < M} exp(2πi j δ) with δ = (r y - s 2^n) / 2^n and M |δ| ≤ 1/2. If δ = 0 the normSq equals M / 2^n ≥ (4/π²)(M / 2^n); otherwise evaluate the Dirichlet kernel |sin(π M δ) / sin(π δ)|² using (2/π) θ ≤ sin θ ≤ θ for θ ∈ [0, π/2].",
+      "dead": []
+    },
+    {
+      "id": "L-sep-15",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (N A B : ℕ), N % 2 = 1 → 1 < A → 1 < B → Nat.gcd A B = 1 → A * B = N → (Finset.filter (fun a => Nat.gcd a N = 1) (Finset.range N)).card ≤ 2 * (Finset.filter (fun a => Nat.gcd a N = 1 ∧ ∃ r ∈ Finset.range N, 1 ≤ r ∧ r % 2 = 0 ∧ a ^ r % N = 1 ∧ (∀ k ∈ Finset.range r, 1 ≤ k → a ^ k % N ≠ 1) ∧ a ^ (r / 2) % N ≠ 1 ∧ a ^ (r / 2) % N ≠ N - 1) (Finset.range N)).card",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor factoring project milestone 3/4: classical number-theoretic splitting theorem over (ℤ/Nℤ)ˣ. For every odd composite N = A · B with coprime A, B > 1, at least half of all units a ∈ (ℤ/Nℤ)ˣ have even multiplicative order r and a^{r/2} ≢ ±1 (mod N), yielding a nontrivial factor 1 < gcd(a^{r/2} - 1, N) < N.",
+      "sketch": "Extract an odd prime-power factor p^e ‖ A (so N = p^e · C with gcd(p^e, C) = 1 and C ≥ B ≥ 3). By CRT, (ℤ/Nℤ)ˣ ≃ (ℤ/p^eℤ)ˣ × (ℤ/Cℤ)ˣ; since (ℤ/p^eℤ)ˣ is cyclic of even order, every 2-adic valuation level t of order mod p^e has density ≤ 1/2. Bad units must match the exact 2-adic valuation across both factors, giving total bad density ≤ 1/2.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-16",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (y Q s r : ℕ), 1 ≤ Q → 1 ≤ r → Nat.gcd s r = 1 → |(y : ℝ) / (Q : ℝ) - (s : ℝ) / (r : ℝ)| < 1 / (2 * (r : ℝ) ^ 2) → ∃ (full : List ℕ) (k : ℕ), 1 ≤ k ∧ k ≤ full.length ∧ (∀ a ∈ full.tail, 1 ≤ a) ∧ List.foldr (fun (a : ℕ) (pq : ℕ × ℕ) => (a * pq.1 + pq.2, pq.1)) (1, 0) full = (y / Nat.gcd y Q, Q / Nat.gcd y Q) ∧ List.foldr (fun (a : ℕ) (pq : ℕ × ℕ) => (a * pq.1 + pq.2, pq.1)) (1, 0) (List.take k full) = (s, r)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor factoring project milestone 4/4: Legendre's continued-fraction recovery theorem. Any reduced rational s/r approximating the measured Fourier fraction y/Q within 1/(2r²) appears as a prefix convergent of a positive continued-fraction expansion of y/Q, certifying Shor's classical post-processing.",
+      "sketch": "Expand s/r into a continued fraction [a₀; a₁, …, a_m] choosing the parity of m so that (-1)^m (y/Q - s/r) ≥ 0, then write y/Q = (x p_m + p_{m-1}) / (x q_m + q_{m-1}) and prove x > 1 from |y/Q - s/r| < 1/(2r²) and q_m = r. Append the continued fraction of the rational x > 1 to obtain full with prefix take (m + 1) full evaluating to (s, r).",
+      "dead": []
+    },
+    {
+      "id": "L-sim-19",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ φ : PEqualBQP.Amp 1, PEqualBQP.IsStabilizerState φ → Complex.normSq (∑ x : PEqualBQP.Bits 1, star (φ x) * PEqualBQP.magicT 1 x) ≤ (2 + Real.sqrt 2) / 4",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Stabilizer-extent trial-and-error milestone 1/3: exact single-qubit stabilizer fidelity bound max_{φ ∈ Stab₁} |⟨φ | T⟩|² = cos²(π/8) = (2 + √2)/4, anchoring the dual witness for exponential stabilizer-extent lower bounds.",
+      "sketch": "Classify every 1-qubit Clifford output C.out up to global phase into the six stabilizer rays {|0⟩, |1⟩, |+⟩, |-⟩, |+i⟩, |-i⟩} by induction on Clifford C (as in L-sim-5), and verify |⟨φ | T⟩|² ∈ {1/2, (2 + √2)/4, (2 - √2)/4} ≤ (2 + √2)/4 in all six cases.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-20",
+      "depends_on": [
+        "L-sim-19"
+      ],
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (φ : PEqualBQP.Amp n), PEqualBQP.IsStabilizerState φ → Complex.normSq (∑ x : PEqualBQP.Bits n, star (φ x) * PEqualBQP.magicT n x) ≤ ((2 + Real.sqrt 2) / 4) ^ n",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Stabilizer-extent trial-and-error milestone 2/3: Bravyi–Browne–Calpin–Campbell–Gosset–Howard (2019) multiplicative stabilizer fidelity theorem for magic states |T⟩^{⊗n}. Certifies that no n-qubit entangled stabilizer state achieves larger overlap with |T⟩^{⊗n} than the product state |+⟩^{⊗n}.",
+      "sketch": "Expand |⟨φ | T^{⊗n}⟩|² = (1/2^n) ∑_{P ∈ Stab(φ)} s(P) ∏_j Tr(P_j |T⟩⟨T|) where Tr(P_j |T⟩⟨T|) is 1 (I), 1/√2 (X or Y), and 0 (Z), or induct on n by projecting qubit 0 onto the stabilizer-compatible basis / using the explicit dual witness W_n = (|T⟩⟨T|)^{⊗n} whose stabilizer-expectation maximum is multiplicative.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-21",
+      "depends_on": [
+        "L-sim-20"
+      ],
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n k : ℕ) (c : Fin k → ℂ) (φ : Fin k → PEqualBQP.Amp n), (∀ j, PEqualBQP.IsStabilizerState (φ j)) → PEqualBQP.magicT n = ∑ j, c j • φ j → ((4 / (2 + Real.sqrt 2)) ^ n : ℝ) ≤ (∑ j, Real.sqrt (Complex.normSq (c j))) ^ 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Stabilizer-extent trial-and-error milestone 3/3: exponential lower bound ξ(|T⟩^{⊗n}) ≥ sec^{2n}(π/8) = (4/(2+√2))^n ≈ 1.1716^n on the L¹-norm stabilizer extent of n magic states, ruling out sub-exponential Monte Carlo stabilizer-extent simulation for BQP ⊆ P.",
+      "sketch": "Take the inner product of magicT n = ∑ j, c j • φ j with magicT n (which has unit norm): 1 = |∑ j, c j * ⟨magicT n | φ j⟩| ≤ ∑ j, |c j| * |⟨φ j | magicT n⟩| ≤ (∑ j, √(normSq (c j))) * ((2 + √2)/4)^{n/2} by L-sim-20. Square both sides and divide by ((2 + √2)/4)^n.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-22",
+      "depends_on": [
+        "L-sim-19"
+      ],
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "PEqualBQP.stabilizerRank (PEqualBQP.magicT 3) = 3",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "First non-trivial multi-qubit stabilizer-rank lower bound beyond rank 2: proves χ(|T⟩^{⊗3}) = 3 (matching the L-sim-2 upper bound and breaking the 2-term even/odd split that worked for χ(|T⟩^{⊗2}) = 2 in L-sim-10), probing where exact stabilizer-rank simulation meets algebraic obstructions.",
+      "sketch": "Combine StabRankLE (magicT 3) 3 (L-sim-2) with ¬ StabRankLE (magicT 3) 2. To refute magicT 3 = c₁ φ₁ + c₂ φ₂, apply a Clifford inverse mapping φ₁ ↦ |000⟩ (or use the exact affine-subspace + quadratic-phase normal form of 3-qubit stabilizer states) to show no 2-term stabilizer span contains |T⟩^{⊗3} (maximum squared projection is < 0.92 < 1).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-22",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∃ C : PEqualBQP.Circuit 5, PEqualBQP.Circuit.tCount C ≤ 15 ∧ ∀ (x y : PEqualBQP.Bits 5), y (4 : Fin 5) = 0 → PEqualBQP.Circuit.mat C x y = if x = y then (if y 0 = 1 ∧ y 1 = 1 ∧ y 2 = 1 ∧ y 3 = 1 then (-1 : ℂ) else 1) else 0",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact ancilla-assisted four-qubit CCCZ synthesis with T-count ≤ 15 via the Maslov/Selinger 4-T relative-phase Toffoli uncomputation trick (4 + 7 + 4 = 15 vs naive 21). Core multi-controlled diffusion and arithmetic primitive for Grover and Shor compilation.",
+      "sketch": "Compose the 4-T relative-phase Toffoli RTOF(0, 1 → 4) = [H 4, T 4, CNOT 1 4, Tdg 4, CNOT 0 4, T 4, CNOT 1 4, Tdg 4, H 4], followed by exact 7-T CCZ(2, 3, 4), followed by RTOF†(0, 1 → 4). Relative phases cancel identically on all 16 inputs with ancilla y 4 = 0, giving exact CCCZ with tCount = 15.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-23",
+      "program": "deq",
+      "level": "hard",
+      "kind": "value",
+      "statement": "fun k : ℕ => let U : PEqualBQP.Op 2 := Matrix.of (fun x y : PEqualBQP.Bits 2 => (1 / 2 : ℂ) * Complex.I ^ ((2 * (x 0 : ℕ) + (x 1 : ℕ)) * (2 * (y 0 : ℕ) + (y 1 : ℕ)))); (∃ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U ∧ PEqualBQP.Circuit.tCount C = k) ∧ (∀ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U → k ≤ PEqualBQP.Circuit.tCount C)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact minimum ancilla-free T-count of the two-qubit Quantum Fourier Transform (QFT₂) in the frozen Clifford+T gate set (k = 3): certifies that the 3-T QFT₂ synthesis of L-deq-19 is strictly optimal.",
+      "sketch": "Upper bound k = 3 from L-deq-19. For the lower bound, note QFT₂ is Clifford-equivalent to CS = diag(1, 1, 1, i), so tCount(QFT₂) = tCount(CS). Every 2-qubit Clifford gate has det ∈ {±1} while T/Tdg have det = ±i and det(CS) = i, forcing tCount odd (≠ 0, 2). Any 1-T circuit C₂ · T_q · C₁ conjugates at least 8 of 16 two-qubit Paulis to scaled Paulis (the centralizer of C₁† Z_q C₁), whereas CS conjugates only 4 ({I, Z₀, Z₁, Z₀Z₁}), ruling out tCount = 1.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-24",
+      "depends_on": [
+        "L-fnd-26"
+      ],
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ ε : ℝ, 0 < ε → ∃ k : ℕ, 1 ≤ k ∧ ∀ x y : PEqualBQP.Bits 1, Complex.normSq (((PEqualBQP.Circuit.mat [PEqualBQP.Gate.H (0 : Fin 1), PEqualBQP.Gate.Tdg (0 : Fin 1), PEqualBQP.Gate.H (0 : Fin 1), PEqualBQP.Gate.T (0 : Fin 1)]) ^ k - (1 : PEqualBQP.Op 1)) x y) < ε",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor gate-synthesis milestone 1/2: Dirichlet pigeonhole recurrence for the infinite-order Clifford+T rotation V = T · H · T† · H (L-fnd-26). Proves powers of V return arbitrarily close to the identity, enabling arbitrary-precision phase synthesis from finite Clifford+T words.",
+      "sketch": "Diagonalize the unitary V (det = 1, tr = 1 + 1/√2) with eigenvalues e^{±iθ}. By L-fnd-26, V^j ≠ V^l for all j ≠ l. Partition the unit circle into M arcs of length 2π/M (with M sufficiently large for ε); by Finset pigeonhole on 0 ≤ j ≤ M, two indices j < l share an arc, so k = l - j ≥ 1 yields ‖V^k - 1‖_∞² < ε.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-25",
+      "depends_on": [
+        "L-deq-24"
+      ],
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (α ε : ℝ), 0 < ε → ∃ (C : PEqualBQP.Circuit 1) (c : ℂ), Complex.normSq c = 1 ∧ ∀ x y : PEqualBQP.Bits 1, Complex.normSq ((PEqualBQP.Circuit.mat C - c • Matrix.diagonal (fun b : PEqualBQP.Bits 1 => if b 0 = 0 then (1 : ℂ) else Complex.exp (Complex.I * (α : ℂ)))) x y) < ε",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor gate-synthesis milestone 2/2: universal single-qubit phase-gate density of Clifford+T. Proves every Z-rotation diag(1, e^{iα}) (in particular every QFT phase gate R_k = diag(1, e^{2πi/2^k})) is approximated to arbitrary accuracy ε > 0 up to global phase by a 1-qubit Clifford+T circuit.",
+      "sketch": "From L-deq-24 and L-fnd-26, powers of V = T H Tdg H are dense in the U(1) subgroup along V's Bloch axis n₁, and conjugates by S give a dense U(1) subgroup along a distinct non-collinear axis n₂ = R_z(π/2) n₁. By Euler-angle decomposition of SU(2) along two distinct axes (or Z-axis conjugation S · V^m · S† · V^k), approximate e^{-iα/2} diag(1, e^{iα}) within entrywise error < ε.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-12",
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 2) (c : ℂ), PEqualBQP.Circuit.IsClifford C ∧ PEqualBQP.Circuit.mat C = c • Matrix.of (fun x y : PEqualBQP.Bits 2 => (1 / 2 : ℂ) * Complex.I ^ ((2 * (x 0 : ℕ) + (x 1 : ℕ)) * (2 * (y 0 : ℕ) + (y 1 : ℕ)))))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Refute Clifford synthesis of the two-qubit Quantum Fourier Transform (QFT₂) even up to arbitrary global phase: certifies that Fourier sampling already exits the classically simulable Clifford group at n = 2.",
+      "sketch": "Since QFT₂ = SWAP · H₁ · CS · H₀ and SWAP, H₁, H₀ are Clifford, any Clifford circuit C with C.mat = c • QFT₂ yields a Clifford circuit C' = [H 0] ++ C ++ [CNOT 0 1, CNOT 1 0, CNOT 0 1, H 1] (properly ordered) realizing c • CS, contradicting L-bar-7.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-13",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 3) (c : ℂ), PEqualBQP.Circuit.IsClifford C ∧ PEqualBQP.Circuit.mat C = c • Matrix.of (fun x y : PEqualBQP.Bits 3 => if x 0 = 1 then (if y = Function.update (Function.update x 1 (x 2)) 2 (x 1) then (1 : ℂ) else 0) else (if y = x then 1 else 0)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Refute Clifford synthesis of the three-qubit Fredkin (controlled-SWAP) gate even up to arbitrary global phase: proves controlled reversible routing cannot be realized inside the Clifford sector.",
+      "sketch": "Conjugate C by [Gate.CNOT 2 1] on both sides to obtain a Clifford circuit C' = [Gate.CNOT 2 1] ++ C ++ [Gate.CNOT 2 1] satisfying C'.mat = c • PEqualBQP.toffoli, contradicting L-bar-11.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-14",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ (n : ℕ) (C : PEqualBQP.OCircuit n) (S : Finset (PEqualBQP.Bits n)), 1 ≤ n ∧ 2 * PEqualBQP.OCircuit.queries C < 2 ^ n ∧ ∀ f : PEqualBQP.Bits n → Bool, (((Finset.univ.filter (fun x : PEqualBQP.Bits n => f x = true)).card % 2 = 0) → (1 : ℝ) / 2 < ∑ x ∈ S, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 n) x)) ∧ (((Finset.univ.filter (fun x : PEqualBQP.Bits n => f x = true)).card % 2 = 1) → (∑ x ∈ S, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 n) x)) < (1 : ℝ) / 2))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Beals–Buhrman–Cleve–Mosca–de Wolf (BBCMW 2001) polynomial-method barrier for Parity: no quantum oracle algorithm with fewer than 2^{n-1} queries can beat probability 1/2 on the parity of 2^n bits for any measurement event S. Shows unstructured parity resists super-constant quantum speedup.",
+      "sketch": "Prove by induction on C that each amplitude (OCircuit.mat f C *ᵥ ket0 n) x is a linear combination of products ∏_{y ∈ A} (-1)^{f y} with |A| ≤ queries C, so P_S(f) = ∑_{x ∈ S} normSq(...) is a linear combination of Walsh characters of degree ≤ 2 · queries C < 2^n. By Walsh orthogonality over {false, true}^{2^n}, ∑_f (-1)^{|f|} P_S(f) = 0, contradicting ∑_{even} P_S(f) > (1/2) 2^{2^n - 1} > ∑_{odd} P_S(f).",
+      "dead": []
+    },
+    {
+      "id": "L-bar-15",
+      "depends_on": [
+        "L-bar-14"
+      ],
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ (n : ℕ) (C : PEqualBQP.OCircuit n) (S : Finset (PEqualBQP.Bits n)), 1 ≤ n ∧ 2 * PEqualBQP.OCircuit.queries C < 2 ^ n ∧ ∀ f : PEqualBQP.Bits n → Bool, (∑ x ∈ S, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 n) x)) = if (∃ x : PEqualBQP.Bits n, f x = true) then 1 else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "BBCMW exact-vs-bounded-error barrier (EQP vs BQP): no quantum oracle algorithm with fewer than 2^{n-1} queries can compute OR_{2^n} with exact certainty (zero error), even though Grover search achieves O(2^{n/2}) queries with bounded error (L-sep-12) and 1-query exact search under the unique-promise (L-sep-2).",
+      "sketch": "Using the same degree ≤ 2 · queries C < 2^n Walsh expansion of P_S(f) as L-bar-14, Walsh orthogonality forces ∑_f (-1)^{|f|} P_S(f) = 0. Yet for the exact OR function (0 on all-false, 1 elsewhere), ∑_f (-1)^{|f|} OR(f) = (∑_f (-1)^{|f|}) - 1 = 0 - 1 = -1 ≠ 0, contradiction.",
+      "dead": []
+    },
+    {
+      "id": "L-end-20",
+      "depends_on": [
+        "L-fnd-25"
+      ],
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, ∀ g ∈ (F n).gates, (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.H q) ∨ (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.T q)) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Entanglement necessity for quantum advantage (product-state {H, T} BQP ⊆ P): any language decided by a uniform polynomial-size QGate family using only single-qubit gates {H, T} (no CNOT or rnand) lies in P. Together with L-end-18 ({rnand, CNOT} ⊆ P) and L-end-19 ({H, CNOT} ⊆ P), proves P ≠ BQP requires ALL THREE resources: superposition, magic, and entanglement.",
+      "sketch": "Gates on wires q ≠ output leave probOne output invariant by unitarity, so only {H, T} gates on the single readout wire matter. Track the 2-component statevector (α, β) of wire output scaled by (√2)^{#H} in exact binary ℤ[ω] coordinates (a, b, c, d) (L-fnd-25): T shifts (a,b,c,d) ↦ (-d,a,b,c) with zero bit growth, H performs four binary additions/subtractions, and the final comparison normSq β > normSq α runs in deterministic polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-21",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, ∃ seq : List (ℕ × Fin (n + (F n).ancillas) × Fin (n + (F n).ancillas)), (F n).gates = seq.flatMap (fun p => if p.1 = 0 then [PEqualBQP.UniformLanguages.QGate.H p.2.1] else if p.1 = 1 then [PEqualBQP.UniformLanguages.QGate.T p.2.1, PEqualBQP.UniformLanguages.QGate.T p.2.1] else [PEqualBQP.UniformLanguages.QGate.CNOT p.2.1 p.2.2])) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Full complex Gottesman–Knill theorem in UniformLanguages ({H, S = T², CNOT} BQP ⊆ P): lifts L-end-19 from real-valued {H, CNOT} to the full complex Clifford group generating all stabilizer states (including imaginary phase gates S = T²), certifying that full Clifford+phase BQP still collapses to P.",
+      "sketch": "Extend the backward Heisenberg Pauli propagator of L-end-19 from real signs ±1 to phase mod 4 (i^p X^a Z^b): adjacent [T q, T q] acts as S_q, updating (p, a_q, b_q) ↦ (p + a_q (1 + 2 b_q), a_q, b_q ⊕ a_q), while H_q updates (p, a_q, b_q) ↦ (p + 2 a_q b_q, b_q, a_q) and CNOT(c,t) preserves p. As before, a ≠ 0 forces acceptance = 1/2 (contradicting the 2/3–1/3 gap), and a = 0 forces p ∈ {0, 2} with acceptance = (p/2) ⊕ (b · initial x), computable in polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-22",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, L ∈ PEqualBQP.UniformLanguages.BQP → ∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ ∀ x, (x ∈ L → 1 - ((1 : ℝ) / 2) ^ x.length ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ ((1 : ℝ) / 2) ^ x.length)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Input-length-dependent exponential BQP error amplification (Chernoff majority bound): upgrades Wave 8's constant-k amplification (L-end-17) to error ≤ 2^{-|x|} inside a single uniform polynomial-size QGate family. Core prerequisite for BQP^{BQP} = BQP subroutine composition and Shor's recursive factoring.",
+      "sketch": "Run m = 12 * n + 1 independent copies of the base BQP circuit on disjoint ancilla blocks and feed their m output bits into a uniform poly-size fresh NAND majority circuit (counting Hamming weight ≥ 6 n + 1). By Markov's inequality on E[2^X] for X ~ Bin(m, p) with p ≤ 1/3, P(X ≥ m/2) ≤ ((2/3 + 2/3)/√2)^m = (8/9)^{m/2} ≤ (8/9)^{6n} < (1/2)^n (since 8^6 = 262144 < 9^6 / 2).",
+      "dead": []
+    },
+    {
+      "id": "L-end-23",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (L₁ L₂ : PEqualBQP.UniformLanguages.DecisionLanguage) (f : PEqualBQP.UniformLanguages.Word → PEqualBQP.UniformLanguages.Word), PEqualBQP.UniformLanguages.PolyTransduces id f → (∀ x, x ∈ L₁ ↔ f x ∈ L₂) → L₂ ∈ PEqualBQP.UniformLanguages.BQP → L₁ ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Closure of BQP under polynomial-time many-one (Karp) reductions: if L₁ ≤_p L₂ via a PolyTransduces TM0 map f and L₂ ∈ BQP, then L₁ ∈ BQP. Establishes BQP as a full Karp-closed complexity class for completeness and separation reductions (L-end-3, L-end-8).",
+      "sketch": "From PolyTransduces id f, obtain a polynomial length bound B(n) = c (n + 1)^k ≥ (f x).length for all |x| = n. Compile f into a uniform fresh NAND circuit emitting (f x) padded to B(n) bits alongside one-hot length flags isLen[m] for 0 ≤ m ≤ B(n); run the uniform BQP decider G m on the m-bit prefix for each m ≤ B(n) on disjoint ancillas and classically multiplex the output wire of G (f x).length.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-28",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (q : Fin n), (PEqualBQP.Gate.X q).mat * (PEqualBQP.Gate.Z q).mat = -((PEqualBQP.Gate.Z q).mat * (PEqualBQP.Gate.X q).mat) ∧ ((PEqualBQP.Gate.X q).mat * (PEqualBQP.Gate.Z q).mat) ^ 2 = -(1 : PEqualBQP.Op n)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Core Pauli algebra foundation on arbitrary n-qubit registers: X_q and Z_q anticommute and their product XZ = -iY squares to -I. Together with L-fnd-5/6/16, this establishes the symplectic sign law of the n-qubit Pauli group underlying stabilizer-tableau simulation (Gottesman–Knill) and Heisenberg Clifford invariance (L-fnd-39).",
+      "sketch": "Lift the 2×2 matrix identities matX * matZ = -(matZ * matX) and (matX * matZ)^2 = -1 through onQubit q: prove onQubit q A * onQubit q B = onQubit q (A * B), onQubit q (-A) = -(onQubit q A), and onQubit q 1 = 1 by entrywise case splitting on whether indices agree off qubit q, then close the 2×2 equalities by fin_cases + norm_num.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-29",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (q : Fin n), (PEqualBQP.Gate.S q).mat * (PEqualBQP.Gate.Z q).mat * (PEqualBQP.Gate.Sdg q).mat = (PEqualBQP.Gate.Z q).mat ∧ (PEqualBQP.Gate.S q).mat * (PEqualBQP.Gate.X q).mat * (PEqualBQP.Gate.Sdg q).mat = Complex.I • ((PEqualBQP.Gate.X q).mat * (PEqualBQP.Gate.Z q).mat)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Phase-gate Clifford conjugation table: S fixes Z and maps X to Y = i(XZ) under conjugation S · P · S†. Completes the single-qubit Clifford Heisenberg update rules alongside H (L-fnd-9, L-fnd-22) and supplies the exact ±i phase transitions in n-qubit Pauli conjugation (L-fnd-39).",
+      "sketch": "Reduce both identities to 2×2 matrices via onQubit_mul and onQubit_smul. Check matS * matZ * matSdg = matZ and matS * matX * matSdg = !![0, -I; I, 0] = Complex.I • !![0, -1; 1, 0] = Complex.I • (matX * matZ) entrywise using fin_cases, simp [matS, matSdg, matX, matZ], and Complex.I_sq.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-30",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (c t : Fin n), (PEqualBQP.Gate.CNOT c t).mat * (PEqualBQP.Gate.X t).mat = (PEqualBQP.Gate.X t).mat * (PEqualBQP.Gate.CNOT c t).mat ∧ (PEqualBQP.Gate.CNOT c t).mat * (PEqualBQP.Gate.Z c).mat = (PEqualBQP.Gate.Z c).mat * (PEqualBQP.Gate.CNOT c t).mat",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Unconditional CNOT Pauli commutation (including the degenerate self-control case c = t where CNOT = I): CNOT(c, t) commutes with target bit-flips X_t and control phase-flips Z_c. Used to propagate Pauli frames through CNOT layers in stabilizer simulation and to eliminate side conditions in Heisenberg Clifford updates (L-fnd-39).",
+      "sketch": "Split on h : c = t. When c = t, controlled c c matX = 1 so both sides immediately agree. When c ≠ t, evaluate both products entrywise on (x, y : Bits n): Z_c is diagonal depending only on x c, which CNOT(c, t) preserves since c ≠ t; X_t and CNOT(c, t) both act exclusively by XORing wire t without altering wire c, so their basis permutations commute.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-31",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "(∀ (n : ℕ) (c t : Fin n), c ≠ t → (PEqualBQP.Gate.CZ c t).mat * (PEqualBQP.Gate.X c).mat * (PEqualBQP.Gate.CZ c t).mat = (PEqualBQP.Gate.X c).mat * (PEqualBQP.Gate.Z t).mat) ∧ (∀ (n : ℕ) (c t q : Fin n), (PEqualBQP.Gate.CZ c t).mat * (PEqualBQP.Gate.Z q).mat * (PEqualBQP.Gate.CZ c t).mat = (PEqualBQP.Gate.Z q).mat)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Complete Heisenberg conjugation table for controlled-Z (CZ): CZ(c, t) leaves every Z_q invariant and spreads X_c to X_c Z_t for distinct wires c ≠ t. Together with H, S, and CNOT rules, this finishes the generator-level Clifford action on the Pauli group (L-fnd-39) and underlies graph-state stabilizer checks.",
+      "sketch": "Both CZ(c, t) and Z_q are diagonal with ±1 diagonal entries, so CZ(c, t)^2 = 1 and CZ commutes with Z_q unconditionally (including c = t where CZ = 1). For c ≠ t and CZ(c, t) * X_c * CZ(c, t), evaluate on basis states |y⟩: X_c flips bit c while preserving bit t, so the two CZ phases multiply to (-1)^{(y c) * (y t)} * (-1)^{(1 - y c) * (y t)} = (-1)^{y t}, matching (X_c * Z_t) |y⟩.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-32",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (q : Fin n), ((PEqualBQP.Gate.H q).mat * (PEqualBQP.Gate.S q).mat) ^ 3 = PEqualBQP.omega • (1 : PEqualBQP.Op n) ∧ PEqualBQP.Circuit.mat [PEqualBQP.Gate.H q, PEqualBQP.Gate.S q, PEqualBQP.Gate.H q, PEqualBQP.Gate.S q, PEqualBQP.Gate.H q, PEqualBQP.Gate.S q] = PEqualBQP.omega • (1 : PEqualBQP.Op n)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact order-3 projective braid relation of the single-qubit Clifford generators H and S: (HS)^3 = (SH)^3 = ω·I with ω = (1+i)/√2. Alongside H^2 = 1 and S^4 = 1, this relation collapses the single-qubit Clifford group modulo global phase to the finite octahedral rotation group S_4 of order 24 (L-fnd-38), contrasting sharply with the infinite-order Clifford+T word in L-fnd-26.",
+      "sketch": "Lift via onQubit_mul to 2×2 matrices. Compute A := matH * matS = (1/√2) !![1, I; 1, -I], then A^2 = (1/2) !![1+I, 1+I; 1-I, -1+I], and A^3 = ((1+I)/√2) • 1 = omega • 1 using (√2 : ℂ)^2 = 2 and I^2 = -1. For the second conjunct, unfold Circuit.mat (head acts first) to get (matS * matH)^3 = matS * (matH * matS)^3 * matSdg = matS * (omega • 1) * matSdg = omega • 1.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-33",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let bell : Fin 4 → PEqualBQP.Circuit 2 := fun k => if k.val = 0 then [PEqualBQP.Gate.H 0, PEqualBQP.Gate.CNOT 0 1] else if k.val = 1 then [PEqualBQP.Gate.X 0, PEqualBQP.Gate.H 0, PEqualBQP.Gate.CNOT 0 1] else if k.val = 2 then [PEqualBQP.Gate.X 1, PEqualBQP.Gate.H 0, PEqualBQP.Gate.CNOT 0 1] else [PEqualBQP.Gate.X 0, PEqualBQP.Gate.X 1, PEqualBQP.Gate.H 0, PEqualBQP.Gate.CNOT 0 1]; (∀ k : Fin 4, (bell k).IsClifford) ∧ (∀ j k : Fin 4, ∑ x : PEqualBQP.Bits 2, star (PEqualBQP.Circuit.out (bell j) x) * PEqualBQP.Circuit.out (bell k) x = if j = k then 1 else 0) ∧ (∀ x y : PEqualBQP.Bits 2, ∑ k : Fin 4, PEqualBQP.Circuit.out (bell k) x * star (PEqualBQP.Circuit.out (bell k) y) = if x = y then 1 else 0) ∧ (∀ v : PEqualBQP.Amp 2, ∑ k : Fin 4, Complex.normSq (∑ x : PEqualBQP.Bits 2, star (PEqualBQP.Circuit.out (bell k) x) * v x) = ∑ x : PEqualBQP.Bits 2, Complex.normSq (v x))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Complete two-qubit Bell basis prepared by explicit Clifford circuits: |Φ+⟩, |Φ-⟩, |Ψ+⟩, |Ψ-⟩ form an orthonormal basis of ℂ^4 satisfying resolution of the identity and Parseval's identity. Forms the basis for entanglement-assisted teleportation, magic-state gadget reductions, and stabilizer-basis decomposition of 2-qubit amplitudes.",
+      "sketch": "Each bell k uses only X, H, CNOT so IsClifford holds by decide/simp. Letting U := Circuit.mat [H 0, CNOT 0 1], observe that bell 0..3 act on ket0 2 as U acting on the four computational basis vectors ket (0,0), ket (1,0), ket (0,1), ket (1,1) respectively, giving exact amplitudes (±1/√2) on {00, 11} or {01, 10}. Orthonormality, resolution of identity, and Parseval follow directly either by explicit 4-term finite-sum algebra with (√2)^2 = 2 or from unitarity of U (U† U = 1 and U U† = 1).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-34",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "(∀ (w : ℕ) (u dst : Fin w) (hu : u ≠ dst) (x : PEqualBQP.Bits w), PEqualBQP.UniformLanguages.runQ [PEqualBQP.UniformLanguages.QGate.rnand ⟨u, u, dst, hu, hu⟩, PEqualBQP.UniformLanguages.QGate.CNOT u dst] (PEqualBQP.ket x) = PEqualBQP.ket (Function.update x dst (1 - x dst))) ∧ (∀ (w : ℕ) (a b dst : Fin w) (ha : a ≠ dst) (hb : b ≠ dst) (x : PEqualBQP.Bits w), PEqualBQP.UniformLanguages.runQ [PEqualBQP.UniformLanguages.QGate.rnand ⟨a, b, dst, ha, hb⟩, PEqualBQP.UniformLanguages.QGate.rnand ⟨a, a, dst, ha, ha⟩, PEqualBQP.UniformLanguages.QGate.CNOT a dst] (PEqualBQP.ket x) = PEqualBQP.ket (Function.update x dst (x dst + x a * x b)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Zero-ancilla classical reversible gate synthesis inside UniformLanguages.QGate: unconditional NOT takes exactly 2 gates (rnand + CNOT using any distinct dirty witness wire u ≠ dst) and exact Toffoli (CCX) takes exactly 3 gates (2 rnand + 1 CNOT, valid even when a = b). Supplies the elementary reversible logic library for P ⊆ BQP compilation and Shor modular arithmetic (L-fnd-35..37).",
+      "sketch": "Unfold runQ and apply QGate.rnand_ket along with the basis action of QGate.CNOT u dst on ket y (which updates wire dst to y dst + y u when u ≠ dst). For NOT: dst maps through x dst + (1 - x u * x u) then adds x u; in Fin 2, (d + (1 - u * u)) + u = 1 - d by decide. For CCX: dst maps through x dst + (1 - x a * x b) + (1 - x a * x a) + x a = x dst + x a * x b in Fin 2 (checked by decide, keeping all wires j ≠ dst fixed).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-35",
+      "depends_on": [
+        "L-fnd-34"
+      ],
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, 1 ≤ n → ∃ gs : List (PEqualBQP.UniformLanguages.QGate (3 * n)), gs.length ≤ 20 * n ∧ ∀ a b : ℕ, a < 2 ^ n → b < 2 ^ n → PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket (fun i : Fin (3 * n) => if i.val < n then (if a / 2 ^ i.val % 2 = 1 then 1 else 0) else if i.val < 2 * n then (if b / 2 ^ (i.val - n) % 2 = 1 then 1 else 0) else 0)) = PEqualBQP.ket (fun i : Fin (3 * n) => if i.val < n then (if a / 2 ^ i.val % 2 = 1 then 1 else 0) else if i.val < 2 * n then (if ((a + b) % 2 ^ n) / 2 ^ (i.val - n) % 2 = 1 then 1 else 0) else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor arithmetic foundation (1/3): exact linear-size n-bit reversible ripple-carry addition in UniformLanguages.QGate with clean ancilla uncomputation. Maps |a⟩|b⟩|0^n⟩ ↦ |a⟩|(a+b) mod 2^n⟩|0^n⟩ in ≤ 20n gates on 3n qubits, enabling exact modular addition (L-fnd-36) and modular multiplication (L-fnd-37) for quantum period finding in BQP.",
+      "sketch": "Implement the Vedral–Barenco–Ekert (VBE) ripple-carry adder on A = [0..n-1], B = [n..2n-1], C = [2n..3n-1] using the 3-gate CCX from L-fnd-34. Forward pass for i = 0..n-2 computes C[i+1] := maj(A[i], B[i], C[i]) via CCX(A[i], B[i], C[i+1]), CNOT(A[i], B[i]), CCX(C[i], B[i], C[i+1]) (7 QGates/bit). Top bit i = n-1 applies CNOT(A[n-1], B[n-1]) and CNOT(C[n-1], B[n-1]) (2 QGates). Backward pass i = n-2..0 uncomputes C[i+1] back to 0 and writes the sum bit into B[i] via CCX(C[i], B[i], C[i+1]), CNOT(A[i], B[i]), CCX(A[i], B[i], C[i+1]), CNOT(A[i], B[i]), CNOT(C[i], B[i]) (9 QGates/bit). Total length is 16n - 14 ≤ 20n; prove the carry invariant C[i] = (a % 2^i + b % 2^i) / 2^i by induction on i.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-36",
+      "depends_on": [
+        "L-fnd-35"
+      ],
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n N : ℕ), 1 ≤ N → N < 2 ^ n → ∃ gs : List (PEqualBQP.UniformLanguages.QGate (4 * n + 5)), gs.length ≤ 256 * n ∧ ∀ a b : ℕ, a < N → b < N → PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket (fun i : Fin (4 * n + 5) => if i.val < n then (if a / 2 ^ i.val % 2 = 1 then 1 else 0) else if i.val < 2 * n then (if b / 2 ^ (i.val - n) % 2 = 1 then 1 else 0) else 0)) = PEqualBQP.ket (fun i : Fin (4 * n + 5) => if i.val < n then (if a / 2 ^ i.val % 2 = 1 then 1 else 0) else if i.val < 2 * n then (if ((a + b) % N) / 2 ^ (i.val - n) % 2 = 1 then 1 else 0) else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor arithmetic foundation (2/3): exact linear-size reversible modular addition |a⟩|b⟩|0^{2n+5}⟩ ↦ |a⟩|(a+b) mod N⟩|0^{2n+5}⟩ for every modulus 1 ≤ N < 2^n and inputs a, b < N in ≤ 256n QGates with complete ancilla uncomputation. Directly feeds reversible modular multiplication (L-fnd-37) inside Shor's factoring algorithm.",
+      "sketch": "Note 1 ≤ N < 2^n forces n ≥ 1. Allocate registers A (n bits), B (n bits), overflow bits a_hi, b_hi (1 each), adder workspace C (n+1 bits), constant register T (n+1 bits), and flag (1 bit), totaling 4n + 5 wires. Embed ADD_{n+1} from L-fnd-35 (≤ 20(n+1) gates) and build SUB_{n+1} via two's-complement bitwise NOT on the target before and after ADD_{n+1} using ~(x + ~y) ≡ y - x (mod 2^{n+1}). Execute: (1) B' += A'; (2) load N into T via NOT; (3) B' -= T, setting b_hi = 1 iff a + b < N; (4) CNOT(b_hi, flag); (5) conditionally zero T when flag = 0 so T = flag·N; (6) B' += T, leaving B' = (a+b) % N < N and b_hi = 0; (7) unload T back to 0 controlled by flag; (8) uncompute flag using the identity ((a+b) % N < a ↔ a + b ≥ N) via B' -= A', NOT(flag), CNOT(b_hi, flag), B' += A'. Total length is ≤ 5·20(n+1) + 8(n+1) + 4n + 8 = 112n + 116 ≤ 256n.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-37",
+      "depends_on": [
+        "L-fnd-36"
+      ],
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n N c : ℕ), 1 ≤ N → N < 2 ^ n → Nat.Coprime c N → ∃ gs : List (PEqualBQP.UniformLanguages.QGate (5 * n + 5)), gs.length ≤ 600 * n ^ 2 ∧ ∀ x : ℕ, x < N → PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket (fun i : Fin (5 * n + 5) => if i.val < n then (if x / 2 ^ i.val % 2 = 1 then 1 else 0) else 0)) = PEqualBQP.ket (fun i : Fin (5 * n + 5) => if i.val < n then (if (c * x % N) / 2 ^ i.val % 2 = 1 then 1 else 0) else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor arithmetic foundation (3/3): exact quadratic-size in-place reversible modular multiplication |x⟩|0^{4n+5}⟩ ↦ |(c·x) mod N⟩|0^{4n+5}⟩ for any modulus 1 ≤ N < 2^n and any coprime multiplier c in ≤ 600n² QGates with clean ancillas. Iterating controlled powers c^{2^k} mod N directly yields the reversible modular exponentiation oracle at the heart of Shor's BQP factoring algorithm.",
+      "sketch": "Partition the 5n + 5 wires into X (n bits), Y (n bits), scratch A (n bits), and modular-adder ancillas W (2n + 5 bits). For any constant k < N, build out-of-place multiply-accumulate MAC(k) mapping |x⟩|y⟩|0⟩|0⟩ ↦ |x⟩|(y + k·x) % N⟩|0⟩|0⟩ by iterating j = 0..n-1: conditionally load k_j = (2^j·k) % N into A via ≤ n CNOTs from X[j], invoke embedded MODADD from L-fnd-36 (≤ 256n gates) on (A, Y, W), and unload A via the same ≤ n CNOTs (total ≤ 258n² gates). By Nat.Coprime c N, obtain d with (d * c) % N = 1 % N and set d' := (N - d % N) % N < N. Compose: (1) MAC(c % N) giving |x⟩|(c·x) % N⟩; (2) bitwise 3-CNOT SWAP of X and Y (3n gates) giving |(c·x) % N⟩|x⟩; (3) MAC(d') clearing Y to (x + d'·((c·x) % N)) % N = 0. Total gates ≤ 2·258n² + 3n ≤ 600n² (including N = 1 where x = 0).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-38",
+      "depends_on": [
+        "L-fnd-32"
+      ],
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∃ C : Fin 24 → PEqualBQP.Circuit 1, (∀ k : Fin 24, (C k).IsClifford) ∧ (∀ j k : Fin 24, ∀ z : ℂ, PEqualBQP.Circuit.mat (C j) = z • PEqualBQP.Circuit.mat (C k) → j = k) ∧ (∀ D : PEqualBQP.Circuit 1, D.IsClifford → ∃ (k : Fin 24) (z : ℂ), Complex.normSq z = 1 ∧ PEqualBQP.Circuit.mat D = z • PEqualBQP.Circuit.mat (C k))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact finite group-order theorem |Cl₁ / U(1)| = 24 for the single-qubit Clifford group modulo global phase. Quantitatively explains why Clifford circuits are trapped in a finite discrete subgroup of PSU(2) (yielding exact polynomial classical simulation via Gottesman–Knill) whereas adjoining T produces infinite-order rotations (L-fnd-26) and universality for BQP.",
+      "sketch": "Factor the 24 projective cosets as Fin 4 × Fin 6: four Pauli prefixes {[], [X 0], [Z 0], [Z 0, X 0]} concatenated with six octahedral representatives {[], [S 0], [H 0], [S 0, H 0], [H 0, S 0], [S 0, H 0, S 0]}. Every circuit uses only Clifford gates. Prove pairwise projective distinctness by showing |(C j).matᴴ * (C k).mat| has trace modulus < 2 (or checking entry ratios) for j ≠ k. Prove covering by induction on D: base [] hits the identity coset with z = 1; for each of the 7 Clifford generators g ∈ {H, S, Sdg, X, Z, CNOT 0 0, CZ 0 0} and each k : Fin 24, verify g.mat * (C k).mat = ω^r • (C k').mat using L-fnd-32 ((HS)^3 = ω·I) and S^4 = 1, H^2 = 1, with Complex.normSq (ω^r) = 1.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-39",
+      "depends_on": [
+        "L-fnd-28",
+        "L-fnd-29",
+        "L-fnd-30",
+        "L-fnd-31"
+      ],
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n), PEqualBQP.Circuit.IsClifford C → let P : PEqualBQP.Bits n → PEqualBQP.Bits n → PEqualBQP.Op n := fun a b => Matrix.of fun x y => if x = y + a then (-1 : ℂ) ^ (∑ q : Fin n, (b q : ℕ) * (y q : ℕ)) else 0; ∀ (a b : PEqualBQP.Bits n), ∃ (a' b' : PEqualBQP.Bits n) (s : ℂ), (s = 1 ∨ s = -1 ∨ s = Complex.I ∨ s = -Complex.I) ∧ PEqualBQP.Circuit.mat C * P a b * Matrix.conjTranspose (PEqualBQP.Circuit.mat C) = s • P a' b'",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Heisenberg-picture Gottesman–Knill invariance theorem: every n-qubit Clifford circuit conjugates every n-qubit Pauli string P(a, b) = ∏_q X_q^{a_q} Z_q^{b_q} into s · P(a', b') with phase s ∈ {1, -1, i, -i}. Because tracking (a, b, s) takes O(n) bits per generator and O(n) time per Clifford gate, this is the exact algebraic core of classical polynomial-time Clifford simulation (Clifford ⊆ P).",
+      "sketch": "First establish the Pauli multiplication law P(a₁, b₁) * P(a₂, b₂) = (-1)^{∑_q (b₁ q)(a₂ q)} • P(a₁ + a₂, b₁ + b₂) directly from the matrix entries of P, and show P(a, b) = (∏_q X_q^{a q}) * (∏_q Z_q^{b q}). Induct on C using Circuit.mat (C ++ [g]) = g.mat * C.mat (or List.foldl step) and unitarity of Clifford gates: conjugation U ↦ g.mat * U * g.matᴴ is an algebra homomorphism preserving scalar multiples, so it suffices to check every Clifford generator g ∈ {H, S, Sdg, X, Z, CNOT, CZ} on single-qubit generators X_r and Z_r using L-fnd-28..31 (plus H X H = Z, H Z H = X, CNOT X_c CNOT = X_c X_t, CNOT Z_t CNOT = Z_c Z_t). Products of phases in {1, -1, i, -i} stay in {1, -1, i, -i}.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-23",
+      "program": "sim",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "PEqualBQP.IsStabilizerState (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) else 0) ∧ PEqualBQP.IsStabilizerState (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (0 : ℂ) else 1) ∧ PEqualBQP.IsStabilizerState (fun _ : PEqualBQP.Bits 1 => (1 : ℂ) / (Real.sqrt 2 : ℂ)) ∧ PEqualBQP.IsStabilizerState (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else -1 / (Real.sqrt 2 : ℂ)) ∧ PEqualBQP.IsStabilizerState (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else Complex.I / (Real.sqrt 2 : ℂ)) ∧ PEqualBQP.IsStabilizerState (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else -Complex.I / (Real.sqrt 2 : ℂ))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Constructive half of the 1-qubit stabilizer state classification: all six canonical Bloch-axis eigenstates |0⟩, |1⟩, |+⟩, |-⟩, |+i⟩, |-i⟩ are exact outputs of single-qubit Clifford circuits.",
+      "sketch": "Exhibit explicit Clifford circuits for each of the six states on Fin 1: [] for |0⟩, [Gate.X 0] for |1⟩, [Gate.H 0] for |+⟩, [Gate.X 0, Gate.H 0] for |-⟩, [Gate.H 0, Gate.S 0] for |+i⟩, and [Gate.H 0, Gate.Sdg 0] for |-i⟩; check Circuit.IsClifford by simp and Circuit.out by fin_cases on Bits 1.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-24",
+      "depends_on": [
+        "L-sim-23"
+      ],
+      "program": "sim",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ v : PEqualBQP.Amp 1, PEqualBQP.IsStabilizerState v → ∃ c : ℂ, Complex.normSq c = 1 ∧ (v = c • (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) else 0) ∨ v = c • (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (0 : ℂ) else 1) ∨ v = c • (fun _ : PEqualBQP.Bits 1 => (1 : ℂ) / (Real.sqrt 2 : ℂ)) ∨ v = c • (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else -1 / (Real.sqrt 2 : ℂ)) ∨ v = c • (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else Complex.I / (Real.sqrt 2 : ℂ)) ∨ v = c • (fun x : PEqualBQP.Bits 1 => if x 0 = 0 then (1 : ℂ) / (Real.sqrt 2 : ℂ) else -Complex.I / (Real.sqrt 2 : ℂ)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Complete classification of 1-qubit stabilizer states: every single-qubit Clifford output lies in the 6 canonical stabilizer rays {|0⟩, |1⟩, |+⟩, |-⟩, |+i⟩, |-i⟩} from L-sim-23 up to a unit-modulus global phase (in fact an eighth root of unity ω^k, forming a closed 48-element orbit).",
+      "sketch": "Induct on the Clifford circuit C using reverse (snoc) induction. Base []: ket0 1 equals 1 • |0⟩. Step C ++ [g]: every 1-qubit Clifford gate g ∈ {H 0, S 0, Sdg 0, X 0, Z 0, CNOT 0 0, CZ 0 0} maps each of the 6 canonical states to a unit-phase multiple (a power of ω, with normSq = 1) of another canonical state, so scaling by c preserves the 6-ray union and unit normSq.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-25",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "PEqualBQP.StabRankLE (PEqualBQP.magicT 4) 4",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact 4-term stabilizer decomposition of the 4-qubit magic state |T⟩^{⊗4}, beating the naive 2^4 = 16 computational-basis bound and realizing χ(|T⟩^{⊗4}) ≤ χ(|T⟩^{⊗2})² = 4 for the general-n remainder table.",
+      "sketch": "Factor magicT 4 as magicT 2 ⊗ magicT 2 (splitting Bits 4 along Fin.castAdd 2 and Fin.natAdd 2) and combine two copies of the 2-term decomposition |T⟩^2 = (1/√2)[H 0, CNOT 0 1, S 1].out + (ω/√2)[H 0, CNOT 0 1, X 1].out via tensor sub-multiplicativity (L-sim-8), or exhibit the 4 lifted 4-qubit Clifford circuits directly.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-26",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "PEqualBQP.StabRankLE (PEqualBQP.magicT 5) 6",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact 6-term stabilizer decomposition of the 5-qubit magic state |T⟩^{⊗5}, matching χ(|T⟩^{⊗3}) · χ(|T⟩^{⊗2}) = 3 × 2 = 6 and completing the residue-class table mod 6 for the Qassim–Pashayan–Gosset bound.",
+      "sketch": "Decompose magicT 3 into 3 stabilizer states: ((ω+i)/2)[H 0, H 1, H 2].out + ((ω-i)/2)[H 0, H 1, H 2, CZ 0 1, CZ 0 2, CZ 1 2].out + ((1-ω)/2)[H 0, CNOT 0 1, CNOT 0 2, Sdg 0].out (L-sim-2), decompose magicT 2 into 2 stabilizer states (L-sim-1), and tensor them on qubits {0,1,2} and {3,4} via L-sim-8 to obtain 6 Clifford circuits.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-27",
+      "depends_on": [
+        "L-sim-25",
+        "L-sim-26"
+      ],
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, PEqualBQP.StabRankLE (PEqualBQP.magicT n) (6 ^ (n / 6) * (if n % 6 = 0 then 1 else if n % 6 = 1 then 2 else if n % 6 = 2 then 2 else if n % 6 = 3 then 3 else if n % 6 = 4 then 4 else 6))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Universal-n Qassim–Pashayan–Gosset (2021) stabilizer-rank upper bound for all n : ℕ (removing the 6 | n restriction of L-sim-18), combining the 6-term block decomposition of |T⟩^{⊗6} with the sharp mod-6 remainder table (1, 2, 2, 3, 4, 6).",
+      "sketch": "Write n = 6 * (n / 6) + (n % 6) via Nat.div_add_mod. Combine StabRankLE (magicT (6 * (n / 6))) (6 ^ (n / 6)) (L-sim-18) with the remainder bound for r = n % 6 ∈ {0,1,2,3,4,5} (using ket0 0 for r=0, basis split for r=1, L-sim-1 for r=2, L-sim-2 for r=3, L-sim-25 for r=4, L-sim-26 for r=5) via tensor sub-multiplicativity (L-sim-8) and transport along 6 * (n / 6) + n % 6 = n.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-28",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "(∀ φ : PEqualBQP.Amp 2, PEqualBQP.IsStabilizerState φ → Complex.normSq (∑ x : PEqualBQP.Bits 2, star (φ x) * PEqualBQP.magicT 2 x) ≤ (3 + 2 * Real.sqrt 2) / 8) ∧ (∃ φ : PEqualBQP.Amp 2, PEqualBQP.IsStabilizerState φ ∧ Complex.normSq (∑ x : PEqualBQP.Bits 2, star (φ x) * PEqualBQP.magicT 2 x) = (3 + 2 * Real.sqrt 2) / 8)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact two-qubit magic-state stabilizer fidelity: proves max_{φ ∈ Stab₂} |⟨φ | T⊗T⟩|² = cos⁴(π/8) = (3 + 2√2)/8 and certifies tightness via an explicit 2-qubit stabilizer maximizer, ruling out entangled 2-qubit stabilizer states beating the product state |++⟩.",
+      "sketch": "Upper bound: specialize L-sim-20 at n = 2 (noting ((2 + √2)/4)^2 = (3 + 2√2)/8) or enumerate the 60 two-qubit stabilizer rays via Clifford closure on Bits 2. Attainment: witness φ = ([Gate.H 0, Gate.H 1] : Circuit 2).out = |++⟩, whose inner product with magicT 2 is ((1 + ω)/2)^2 with normSq = ((2 + √2)/4)^2 = (3 + 2√2)/8.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-29",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n) (x y : PEqualBQP.Bits n), PEqualBQP.Circuit.mat C y x = ∑ p : Fin (C.length + 1) → PEqualBQP.Bits n, if p 0 = x ∧ p (Fin.last C.length) = y then ∏ i : Fin C.length, (C[i.val]'i.isLt).mat (p i.succ) (p i.castSucc) else 0",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact Feynman path-sum expansion of Clifford+T circuit matrices: expresses every amplitude C.mat y x as a finite sum over computational-basis trajectories p : Fin (C.length + 1) → Bits n from x to y, providing the combinatorial foundation for polynomial-space (PSPACE / #P) classical simulation.",
+      "sketch": "Induct on C in reverse (snoc induction: C = [] and C ++ [g]). Base []: both sides equal if y = x then 1 else 0 since Fin 1 → Bits n has a unique function p with p 0 = x. Step C ++ [g]: (g.mat * C.mat) y x = ∑ z, g.mat y z * C.mat z x; rewrite C.mat z x by IH and reindex pairs (p', z) into paths p : Fin (C.length + 2) → Bits n via Fin.snoc, matching the last factor g.mat y z = (C ++ [g])[last].mat (p last) (p last.castPred).",
+      "dead": []
+    },
+    {
+      "id": "L-sim-30",
+      "depends_on": [
+        "L-sim-29"
+      ],
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (gs : List (PEqualBQP.UniformLanguages.QGate w)) (q : Fin w) (x : PEqualBQP.Bits w), let h : ℕ := gs.countP (fun g => PEqualBQP.UniformLanguages.QGate.casesOn (motive := fun _ => Bool) g (fun _ => false) (fun _ => true) (fun _ => false) (fun _ _ => false)); let stepW : PEqualBQP.UniformLanguages.QGate w → PEqualBQP.Bits w → PEqualBQP.Bits w → ℂ := fun g b a => (PEqualBQP.UniformLanguages.QGate.casesOn (motive := fun _ => ℂ) g (fun _ => 1) (fun _ => (Real.sqrt 2 : ℂ)) (fun _ => 1) (fun _ _ => 1)) * g.mat b a; ((((2 : ℝ) ^ h * PEqualBQP.UniformLanguages.probOne q (PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket x)) : ℝ) : ℂ) = ∑ p₁ : Fin (gs.length + 1) → PEqualBQP.Bits w, ∑ p₂ : Fin (gs.length + 1) → PEqualBQP.Bits w, if p₁ 0 = x ∧ p₂ 0 = x ∧ p₁ (Fin.last gs.length) = p₂ (Fin.last gs.length) ∧ p₁ (Fin.last gs.length) q = 1 then (∏ i : Fin gs.length, stepW (gs[i.val]'i.isLt) (p₁ i.succ) (p₁ i.castSucc)) * star (∏ i : Fin gs.length, stepW (gs[i.val]'i.isLt) (p₂ i.succ) (p₂ i.castSucc)) else 0) ∧ (∃ a b : ℤ, (2 : ℝ) ^ h * PEqualBQP.UniformLanguages.probOne q (PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket x)) = (a : ℝ) + (b : ℝ) * Real.sqrt 2)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact #P/GapP Feynman path-pair representation of UniformLanguages.probOne: scales the acceptance probability by 2^h (where h counts only Hadamard gates, not total gate count) to obtain an exact sum over agreeing computational-basis path pairs with weights in {0, ±1, ω} and certifies exact algebraic integrality in ℤ[√2], the core identity behind BQP ⊆ PP.",
+      "sketch": "Adapt the Feynman path-sum induction of L-sim-29 to runQ gs (ket x) y and distribute one √2 factor onto each QGate.H step so (√2)^h * runQ gs (ket x) y = ∑_{p: x → y} ∏_i stepW gs[i] (p i.succ) (p i.castSucc). Multiply by its conjugate and sum over y with y q = 1 to get the double path-pair sum. Because every stepW entry lies in {0, 1, -1, ω} ⊆ ℤ[ω], each scaled amplitude S(y) has the form a + bω + cω² + dω³ (a,b,c,d ∈ ℤ), whose normSq equals (a²+b²+c²+d²) + (ab-ad+bc+cd)√2 ∈ ℤ[√2]; summing over y with y q = 1 yields integers A, B.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-31",
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n), PEqualBQP.StabRankLE (PEqualBQP.Circuit.out C) (PEqualBQP.stabilizerRank (PEqualBQP.magicT (PEqualBQP.Circuit.tCount C)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Bravyi–Gosset magic-state injection theorem (the universal stabilizer-rank simulation bridge): every n-qubit Clifford+T circuit with t non-Clifford gates outputs a state whose stabilizer rank is bounded by χ(|T⟩^{⊗t}), turning any improved decomposition of |T⟩^{⊗t} directly into a faster classical simulator for arbitrary Clifford+T circuits.",
+      "sketch": "Replace each T q (resp. Tdg q) gate in C by a Clifford gadget on n + t qubits using a fresh ancilla a = n + r initialized in |T⟩: apply CNOT q a (and Sdg q for Tdg, since Sdg * T = Tdg) and post-select all t ancillas onto |0^t⟩, giving C.out x = (√2)^t * (D.mat *ᵥ (ket0 n ⊗ magicT t)) (ext0 x) for a Clifford circuit D. Expand magicT t into k = stabilizerRank (magicT t) stabilizer states φ_j (via Nat.sInf_mem and L-sim-6); each D.mat *ᵥ (ket0 n ⊗ φ_j) is an (n+t)-qubit stabilizer state, and projecting any (m+1)-qubit stabilizer state onto ⟨0| on one qubit yields either 0 or a scalar multiple of an m-qubit stabilizer state (Gottesman–Knill Z-measurement update), yielding a k-term stabilizer decomposition of C.out.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-32",
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "PEqualBQP.stabilizerRank (Matrix.mulVec PEqualBQP.ccz (fun _ : PEqualBQP.Bits 3 => 1 / (Real.sqrt 2 : ℂ) ^ 3)) = 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact stabilizer rank of the 3-qubit CCZ magic state: proves χ(|CCZ⟩) = 2 even though synthesizing CCZ requires 7 T gates (L-deq-3), explaining why Toffoli/CCZ-dominated quantum circuits admit quadratically faster stabilizer-rank simulation than naive T-count bounds predict.",
+      "sketch": "Upper bound StabRankLE |CCZ⟩ 2: split on qubit 0 as (1/√2)[Gate.H 1, Gate.H 2].out + (1/√2)[Gate.X 0, Gate.H 1, Gate.H 2, Gate.CZ 1 2].out. Lower bound: |CCZ⟩ ≠ 0 rules out k = 0; to rule out k = 1, show every full-support 3-qubit stabilizer state φ satisfies the quadratic-phase product invariant ∏_{x : Bits 3} (φ x / φ 0) = 1 (or directly classify the 1,080 3-qubit stabilizer rays), whereas ∏_{x : Bits 3} (|CCZ⟩ x / |CCZ⟩ 0) = -1.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-33",
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, ∃ (c : Fin (2 ^ n) → ℂ) (φ : Fin (2 ^ n) → PEqualBQP.Amp n), (∀ j, PEqualBQP.IsStabilizerState (φ j)) ∧ PEqualBQP.magicT n = ∑ j, c j • φ j ∧ (∑ j, Real.sqrt (Complex.normSq (c j))) ^ 2 = (4 - 2 * Real.sqrt 2) ^ n",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact stabilizer-extent tight upper bound matching Wave 9's lower bound L-sim-21: constructs an explicit 2^n-term stabilizer decomposition of |T⟩^{⊗n} achieving squared L¹-norm (4 - 2√2)^n = (4/(2 + √2))^n = sec^{2n}(π/8), pinning down the exact stabilizer extent ξ(|T⟩^{⊗n}) = sec^{2n}(π/8) for all n.",
+      "sketch": "For n = 1, decompose |T⟩ = c₀ • |+⟩ + c₁ • |+i⟩ with c₀ = (1 + i(√2 - 1))/2 and c₁ = (1 + i(1 - √2))/2, where |+⟩ = [H 0].out, |+i⟩ = [H 0, S 0].out, and |c₀| = |c₁| = √(4 - 2√2)/2 so (|c₀| + |c₁|)^2 = 4 - 2√2. For general n, induct on n (or take the n-fold tensor product indexed by j : Fin (2^n) via binary expansion), noting both the stabilizer decomposition and the L¹-norm ∑ |c_j| factor multiplicatively across tensor factors.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-34",
+      "depends_on": [
+        "L-sim-27",
+        "L-sim-31"
+      ],
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (C : PEqualBQP.Circuit n), PEqualBQP.StabRankLE (PEqualBQP.Circuit.out C) (6 ^ (PEqualBQP.Circuit.tCount C / 6) * (if PEqualBQP.Circuit.tCount C % 6 = 0 then 1 else if PEqualBQP.Circuit.tCount C % 6 = 1 then 2 else if PEqualBQP.Circuit.tCount C % 6 = 2 then 2 else if PEqualBQP.Circuit.tCount C % 6 = 3 then 3 else if PEqualBQP.Circuit.tCount C % 6 = 4 then 4 else 6))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Asymptotic Bravyi–Gosset / Qassim–Pashayan–Gosset O(6^{t/6}) ≈ O(2^{0.431 t}) classical Clifford+T circuit simulation upper bound: strictly improves the Wave 8 baseline 2^t (L-sim-17) for every circuit with tCount ≥ 2 across arbitrary qubit counts n.",
+      "sketch": "Combine the magic-state injection theorem L-sim-31 (StabRankLE C.out (stabilizerRank (magicT C.tCount))) with the general-n QPG magic-state bound L-sim-27 (StabRankLE (magicT C.tCount) B), which implies stabilizerRank (magicT C.tCount) ≤ B by Nat.sInf_le; conclude by monotonicity of StabRankLE (padding with 0 • ket0 n).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-26",
+      "program": "deq",
+      "level": "warmup",
+      "kind": "search",
+      "search_range": [
+        0,
+        16
+      ],
+      "statement": "fun i : ℕ => 0 ≤ i ∧ i < 16 ∧ (let C : PEqualBQP.Circuit 1 := (List.range 2).map (fun j => let d := i / 4 ^ j % 4; if d = 0 then .H 0 else if d = 1 then .T 0 else if d = 2 then .X 0 else .Z 0); PEqualBQP.Circuit.mat C = (PEqualBQP.Gate.S (0 : Fin 1)).mat)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact phase gate S = diag(1, i) on one qubit with no global-phase quotient. Search all 16 two-gate words [0, 16) encoded by two base-4 digits (least significant first), mapping 0, 1, 2, 3 to H(0), T(0), X(0), Z(0) respectively.",
+      "sketch": "Code i = 5 has base-4 digits (1, 1), decoding to C = [Gate.T 0, Gate.T 0]. Its matrix is matT * matT = diag(1, ω^2) = diag(1, i) = matS. Every other code in [0, 16) misses (uniquely achieved at i = 5).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-27",
+      "program": "deq",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (q : Fin n) (g : PEqualBQP.Gate n), (g = .H q ∨ g = .S q ∨ g = .Sdg q ∨ g = .T q ∨ g = .Tdg q ∨ g = .X q ∨ g = .Z q) → ∃ C : PEqualBQP.Circuit n, (∀ h ∈ C, h = .H q ∨ h = .T q) ∧ PEqualBQP.Circuit.mat C = g.mat",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact {H, T} generation of every single-qubit gate in the frozen Gate n alphabet on any wire q of an n-qubit register, including Clifford gates S, S†, X, Z and inverse non-Clifford T†, with zero global-phase discrepancy.",
+      "sketch": "Case-split on g: H q ↦ [H q], T q ↦ [T q], S q ↦ List.replicate 2 (T q) (ω^2 = i), Z q ↦ List.replicate 4 (T q) (ω^4 = -1), Sdg q ↦ List.replicate 6 (T q) (ω^6 = -i), Tdg q ↦ List.replicate 7 (T q) (ω^7 = star ω), and X q ↦ [H q, T q, T q, T q, T q, H q] (H Z H = X). Lift 2×2 identities via onQubit_mul.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-28",
+      "depends_on": [
+        "L-deq-27"
+      ],
+      "program": "deq",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (g : PEqualBQP.Gate n), ∃ C : PEqualBQP.Circuit n, (∀ h ∈ C, (∃ q, h = .H q) ∨ (∃ q, h = .T q) ∨ (∃ c t, h = .CNOT c t)) ∧ PEqualBQP.Circuit.mat C = g.mat",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact {H, T, CNOT} universality over the entire frozen Gate n alphabet: every gate in Gate n admits an exact equivalent circuit using only H, T, and CNOT, bridging PEqualBQP.Circuit directly to the minimal gate basis of UniformLanguages.QGate.",
+      "sketch": "Case-split on g : Gate n. All seven single-qubit constructors follow directly from L-deq-27; CNOT c t maps to [CNOT c t]; and CZ c t maps to [H t, CNOT c t, H t], which equals (Gate.CZ c t).mat for both c ≠ t (H X H = Z) and the degenerate c = t identity case (H * 1 * H = 1).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-29",
+      "program": "deq",
+      "level": "solid",
+      "kind": "value",
+      "statement": "fun k : ℕ => let U : PEqualBQP.Op 2 := (PEqualBQP.Gate.T (0 : Fin 2)).mat * (PEqualBQP.Gate.T (1 : Fin 2)).mat; (∃ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U ∧ PEqualBQP.Circuit.tCount C = k) ∧ (∀ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U → k ≤ PEqualBQP.Circuit.tCount C)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact minimum ancilla-free T-count of the separable two-qubit non-Clifford gate T₀ ⊗ T₁ over the frozen Clifford+T gate set (k = 2): proves T-count additivity on parallel non-Clifford gates with no global-phase quotient.",
+      "sketch": "Upper bound k = 2 via C = [Gate.T 0, Gate.T 1], since disjoint-wire T gates commute and C.tCount = 2. For the lower bound, every two-qubit Clifford gate has det ∈ {±1} while T/T† on two qubits have det = ±i; since det(T₀ T₁) = i^2 = -1 ∈ {±1}, C.tCount must be even. Moreover C.tCount ≠ 0 because every two-qubit Clifford conjugates X₀ to a signed Pauli (all entries in {0, ±1, ±i}, whose fourth powers lie in {0, 1}), whereas U X₀ U† has entry ω with ω^4 = -1. Hence C.tCount ≥ 2.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-30",
+      "program": "deq",
+      "level": "solid",
+      "kind": "search",
+      "search_range": [
+        0,
+        64
+      ],
+      "statement": "fun i : ℕ => 0 ≤ i ∧ i < 64 ∧ (let C : PEqualBQP.Circuit 2 := (List.range 3).map (fun j => let d := i / 4 ^ j % 4; if d = 0 then .CNOT 0 1 else if d = 1 then .CNOT 1 0 else if d = 2 then .H 0 else .Z 1); PEqualBQP.Circuit.mat C = Matrix.of (fun x y : PEqualBQP.Bits 2 => if x 0 = y 1 ∧ x 1 = y 0 then (1 : ℂ) else 0))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact two-qubit SWAP synthesis search over all 64 length-3 words [0, 64) encoded by three base-4 digits (least significant first) mapping 0, 1, 2, 3 to CNOT(0,1), CNOT(1,0), H(0), Z(1) respectively.",
+      "sketch": "Code i = 4 has base-4 digits (0, 1, 0), giving [CNOT 0 1, CNOT 1 0, CNOT 0 1]; code i = 17 has base-4 digits (1, 0, 1), giving [CNOT 1 0, CNOT 0 1, CNOT 1 0]. Both evaluate entrywise to the exact 4×4 SWAP matrix on Bits 2, and these are the only two hits in [0, 64).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-31",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∃ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = PEqualBQP.controlled (0 : Fin 2) (1 : Fin 2) PEqualBQP.matH ∧ PEqualBQP.Circuit.tCount C ≤ 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact ancilla-free controlled-Hadamard (CH) synthesis in the frozen Clifford+T gate set with T-count at most 2 and zero global-phase error: key controlled-superposition primitive used in Hadamard tests, linear-combination-of-unitaries, and Shor/HHL subroutines.",
+      "sketch": "Take C = [Gate.S 1, Gate.H 1, Gate.T 1, Gate.CNOT 0 1, Gate.Tdg 1, Gate.H 1, Gate.Sdg 1], which has tCount = 2. Writing A = Sdg * H * Tdg, the circuit evaluates to (I ⊗ A) * CNOT(0, 1) * (I ⊗ A†). On control |0⟩, A * I * A† = I exactly; on control |1⟩, A * X * A† = Sdg H Tdg X T H S = H exactly (global phases of T and T† cancel identically).",
+      "dead": []
+    },
+    {
+      "id": "L-deq-32",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∃ C : PEqualBQP.Circuit 3, PEqualBQP.Circuit.tCount C ≤ 4 ∧ PEqualBQP.Circuit.mat C = Matrix.diagonal (fun x : PEqualBQP.Bits 3 => if x 0 = 1 ∧ x 1 = 0 ∧ x 2 = 1 then (-1 : ℂ) else 1) * PEqualBQP.toffoli",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact four-T Margolus relative-phase Toffoli (RTOF) synthesis on three qubits: matches Toffoli on all seven basis states other than |101⟩ (in particular acts identically to exact Toffoli with +1 phase on all four clean-target inputs |a, b, 0⟩), unlocking linear-T ancilla compute/uncompute ladders.",
+      "sketch": "Take the 11-gate, 4-T circuit C = [Gate.S 2, Gate.H 2, Gate.T 2, Gate.CNOT 1 2, Gate.Tdg 2, Gate.CNOT 0 2, Gate.T 2, Gate.CNOT 1 2, Gate.Tdg 2, Gate.H 2, Gate.Sdg 2]. Its block action on qubit 2 for control pairs (x 0, x 1) is I on (0,0) and (0,1), Z on (1,0) (producing the sole -1 phase on |101⟩), and Sdg * Y * S = X on (1,1). Verify all 64 entries directly using ω^2 = i and star ω = ω^7.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-33",
+      "depends_on": [
+        "L-deq-32"
+      ],
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, 2 ≤ n → ∃ C : PEqualBQP.Circuit (2 * n - 1), PEqualBQP.Circuit.tCount C ≤ 8 * n - 9 ∧ ∀ (x y : PEqualBQP.Bits (2 * n - 1)), (∀ j : Fin (2 * n - 1), n + 1 ≤ j.val → y j = 0) → PEqualBQP.Circuit.mat C x y = if x = y then (if ∀ j : Fin (2 * n - 1), j.val < n + 1 → y j = 1 then (-1 : ℂ) else 1) else 0",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Linear-T-count ancilla-assisted multi-controlled Z (C^n Z) synthesis for every n ≥ 2: implements the exact (n + 1)-qubit phase flip (-1)^{x_0 ∧ … ∧ x_n} using n - 2 clean ancillas and at most 8n - 9 T/T† gates (4(n-2) compute + 7 central CCZ + 4(n-2) uncompute), generalizing exact CCZ (n = 2, 7 T) and CCCZ (n = 3, 15 T) to arbitrary Grover diffusion and arithmetic registers.",
+      "sketch": "Induct on n ≥ 2. Base case n = 2 (3 qubits, 0 ancillas): use the exact 7-T CCZ circuit (tCount = 7 = 8*2 - 9). Inductive step n → n + 1 (2n + 1 qubits, n + 2 data wires 0..n+1, n - 1 clean ancillas n+2..2n): embed the 4-T Margolus RTOF from L-deq-32 on wires (0, 1 → 2n) to compute y_0 ∧ y_1 onto clean ancilla 2n with +1 phase, apply the inductive C^n Z circuit on data wires (2n, 2, …, n+1) and clean ancillas (n+2..2n-1), and uncompute with the 4-T adjoint RTOF†(0, 1 → 2n). Total T-count is 4 + (8n - 9) + 4 = 8(n + 1) - 9.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-34",
+      "depends_on": [
+        "L-deq-31"
+      ],
+      "program": "deq",
+      "level": "hard",
+      "kind": "value",
+      "statement": "fun k : ℕ => let U : PEqualBQP.Op 2 := PEqualBQP.controlled (0 : Fin 2) (1 : Fin 2) PEqualBQP.matH; (∃ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U ∧ PEqualBQP.Circuit.tCount C = k) ∧ (∀ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.mat C = U → k ≤ PEqualBQP.Circuit.tCount C)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact minimum ancilla-free T-count of controlled-Hadamard (CH) in the frozen Clifford+T gate set (k = 2): certifies that the 2-T synthesis of L-deq-31 is strictly optimal with no global-phase quotient.",
+      "sketch": "Upper bound k ≤ 2 comes from L-deq-31 (and tCount ≥ 2 forces tCount = 2). For the lower bound, every two-qubit Clifford gate has det ∈ {±1} while T/T† on two qubits have det = ±i; since det(CH) = det(I₂) * det(H) = -1, any exact circuit has even tCount. Moreover tCount ≠ 0: conjugating Z₁ by CH gives |0⟩⟨0| ⊗ Z + |1⟩⟨1| ⊗ X, which has both a nonzero diagonal entry at (|00⟩, |00⟩) = 1 and a nonzero off-diagonal entry at (|10⟩, |11⟩) = 1, whereas every two-qubit signed Pauli is supported on a single XOR shift x ⊕ y = const. Hence C.tCount ≥ 2.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-35",
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, let qft : PEqualBQP.Op n := Matrix.of (fun x y : PEqualBQP.Bits n => (1 / (Real.sqrt ((2 ^ n : ℕ) : ℝ) : ℂ)) * Complex.exp (2 * (Real.pi : ℂ) * Complex.I * (((∑ q : Fin n, (x q : ℕ) * 2 ^ q.val) * (∑ q : Fin n, (y q : ℕ) * 2 ^ q.val) : ℕ) : ℂ) / ((2 ^ n : ℕ) : ℂ))); let bitRev : PEqualBQP.Op n := Matrix.of (fun x y : PEqualBQP.Bits n => if ∀ q : Fin n, x q = y q.rev then (1 : ℂ) else 0); let stage (j : Fin n) (U : PEqualBQP.Op n) : PEqualBQP.Op n := ((List.finRange n).filter (fun r => r.val < j.val)).foldl (fun V r => PEqualBQP.controlled r j !![1, 0; 0, Complex.exp (2 * (Real.pi : ℂ) * Complex.I / ((2 ^ (j.val - r.val + 1) : ℕ) : ℂ))] * V) (PEqualBQP.onQubit j PEqualBQP.matH * U); bitRev * ((List.finRange n).reverse).foldl (fun U j => stage j U) 1 = qft",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact algebraic O(n²) circuit factorization of the n-qubit Quantum Fourier Transform (QFT_n): proves the little-endian QFT_n matrix equals bit-reversal followed by n Hadamard layers and n(n-1)/2 controlled phase rotations CR_k = diag(1, 1, 1, e^{2πi/2^k}), bridging the analytic QFT matrix to polynomial-size gate synthesis for Shor's algorithm.",
+      "sketch": "Induct on the prefix of stages j = n-1 down to 0, tracking the matrix entry (z, y): after stage j, wires j..n-1 have transitioned from y_k to z_k while wires 0..j-1 still carry y_r unchanged, accumulating 2^{-1/2} (-1)^{z_j y_j} ∏_{r < j} exp(2πi z_j y_r / 2^{j - r + 1}) at stage j. After all n stages, multiplying on the left by bitRev substitutes z_j = x_{n-1-j}, yielding 2^{-n/2} exp(2πi ∑_{q+r < n} x_q y_r 2^{q+r-n}), which agrees with qft x y because all terms with q + r ≥ n contribute integer multiples of 2πi.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-36",
+      "depends_on": [
+        "L-deq-35"
+      ],
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n m : ℕ) (ψ : PEqualBQP.Amp n), 1 ≤ m → let qft : PEqualBQP.Op n := Matrix.of (fun x y : PEqualBQP.Bits n => (1 / (Real.sqrt ((2 ^ n : ℕ) : ℝ) : ℂ)) * Complex.exp (2 * (Real.pi : ℂ) * Complex.I * (((∑ q : Fin n, (x q : ℕ) * 2 ^ q.val) * (∑ q : Fin n, (y q : ℕ) * 2 ^ q.val) : ℕ) : ℂ) / ((2 ^ n : ℕ) : ℂ))); let bitRev : PEqualBQP.Op n := Matrix.of (fun x y : PEqualBQP.Bits n => if ∀ q : Fin n, x q = y q.rev then (1 : ℂ) else 0); let stage (j : Fin n) (U : PEqualBQP.Op n) : PEqualBQP.Op n := ((List.finRange n).filter (fun r => r.val < j.val ∧ j.val - r.val + 1 ≤ m)).foldl (fun V r => PEqualBQP.controlled r j !![1, 0; 0, Complex.exp (2 * (Real.pi : ℂ) * Complex.I / ((2 ^ (j.val - r.val + 1) : ℕ) : ℂ))] * V) (PEqualBQP.onQubit j PEqualBQP.matH * U); let aqft : PEqualBQP.Op n := bitRev * ((List.finRange n).reverse).foldl (fun U j => stage j U) 1; aqft ∈ Matrix.unitaryGroup (PEqualBQP.Bits n) ℂ ∧ ∑ y : PEqualBQP.Bits n, Complex.normSq (((qft - aqft).mulVec ψ) y) ≤ (2 * Real.pi * (n : ℝ) / ((2 ^ m : ℕ) : ℝ)) ^ 2 * ∑ x : PEqualBQP.Bits n, Complex.normSq (ψ x)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Coppersmith (1994) Approximate QFT (AQFT) truncation error bound: dropping all controlled phase rotations CR_k with k > m from the exact QFT_n factorization (L-deq-35) yields a unitary O(n m)-gate circuit approximating QFT_n within spectral error at most 2πn / 2^m, enabling O(n log(n/ε)) quantum Fourier transforms.",
+      "sketch": "Unitarity of aqft follows because bitRev, onQubit j matH, and every controlled diagonal phase gate are unitary. By L-deq-35, qft and aqft share the same gate sequence except that each controlled phase gate CR_k(r, j) with k = j - r + 1 ≥ m + 1 is replaced by 1. Each replacement changes the state in l² norm by at most |exp(2πi / 2^k) - 1| ≤ 2π / 2^k. By unitary telescoping and the triangle inequality over all dropped gates, the total spectral error is bounded by ∑_{j < n} ∑_{k = m + 1}^{j + 1} (2π / 2^k) ≤ n * (2π / 2^m); squaring gives the normSq inequality.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-37",
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let frobSq (A : Matrix (Fin 2) (Fin 2) ℂ) : ℝ := ∑ i : Fin 2, ∑ j : Fin 2, Complex.normSq (A i j); (∀ (U : Matrix (Fin 2) (Fin 2) ℂ) (ε : ℝ), U ∈ Matrix.unitaryGroup (Fin 2) ℂ → Matrix.det U = 1 → 0 < ε → ε ≤ 1 / 4 → frobSq (U - 1) ≤ ε ^ 2 → ∃ V W : Matrix (Fin 2) (Fin 2) ℂ, V ∈ Matrix.unitaryGroup (Fin 2) ℂ ∧ W ∈ Matrix.unitaryGroup (Fin 2) ℂ ∧ Matrix.det V = 1 ∧ Matrix.det W = 1 ∧ V * W * Matrix.conjTranspose V * Matrix.conjTranspose W = U ∧ frobSq (V - 1) ≤ 2 * ε ∧ frobSq (W - 1) ≤ 2 * ε) ∧ (∀ (V W V' W' : Matrix (Fin 2) (Fin 2) ℂ) (η δ : ℝ), V ∈ Matrix.unitaryGroup (Fin 2) ℂ → W ∈ Matrix.unitaryGroup (Fin 2) ℂ → V' ∈ Matrix.unitaryGroup (Fin 2) ℂ → W' ∈ Matrix.unitaryGroup (Fin 2) ℂ → 0 ≤ η → η ≤ 1 → 0 ≤ δ → frobSq (V - 1) ≤ η ^ 2 → frobSq (W - 1) ≤ η ^ 2 → frobSq (V' - V) ≤ δ ^ 2 → frobSq (W' - W) ≤ δ ^ 2 → frobSq (V' * W' * Matrix.conjTranspose V' * Matrix.conjTranspose W' - V * W * Matrix.conjTranspose V * Matrix.conjTranspose W) ≤ (8 * η * δ + 2 * δ ^ 2) ^ 2)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Solovay–Kitaev SU(2) group-commutator contraction and perturbation stability theorem: the core Lie-group engine behind polylogarithmic-overhead O(log^c(1/ε)) Clifford+T gate compilation, decomposing any near-identity U ∈ SU(2) as an exact commutator V W V† W† of O(√ε)-close factors and bounding commutator perturbation error quadratically in (η, δ).",
+      "sketch": "Part 1 (commutator decomposition): write U ∈ SU(2) in Bloch form cos α · I - i sin α · (n_U · σ) with frobSq(U - 1) = 4(1 - cos α) ≤ ε^2. Set s = ((1 - cos α)/2)^{1/4} ∈ [0, 1], c = √(1 - s^2), V₀ = c I - i s X, W₀ = c I - i s Y. Direct quaternion algebra gives Tr(V₀ W₀ V₀† W₀†)/2 = 1 - 2 s^4 = cos α, so K = V₀ W₀ V₀† W₀† has the same rotation angle as U. Conjugate K to U via S = -i(m · σ) ∈ SU(2) where m bisects the Bloch axes of K and U (or orthogonal u if antipodal), giving V = S V₀ S†, W = S W₀ S† with frobSq(V - 1) = frobSq(W - 1) = 4 s^2 / (1 + √(1 - s^2)) ≤ 4 s^2 ≤ √2 ε ≤ 2 ε. Part 2 (stability): with v = V - 1, w = W - 1, A = V' - V, B = W' - W, expand V' W' V'† W'† - V W V† W† = ([A, w] + [v, B] + [A, B]) V'† W'† + [v, w](A† W'† + V† B†); unitary invariance, submultiplicativity, and triangle inequality of Frobenius norm yield ‖·‖_F ≤ 4 η δ + 2 δ^2 + 4 η^2 δ ≤ 8 η δ + 2 δ^2 for η ≤ 1.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-17",
+      "program": "sep",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "let C : PEqualBQP.OCircuit 1 := [some (PEqualBQP.Gate.H 0), none, some (PEqualBQP.Gate.H 0)]; PEqualBQP.OCircuit.queries C = 1 ∧ ∀ f : PEqualBQP.Bits 1 → Bool, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 1) (fun _ => 0)) = (if f (fun _ => 0) = f (fun _ => 1) then 1 else 0) ∧ Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 1) (fun _ => 1)) = (if f (fun _ => 0) = f (fun _ => 1) then 0 else 1)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Deutsch's 1985 algorithm on 1 bit: the explicit three-step circuit [H, oracle, H] uses a single phase-oracle query and outputs |0⟩ with probability 1 for constant f and |1⟩ with probability 1 for balanced f, whereas any deterministic classical algorithm requires 2 queries.",
+      "sketch": "Count none entries to get queries C = 1. Expand OCircuit.mat f C = H * phaseOracle f * H on ket0 1 over the two basis strings (fun _ => 0) and (fun _ => 1): the resulting amplitudes are ((±1) + (±1)) / 2 on |0⟩ and ((±1) - (±1)) / 2 on |1⟩; finish by case splitting on the four Boolean pairs (f 0, f 1).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-18",
+      "program": "sep",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, let Hn : PEqualBQP.Op n := PEqualBQP.Circuit.mat ((List.finRange n).map PEqualBQP.Gate.H); Hn * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x ≠ 0)) * Hn = Matrix.of (fun x y : PEqualBQP.Bits n => (2 : ℂ) / ((2 ^ n : ℕ) : ℂ) - if x = y then 1 else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact general-n Grover diffusion operator identity: conjugating the reflection 2|0…0⟩⟨0…0| - I = phaseOracle (x ≠ 0) by the n-qubit Hadamard layer H^{⊗n} yields the exact inversion-about-the-mean matrix 2|+^n⟩⟨+^n| - I with entry 2/2^n - δ_{x,y}.",
+      "sketch": "Show by induction on qubits that Hn = Circuit.mat ((List.finRange n).map Gate.H) is involutive (Hn * Hn = 1) and has column 0 and row 0 equal to (1 / √(2^n)). Write phaseOracle (fun x => decide (x ≠ 0)) = 2 • Matrix.of (fun x y => if x = 0 ∧ y = 0 then 1 else 0) - 1, then multiply on both sides by Hn.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-19",
+      "depends_on": [
+        "L-sep-18"
+      ],
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n k : ℕ) (w : PEqualBQP.Bits n), 1 ≤ n → let Hn : PEqualBQP.Op n := PEqualBQP.Circuit.mat ((List.finRange n).map PEqualBQP.Gate.H); let D : PEqualBQP.Op n := Hn * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x ≠ 0)) * Hn; let G : PEqualBQP.Op n := D * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x = w)); let uniform : PEqualBQP.Amp n := Matrix.mulVec Hn (PEqualBQP.ket0 n); Matrix.mulVec (G ^ k) uniform w = (Real.sin ((2 * (k : ℝ) + 1) * Real.arcsin (1 / Real.sqrt ((2 ^ n : ℕ) : ℝ))) : ℂ)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Exact k-iteration Grover amplitude formula for arbitrary qubit width n ≥ 1 and unique marked item w: applying the Grover iterate G_w = D · O_w k times to |+^n⟩ rotates the marked amplitude to exactly sin((2k + 1) · arcsin(1 / √(2^n))).",
+      "sketch": "Rewrite D using L-sep-18 and set θ = arcsin(1 / √(2^n)). Prove by induction on k that (G ^ k) *ᵥ uniform equals sin((2k+1)θ) on w and cos((2k+1)θ) / √(2^n - 1) on every x ≠ w, using the 2D reflection-composition trig identities sin((2k+3)θ) = (1 - 2/2^n) sin((2k+1)θ) + (2√(2^n - 1)/2^n) cos((2k+1)θ).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-20",
+      "depends_on": [
+        "L-sep-19"
+      ],
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ), 2 ≤ n → ∃ k : ℕ, k ≤ Nat.floor ((Real.pi / 4) * Real.sqrt ((2 ^ n : ℕ) : ℝ)) ∧ ∀ w : PEqualBQP.Bits n, let Hn : PEqualBQP.Op n := PEqualBQP.Circuit.mat ((List.finRange n).map PEqualBQP.Gate.H); let D : PEqualBQP.Op n := Hn * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x ≠ 0)) * Hn; let G : PEqualBQP.Op n := D * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x = w)); 1 - 1 / ((2 ^ n : ℕ) : ℝ) ≤ Complex.normSq (Matrix.mulVec (G ^ k) (Matrix.mulVec Hn (PEqualBQP.ket0 n)) w)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "General-n Grover O(2^{n/2})-query success guarantee: for every n ≥ 2, a single w-independent iteration count k ≤ ⌊(π/4) √(2^n)⌋ finds any unique marked item w with probability at least 1 - 1/2^n (hence ≥ 3/4), matching the BBBV Ω(2^{n/2}) lower bound (L-sep-12) and achieving a quadratic speedup over classical search (L-sep-28).",
+      "sketch": "Set θ = arcsin(1 / √(2^n)) ∈ (0, π/6] and choose k = Nat.floor (Real.pi / (4 * θ)). Since sin θ = 1 / √(2^n) < θ, we have π / (4θ) < (π/4) √(2^n), hence k ≤ ⌊(π/4) √(2^n)⌋. Moreover |(2k+1)θ - π/2| ≤ θ, so by L-sep-19 the success probability is sin²((2k+1)θ) = cos²((2k+1)θ - π/2) ≥ cos² θ = 1 - 1/2^n.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-21",
+      "depends_on": [
+        "L-sep-18"
+      ],
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n k : ℕ) (M : Finset (PEqualBQP.Bits n)), 1 ≤ n → 0 < M.card → M.card < 2 ^ n → let Hn : PEqualBQP.Op n := PEqualBQP.Circuit.mat ((List.finRange n).map PEqualBQP.Gate.H); let D : PEqualBQP.Op n := Hn * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x ≠ 0)) * Hn; let G : PEqualBQP.Op n := D * PEqualBQP.phaseOracle (fun x : PEqualBQP.Bits n => decide (x ∈ M)); let uniform : PEqualBQP.Amp n := Matrix.mulVec Hn (PEqualBQP.ket0 n); ∑ w ∈ M, Complex.normSq (Matrix.mulVec (G ^ k) uniform w) = (Real.sin ((2 * (k : ℝ) + 1) * Real.arcsin (Real.sqrt ((M.card : ℝ) / ((2 ^ n : ℕ) : ℝ))))) ^ 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Multi-target Grover amplitude amplification formula: for any nonempty proper target set M ⊆ {0,1}^n, k iterations of G_M = D · O_M concentrate exact total measurement probability sin²((2k + 1) · arcsin(√(|M| / 2^n))) on M, underpinning quantum amplitude amplification and counting.",
+      "sketch": "Rewrite D via L-sep-18 and let θ = arcsin(√(|M| / 2^n)). Induct on k to show (G ^ k) *ᵥ uniform takes the constant value sin((2k+1)θ) / √|M| on every w ∈ M and cos((2k+1)θ) / √(2^n - |M|) on every x ∉ M. Summing normSq over M multiplies sin²((2k+1)θ) / |M| by |M|.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-22",
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (s y : PEqualBQP.Bits n) (f : PEqualBQP.Bits n → PEqualBQP.Bits n), 1 ≤ n → s ≠ 0 → (∀ x₁ x₂ : PEqualBQP.Bits n, f x₁ = f x₂ ↔ x₁ = x₂ ∨ x₁ = fun q => x₂ q + s q) → let Hn : PEqualBQP.Op n := PEqualBQP.Circuit.mat ((List.finRange n).map PEqualBQP.Gate.H); ∑ z : PEqualBQP.Bits n, Complex.normSq (Matrix.mulVec Hn (fun x : PEqualBQP.Bits n => if f x = z then 1 / (Real.sqrt ((2 ^ n : ℕ) : ℝ) : ℂ) else 0) y) = if PEqualBQP.dot s y = false then (1 : ℝ) / ((2 ^ (n - 1) : ℕ) : ℝ) else 0",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Simon's quantum Fourier sampling theorem (Simon 1/3): querying a 2-to-1 function f with hidden XOR period s ≠ 0 on |+^n⟩|0^n⟩ and applying H^{⊗n} to the first register produces a marginal distribution on y ∈ {0,1}^n that is uniform over the orthogonal hyperplane s^⊥ = {y : s · y = 0} (probability 1/2^{n-1} each) and 0 outside it.",
+      "sketch": "Using Hn_{y,x} = (-1)^{dot y x} / √(2^n), each nonempty fiber f⁻¹(z) = {x₀, x₀ + s} contributes amplitude (1/2^n)(-1)^{dot y x₀}(1 + (-1)^{dot s y}). If dot s y = true every fiber cancels to 0; if dot s y = false each of the 2^{n-1} distinct image values z in Finset.image f univ has normSq = (2 / 2^n)² = 4 / 2^{2n}, summing to 2^{n-1} · 4 / 2^{2n} = 1 / 2^{n-1}.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-23",
+      "depends_on": [
+        "L-sep-22"
+      ],
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n m : ℕ) (s : PEqualBQP.Bits n), 2 ≤ n → s ≠ 0 → n - 1 ≤ m → (1 : ℝ) - 1 / ((2 ^ (m - (n - 1)) : ℕ) : ℝ) ≤ ((Finset.univ.filter (fun Y : Fin m → {y : PEqualBQP.Bits n // PEqualBQP.dot s y = false} => ∀ t : PEqualBQP.Bits n, (∀ j : Fin m, PEqualBQP.dot t (Y j).1 = false) → t = 0 ∨ t = s)).card : ℝ) / (((2 ^ (n - 1) : ℕ) : ℝ) ^ m)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Simon's linear-algebraic full-rank recovery bound (Simon 2/3): given m ≥ n - 1 independent uniform samples from s^⊥ (as generated by L-sep-22), the probability that s is the unique nonzero solution to the linear system Y · t = 0 over 𝔽_2 is at least 1 - 2^{-(m-(n-1))}, giving O(n)-query bounded-error quantum recovery.",
+      "sketch": "Show |s^⊥| = 2^{n-1} and observe that every t ∉ {0, s} defines the same nonzero linear functional on s^⊥ as t + s, yielding (2^n - 2) / 2 = 2^{n-1} - 1 distinct bad hyperplanes in s^⊥, each of size 2^{n-2}. A union bound over these 2^{n-1} - 1 functionals bounds the bad-tuple count by (2^{n-1} - 1) · (2^{n-2})^m < 2^{n-1} · (2^{n-1})^m / 2^m, giving failure fraction < 2^{-(m-(n-1))}.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-24",
+      "depends_on": [
+        "L-sep-22"
+      ],
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n q : ℕ) (Q : List (PEqualBQP.Bits n) → PEqualBQP.Bits n) (out : List (PEqualBQP.Bits n) → PEqualBQP.Bits n), 1 ≤ n → let simonPairs := Finset.univ.filter (fun sf : PEqualBQP.Bits n × (PEqualBQP.Bits n → PEqualBQP.Bits n) => sf.1 ≠ 0 ∧ ∀ x y : PEqualBQP.Bits n, sf.2 x = sf.2 y ↔ x = y ∨ x = fun i => y i + sf.1 i); let wins := simonPairs.filter (fun sf => out (Nat.rec ([] : List (PEqualBQP.Bits n)) (fun _ hist => hist ++ [sf.2 (Q hist)]) q) = sf.1); (wins.card : ℝ) / (simonPairs.card : ℝ) ≤ ((q * (q - 1) / 2 + 1 : ℕ) : ℝ) / ((2 ^ n - 1 : ℕ) : ℝ)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Simon's classical Ω(2^{n/2}) adaptive query lower bound (Simon 3/3): over the uniform distribution on all nonzero periods s and 2-to-1 Simon functions f with period s, every deterministic adaptive q-query algorithm guesses s with probability at most (q(q-1)/2 + 1)/(2^n - 1). By Yao's minimax principle, any bounded-error randomized classical algorithm requires Ω(2^{n/2}) queries, establishing an exponential black-box separation against L-sep-22/23's O(n) quantum queries.",
+      "sketch": "If q > 2^{n-1} then q(q-1)/2 + 1 ≥ 2^n - 1 and the RHS is ≥ 1. For q ≤ 2^{n-1}, every s ≠ 0 has M = (2^n)! / (2^{n-1})! valid Simon functions. For each injective-consistent transcript t with k(t) ≤ q distinct queries and pairwise-XOR collision set S(t) (|S(t)| ≤ q(q-1)/2), every s ∉ S(t) has exactly N_t = (2^n - k(t))! / (2^{n-1})! functions producing t, with ∑_t N_t = M by counting Perm (Bits n). Hence at most (q(q-1)/2) M pairs collide and at most 1 · M non-colliding pairs match out(t) = s.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-25",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (t e : ℕ) (φ : ℝ) (S : Finset (Fin (2 ^ t))), 1 ≤ t → 2 ≤ e → 0 ≤ φ → φ < 1 → (∀ y ∈ S, ∀ m : ℤ, (e : ℝ) / ((2 ^ t : ℕ) : ℝ) ≤ |φ - (y.val : ℝ) / ((2 ^ t : ℕ) : ℝ) - (m : ℝ)|) → ∑ y ∈ S, Complex.normSq ((1 / ((2 ^ t : ℕ) : ℂ)) * ∑ x : Fin (2 ^ t), Complex.exp (2 * (Real.pi : ℂ) * Complex.I * ((x.val : ℂ) * ((φ : ℂ) - (y.val : ℂ) / ((2 ^ t : ℕ) : ℂ))))) ≤ 1 / (2 * ((e : ℝ) - 1))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Quantum Phase Estimation (QPE) tail probability bound (Nielsen & Chuang Eq. 5.34): for any t-qubit precision register Q = 2^t, eigenphase φ ∈ [0, 1), and integer error tolerance e ≥ 2, the total probability of measuring an outcome y at circular distance at least e/Q from φ is at most 1/(2(e - 1)), certifying O(log(1/ε)) extra ancilla qubits for success probability 1 - ε.",
+      "sketch": "For each y ∈ S let d_y ∈ [e, Q/2] be Q times the circular distance from φ to y/Q. Evaluate the geometric sum to bound |(1/Q) ∑_{x < Q} exp(2πi x (φ - y/Q))| = |sin(π d_y)| / (Q |sin(π d_y / Q)|) ≤ 1 / (2 d_y) using |sin θ| ≥ (2/π) θ on [0, π/2]. Partition S into positive and negative circular displacements (spacing 1, each ≥ e + j), then bound both tails by (1/4) ∑_{j ≥ 0} 1/(e + j)² ≤ (1/4) ∑_{j ≥ 0} (1/(e + j - 1) - 1/(e + j)) ≤ 1/(4(e - 1)).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-26",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ r : ℕ, 1 ≤ r → (r : ℝ) ≤ (Nat.totient r : ℝ) * ((Nat.log 2 r : ℝ) + 1)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Elementary Euler-totient lower bound for Shor's algorithm: for every positive integer r ≥ 1, φ(r)/r ≥ 1/(⌊log₂ r⌋ + 1), guaranteeing that a random harmonic s/r has gcd(s, r) = 1 with at least inverse-logarithmic probability without appealing to Mertens' theorem.",
+      "sketch": "List the k distinct prime factors of r in increasing order p₁ < p₂ < … < p_k. By induction p_i ≥ i + 1, so r / φ(r) = ∏_{i=1}^k p_i / (p_i - 1) ≤ ∏_{i=1}^k (i + 1) / i = k + 1. Since 2^k ≤ ∏ p_i ≤ r, we have k ≤ Nat.log 2 r, yielding r ≤ φ(r) · (Nat.log 2 r + 1).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-27",
+      "depends_on": [
+        "L-sep-26"
+      ],
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (N a t : ℕ), 3 ≤ N → Nat.Coprime a N → N ^ 2 < 2 ^ t → let r : ℕ := orderOf (a : ZMod N); ∃ S : Finset (Fin (2 ^ t)), (∀ y ∈ S, (∃ s : ℕ, Nat.gcd s r = 1 ∧ |(y.val : ℝ) / ((2 ^ t : ℕ) : ℝ) - (s : ℝ) / (r : ℝ)| < 1 / (2 * (N : ℝ) ^ 2) ∧ ∃ (full : List ℕ) (k : ℕ), 1 ≤ k ∧ k ≤ full.length ∧ (∀ c ∈ full.tail, 1 ≤ c) ∧ List.foldr (fun (c : ℕ) (pq : ℕ × ℕ) => (c * pq.1 + pq.2, pq.1)) (1, 0) full = (y.val / Nat.gcd y.val (2 ^ t), 2 ^ t / Nat.gcd y.val (2 ^ t)) ∧ List.foldr (fun (c : ℕ) (pq : ℕ × ℕ) => (c * pq.1 + pq.2, pq.1)) (1, 0) (List.take k full) = (s, r)) ∧ (∀ p q : ℕ, 1 ≤ q → q ≤ N → Nat.gcd p q = 1 → |(y.val : ℝ) / ((2 ^ t : ℕ) : ℝ) - (p : ℝ) / (q : ℝ)| < 1 / (2 * (N : ℝ) ^ 2) → q = r)) ∧ 4 / (Real.pi ^ 2 * ((Nat.log 2 N : ℝ) + 1)) ≤ ∑ y ∈ S, ∑ z : Fin N, Complex.normSq ((1 / ((2 ^ t : ℕ) : ℂ)) * ∑ x : Fin (2 ^ t), if a ^ x.val % N = z.val then Complex.exp (2 * (Real.pi : ℂ) * Complex.I * ((x.val * y.val : ℕ) : ℂ) / ((2 ^ t : ℕ) : ℂ)) else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Shor's complete single-trial quantum order-finding recovery theorem: for every modulus N ≥ 3, unit a coprime to N of multiplicative order r, and precision Q = 2^t > N², the QFT measurement after modular exponentiation lands with total probability at least 4 / (π² (⌊log₂ N⌋ + 1)) on outcomes y whose unique reduced rational within 1/(2N²) of y/Q (and hence a continued-fraction convergent of y/Q) has denominator exactly r.",
+      "sketch": "Take S to be the φ(r) distinct nearest integers y_s = round(s·Q/r) for 0 ≤ s < r with gcd(s, r) = 1. Since Q = 2^t > N² > r², writing r = 2^a b (b odd) shows 2^a | (r y_s - s Q), hence |r y_s - s Q| ≤ (r - 1)/2 when r ∤ Q (and 0 if r | Q); for every coset x₀ < r with size M_{x₀} ≤ (Q + r - 1)/r this gives 2 M_{x₀} |r y_s - s Q| ≤ Q. Apply the Fourier peak bound (L-sep-14) per coset and Cauchy-Schwarz on ∑ M_{x₀} = Q to get P(y_s) ≥ 4/(π² r), sum over φ(r) coprime s using L-sep-26 and r < N, and certify CF recovery + uniqueness via Legendre's theorem (L-sep-16).",
+      "dead": []
+    },
+    {
+      "id": "L-sep-28",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n q m : ℕ) (p : Fin m → ℝ) (Q : Fin m → List Bool → PEqualBQP.Bits n) (out : Fin m → List Bool → Bool), 1 ≤ n → (∀ i : Fin m, 0 ≤ p i) → (∑ i : Fin m, p i = 1) → let run (i : Fin m) (f : PEqualBQP.Bits n → Bool) : Bool := out i (Nat.rec ([] : List Bool) (fun _ hist => hist ++ [f (Q i hist)]) q); (∑ i : Fin m, if run i (fun _ => false) = true then p i else 0) ≤ (1 : ℝ) / 3 → (∀ x : PEqualBQP.Bits n, (∑ i : Fin m, if run i (fun y => decide (y = x)) = false then p i else 0) ≤ (1 : ℝ) / 3) → 2 ^ n ≤ 2 * q",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Classical randomized Ω(2^n) adaptive query lower bound for unstructured search (OR_{2^n}): any randomized q-query adaptive decision tree distinguishing the all-zero oracle from every single-marked oracle δ_x with error ≤ 1/3 must make at least 2^{n-1} queries (2^n ≤ 2q), tightly contrasting with Grover's O(2^{n/2}) upper bound (L-sep-20) and BBBV's Ω(2^{n/2}) quantum lower bound (L-sep-12).",
+      "sketch": "If q ≥ 2^n then 2^n ≤ 2q immediately. Otherwise 0 ≤ α := 1 - q / 2^n. For each deterministic tree (Q i, out i), its run on f₀ = const false queries at most q distinct inputs, so run i δ_x = run i f₀ for at least 2^n - q inputs x. Hence α · [run i f₀ = true] + (1/2^n) ∑_x [run i δ_x = false] ≥ α in both cases of run i f₀. Averaging over p i ≥ 0 (∑ p i = 1) and applying the ≤ 1/3 error bounds gives α ≤ α/3 + 1/3, i.e., 1 - q/2^n ≤ 1/2, so 2^n ≤ 2q.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-16",
+      "program": "bar",
+      "level": "warmup",
+      "kind": "refute",
+      "statement": "¬ ((PEqualBQP.Gate.CNOT (0 : Fin 2) (1 : Fin 2)).mat * (PEqualBQP.Gate.H (0 : Fin 2)).mat = (PEqualBQP.Gate.H (0 : Fin 2)).mat * (PEqualBQP.Gate.CNOT (0 : Fin 2) (1 : Fin 2)).mat)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Refute the claim that CNOT(0, 1) and H(0) commute on two qubits under exact matrix equality: order matters whenever a Hadamard feeds into a CNOT control, creating entanglement instead of a product superposition.",
+      "sketch": "Evaluate both matrix products at row (fun _ => 1) (|11⟩) and column 0 (|00⟩): CNOT(0,1) · H(0) maps |00⟩ to (|00⟩ + |11⟩)/√2 so the (|11⟩, |00⟩) entry is 1/√2 ≠ 0, whereas H(0) · CNOT(0,1) maps |00⟩ to (|00⟩ + |10⟩)/√2 so its (|11⟩, |00⟩) entry is 0.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-17",
+      "program": "bar",
+      "level": "warmup",
+      "kind": "refute",
+      "statement": "¬ (∀ C : PEqualBQP.Circuit 2, PEqualBQP.Circuit.IsClifford C → ∃ u v : PEqualBQP.Amp 1, ∀ x : PEqualBQP.Bits 2, PEqualBQP.Circuit.out C x = u (fun _ => x (0 : Fin 2)) * v (fun _ => x (1 : Fin 2)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Refute the claim that every two-qubit Clifford circuit outputs a product (unentangled) state: the Clifford group already generates maximal Bell entanglement even though it remains classically simulable.",
+      "sketch": "Instantiate C = [PEqualBQP.Gate.H 0, PEqualBQP.Gate.CNOT 0 1], which is Clifford and outputs the Bell state (|00⟩ + |11⟩)/√2. If out C x = u(x 0) * v(x 1), then (1/√2)*(1/√2) = out C 00 * out C 11 = (u 0 * v 0) * (u 1 * v 1) = (u 0 * v 1) * (u 1 * v 0) = out C 01 * out C 10 = 0, contradicting 1/2 ≠ 0.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-18",
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.OCircuit 2) (S : Finset (PEqualBQP.Bits 2)), PEqualBQP.OCircuit.queries C ≤ 1 ∧ ∀ f : PEqualBQP.Bits 2 → Bool, (∑ x ∈ S, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 2) x)) = if (∀ x y : PEqualBQP.Bits 2, f x = f y) then 1 else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Promise-necessity barrier for Deutsch–Jozsa: while Deutsch–Jozsa decides constant vs. balanced functions in 1 exact query (L-sep-6), dropping the balanced promise makes 1-query exact constancy testing impossible already at n = 2 (the sharp threshold above Deutsch's n = 1).",
+      "sketch": "By the BBCMW polynomial-degree lemma (as in L-bar-14), for queries C ≤ 1 the acceptance probability P_S(f) = ∑_{x ∈ S} normSq((OCircuit.mat f C *ᵥ ket0 2) x) is a linear combination of Walsh characters ∏_{y ∈ A} (-1)^{f y} with |A| ≤ 2 * queries C ≤ 2 < 4. By Walsh orthogonality over all 16 functions f : Bits 2 → Bool, ∑_f (-1)^{|f|} P_S(f) = 0, whereas for isConstant the only nonzero terms are the all-false (|f|=0) and all-true (|f|=4) oracles, giving (-1)^0 + (-1)^4 = 2 ≠ 0.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-19",
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 2) (c : ℂ), PEqualBQP.Circuit.IsClifford C ∧ PEqualBQP.Circuit.mat C = c • PEqualBQP.controlled (0 : Fin 2) (1 : Fin 2) PEqualBQP.matH)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Refute Clifford synthesis of the two-qubit controlled-Hadamard gate CH = controlled 0 1 matH even up to an arbitrary complex scalar/global phase: controlling even a single-qubit Clifford gate exits the two-qubit Clifford group.",
+      "sketch": "Show by induction on C that every two-qubit Clifford matrix U conjugates Z_1 to a scaled Pauli c' • P (whose nonzero entries lie on a single XOR shift x ⊕ y = a). Since U = c • CH and CH are unitary, |c|^2 = 1 and U Z_1 U† = CH Z_1 CH† = diag(Z, X), which maps |00⟩ ↦ |00⟩ (shift 00) and |10⟩ ↦ |11⟩ (shift 01), ruling out any scaled Pauli.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-20",
+      "depends_on": [
+        "L-bar-19"
+      ],
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 2) (c : ℂ), PEqualBQP.Circuit.tCount C ≤ 1 ∧ PEqualBQP.Circuit.mat C = c • PEqualBQP.controlled (0 : Fin 2) (1 : Fin 2) PEqualBQP.matS)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Lower-bound barrier on magic-gate count for controlled-S: strengthens L-bar-7 (tCount = 0) by refuting ancilla-free synthesis of CS = diag(1, 1, 1, i) with at most 1 T/T† gate even up to arbitrary global scalar (contrasting with the 3-T upper bound in L-deq-15).",
+      "sketch": "Since C.mat and CS are unitary, |c|^2 = 1 so C.mat and CS have identical conjugation actions on all 16 projective two-qubit Paulis. Reusing the two-qubit Clifford Pauli-bijection from L-bar-19: if tCount C = 0 then all 16 Paulis map to scaled Paulis; if tCount C = 1 then C = C₁ ++ [g] ++ C₂ with C₁, C₂ Clifford and g ∈ {T q, Tdg q}, and g commutes with all 8 Paulis whose wire-q factor lies in {I, Z}, so C.mat conjugates at least 8 projective Paulis to scaled Paulis. By direct check, CS conjugates only 4 Paulis ({I, Z}⊗{I, Z}) to scaled Paulis (every Pauli with X or Y picks up relative phase ±i ∉ {±1}), contradicting 8 ≤ 4.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-21",
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 1) (c : ℂ), PEqualBQP.Circuit.mat C = c • Matrix.diagonal (fun x : PEqualBQP.Bits 1 => if x (0 : Fin 1) = 0 then (1 : ℂ) else Complex.exp (Complex.I * ((Real.pi : ℂ) / 8))))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Algebraic cyclotomic barrier (exact √T = R_z(π/8) impossible in Clifford+T): although Clifford+T densely approximates every phase rotation R_z(α) (L-deq-25), exact ancilla-free synthesis of diag(1, e^{iπ/8}) is impossible even up to an arbitrary global scalar.",
+      "sketch": "By the dyadic-cyclotomic integrality theorem (L-fnd-24), every entry of C.mat lies in the field ℚ(√2, i) = {p + q√2 + i(r + s√2) | p,q,r,s ∈ ℚ}. By unitarity of C.mat, c = C.mat 0 0 ≠ 0, so the ratio C.mat 1 1 / C.mat 0 0 = e^{iπ/8} ∈ ℚ(√2, i). Taking real parts gives 2 cos(π/8) = a + b√2 with a,b ∈ ℚ. Squaring via 2 cos^2(π/8) - 1 = cos(π/4) = √2/2 yields (a^2 + 2b^2) + 2ab√2 = 2 + √2; by irrationality of √2, a^2 + 2b^2 = 2 and 2ab = 1, hence (2a^2 - 2)^2 = 2, contradicting √2 ∉ ℚ.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-22",
+      "depends_on": [
+        "L-bar-21"
+      ],
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 4) (c : ℂ), PEqualBQP.Circuit.mat C = c • Matrix.of (fun x y : PEqualBQP.Bits 4 => (1 / 4 : ℂ) * Complex.exp (2 * (Real.pi : ℂ) * Complex.I * (((∑ q : Fin 4, (x q : ℕ) * 2 ^ q.val) * (∑ q : Fin 4, (y q : ℕ) * 2 ^ q.val) : ℕ) : ℂ) / 16)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Exact QFT₄ synthesis barrier: unlike QFT₂ (exact in 3 T gates, L-deq-19), the 4-qubit Quantum Fourier Transform (L-sep-13 at n = 4) cannot be synthesized exactly by any ancilla-free Clifford+T circuit even up to global phase, proving why Solovay–Kitaev approximation is structurally unavoidable for Shor's QFT at n ≥ 4.",
+      "sketch": "By unitarity of C.mat, c ≠ 0. Evaluate C.mat at (b₀, b₀) where b₀ = 0 (value 0) to get c / 4 ≠ 0, and at (b₁, b₁) where b₁ q = if q = 0 then 1 else 0 (value 1) to get (c / 4) * e^{2πi/16} = (c / 4) * e^{iπ/8}. By L-fnd-24 both entries lie in the field ℚ(√2, i), so their ratio e^{iπ/8} ∈ ℚ(√2, i), contradicting the irrationality barrier e^{iπ/8} ∉ ℚ(√2, i) from L-bar-21.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-23",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ (C : PEqualBQP.Circuit 1) (c : ℂ), PEqualBQP.Circuit.mat C = c • Matrix.diagonal (fun x : PEqualBQP.Bits 1 => if x (0 : Fin 1) = 0 then (1 : ℂ) else Complex.exp (Complex.I * (2 * (Real.pi : ℂ) / 3))))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Odd-prime cyclotomic barrier (exact R_z(2π/3) impossible in Clifford+T): complements the 2-power tower barrier (L-bar-21) by showing no ancilla-free Clifford+T circuit realizes the primitive cube-root phase gate diag(1, e^{2πi/3}) even up to arbitrary global scalar.",
+      "sketch": "By L-fnd-24 and unitarity (c = C.mat 0 0 ≠ 0), the ratio C.mat 1 1 / C.mat 0 0 = e^{2πi/3} = -1/2 + i(√3/2) lies in ℚ(√2, i). Taking imaginary parts gives √3/2 ∈ ℚ(√2), so √3 = a + b√2 for some a,b ∈ ℚ. Squaring yields 3 = (a^2 + 2b^2) + 2ab√2; since √2 ∉ ℚ, 2ab = 0 and a^2 + 2b^2 = 3. If b = 0 then a^2 = 3 (contradicting √3 ∉ ℚ); if a = 0 then (2b)^2 = 6 (contradicting √6 ∉ ℚ).",
+      "dead": []
+    },
+    {
+      "id": "L-bar-24",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ C : PEqualBQP.OCircuit 6, PEqualBQP.OCircuit.queries C ≤ 2 ∧ ∀ m : PEqualBQP.Bits 6, (2 : ℝ) / 3 ≤ Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat (fun y => decide (y = m)) C) (PEqualBQP.ket0 6) m))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Two-query 64-item quantum search barrier: extends the 1-query 16-item barrier (L-bar-9) to two queries on Bits 6 (where optimal 2-query Grover achieves only sin^2(5 arcsin(1/8)) ≈ 0.344 < 2/3), certifying that quadratic search lower bounds bite beyond single-query algorithms.",
+      "sketch": "Apply the BBBV quantum search lower bound (L-sep-12, derived from the hybrid norm-squared bound L-sep-11) at n = 6 with queries C ≤ 2: 2^6 = 64 ≤ 12 * (queries C)^2 + 3 ≤ 12 * 2^2 + 3 = 51, contradiction (directly from L-sep-11, 64 * (√(2/3) - 1/8)^2 ≈ 30.6 > 16 = 4 * 2^2).",
+      "dead": []
+    },
+    {
+      "id": "L-bar-25",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∃ (n : ℕ) (C : PEqualBQP.OCircuit n) (S : Finset (PEqualBQP.Bits n)), 1 ≤ n ∧ 2 * PEqualBQP.OCircuit.queries C < 2 ^ n ∧ ∀ f : PEqualBQP.Bits n → Bool, (∑ x ∈ S, Complex.normSq (Matrix.mulVec (PEqualBQP.OCircuit.mat f C) (PEqualBQP.ket0 n) x)) = if (Finset.univ.filter (fun x : PEqualBQP.Bits n => f x = true)).card = 1 then 1 else 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "BBCMW exact Grover-promise-testing barrier (EXACTLY-ONE): although Grover search finds a marked item in O(2^{n/2}) queries under the unique-item promise (and 1 exact query at n = 2, L-sep-2), deciding with zero error whether an arbitrary oracle satisfies |{x | f x = true}| = 1 requires at least 2^{n-1} queries.",
+      "sketch": "By the BBCMW Walsh-degree bound (as in L-bar-14), P_S(f) is a linear combination of Walsh characters of degree ≤ 2 * queries C < 2^n, so Walsh orthogonality forces ∑_f (-1)^{|f|} P_S(f) = 0. Yet for EXACTLY-ONE(f) = 1_{|f|=1}, exactly 2^n functions have Hamming weight 1 and each carries parity sign (-1)^1 = -1, giving ∑_f (-1)^{|f|} P_S(f) = -(2^n : ℝ) ≠ 0, contradiction.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-26",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (let R : PEqualBQP.Op 1 := Matrix.diagonal (fun x : PEqualBQP.Bits 1 => if x (0 : Fin 1) = 0 then (1 : ℂ) else Complex.exp (Complex.I * ((Real.pi : ℂ) / 8))); ∃ (C : PEqualBQP.Circuit 1) (c : ℂ), PEqualBQP.Circuit.IsClifford C ∧ R * (PEqualBQP.Gate.X (0 : Fin 1)).mat * Matrix.conjTranspose R = c • PEqualBQP.Circuit.mat C)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "Strict Clifford hierarchy separation (C₃ ⊊ C₄): while T lies in the third level C₃ (L-fnd-27 shows T† X T = ω* • X S is Clifford), its square root √T = diag(1, e^{iπ/8}) conjugates Pauli X outside the Clifford group even up to arbitrary global scalar, proving √T ∈ C₄ \\ C₃.",
+      "sketch": "Direct 2×2 matrix calculation gives R * X * R† = [[0, e^{-iπ/8}], [e^{iπ/8}, 0]] = e^{-iπ/8} • ((Gate.T 0).mat * (Gate.X 0).mat), where e^{iπ/4} = omega. If R * X * R† = c • C.mat for a Clifford circuit C, then c ≠ 0 (since e^{-iπ/8} ≠ 0) and multiplying on the right by (Gate.X 0).mat yields ([Gate.X 0] ++ C).mat = (e^{-iπ/8} / c) • (Gate.T 0).mat with [Gate.X 0] ++ C Clifford, contradicting L-bar-4.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-27",
+      "program": "bar",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∃ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.Nand n, PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, PEqualBQP.UniformLanguages.Fresh (F n)) ∧ ∀ x, x ∈ L ↔ PEqualBQP.UniformLanguages.answer F x = 1) ∧ L ∉ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Non-uniformity barrier (NonUniformNand ⊄ BQP, i.e., P/poly ⊄ BQP): whereas UniformNand ⊆ BQP holds unconditionally (UniformLanguages.uniformNand_subset_BQP), dropping TM0 uniformity breaks the inclusion into BQP, proving that circuit uniformity is structurally essential in the P vs BQP endgame.",
+      "sketch": "For every S : Set ℕ, the unary-length language L_S := {x : Word | x.length ∈ S} is decided by a fresh O(n)-size Nand family F_S with 2 ancillas w0 = n, w1 = n+1: use 0 gates outputting clean w0 (value 0) when n ∉ S, and 1 gate Nand(w0, w0, w1) outputting w1 (1 - 0*0 = 1) when n ∈ S (works for all n ≥ 0, PolySize with c = 3, k = 1, and trivially Fresh). Since S ↦ L_S is injective (witnessed by List.replicate n true), {L_S | S : Set ℕ} is uncountable (Cantor), whereas BQP is countable (as in L-bar-5, determined by the countable type of TM0 generators (s, M, c, k)). Hence some L_S lies outside BQP.",
+      "dead": []
+    },
+    {
+      "id": "L-end-24",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "((∅ : Set PEqualBQP.UniformLanguages.Word) ∈ PEqualBQP.UniformLanguages.P ∧ (∅ : Set PEqualBQP.UniformLanguages.Word) ∈ PEqualBQP.UniformLanguages.BQP) ∧ ((Set.univ : Set PEqualBQP.UniformLanguages.Word) ∈ PEqualBQP.UniformLanguages.P ∧ (Set.univ : Set PEqualBQP.UniformLanguages.Word) ∈ PEqualBQP.UniformLanguages.BQP) ∧ ∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, Set.Finite (L : Set PEqualBQP.UniformLanguages.Word) → L ∈ PEqualBQP.UniformLanguages.P ∧ L ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Base-case membership library for PEqualBQP.UniformLanguages: the empty language ∅, the universal language Set.univ, and every finite binary language lie unconditionally in both P and BQP (in fact UniformNand ⊆ BQP, without needing P ⊆ BQP).",
+      "sketch": "For ∅ and Set.univ, a TM0 machine erases the input tape and writes [false] or [true] in O(|x| + 1) steps, while UniformNand uses 1 zero ancilla (for ∅) or 2 ancillas with one NAND(0,0) gate (for Set.univ), lifting to BQP via uniformNand_subset_BQP. For any finite L with max word length M, hardcode a finite trie in a TM0 decider for P, and for UniformNand hardcode fresh constant-size NAND matchers for lengths n ≤ M and the trivial 0-gate false circuit for n > M.",
+      "dead": []
+    },
+    {
+      "id": "L-end-25",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ L₁ L₂ : PEqualBQP.UniformLanguages.DecisionLanguage, L₁ ∈ PEqualBQP.UniformLanguages.BQP → L₂ ∈ PEqualBQP.UniformLanguages.BQP → (L₁ \\ L₂) ∈ PEqualBQP.UniformLanguages.BQP ∧ ((L₁ \\ L₂) ⊔ (L₂ \\ L₁)) ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Boolean-ring closure of BQP: uniform bounded-error quantum polynomial time is closed under set difference (L₁ \\ L₂) and symmetric difference ((L₁ \\ L₂) ⊔ (L₂ \\ L₁)), extending the basic Boolean-algebra closure lemmas L-end-5, L-end-15, and L-end-16.",
+      "sketch": "Rewrite L₁ \\ L₂ = L₁ ⊓ L₂ᶜ and apply complement closure (L-end-5) together with intersection closure (L-end-15) to obtain L₁ \\ L₂ ∈ BQP and L₂ \\ L₁ ∈ BQP, then combine them via union closure (L-end-16) for the symmetric difference.",
+      "dead": []
+    },
+    {
+      "id": "L-end-26",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (L : PEqualBQP.UniformLanguages.DecisionLanguage) (a b : ℝ), 0 < b → b < a → a < 1 → (L ∈ PEqualBQP.UniformLanguages.BQP ↔ ∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ ∀ x, (x ∈ L → a ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ b))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Arbitrary constant-gap threshold invariance of BQP: for any constants 0 < b < a < 1, defining BQP with completeness threshold a and soundness threshold b yields the exact same complexity class as the canonical (2/3, 1/3) definition.",
+      "sketch": "Forward direction: pick k : ℕ with (1/2)^k ≤ min b (1 - a) and apply constant-precision amplification (L-end-17). Reverse direction: set μ = (a + b)/2 and δ = (a - b)/2 > 0, choose fixed constants m > max (2/δ) (3/δ²) and t = ⌈m μ⌉, run m independent copies of F n on CNOT-copied input blocks and disjoint ancillas, and evaluate the constant-size threshold function (Hamming weight ≥ t) via fresh QGate.rnand gates; Chebyshev's inequality Var(X) ≤ m/4 gives error < 1/3 on both sides.",
+      "dead": []
+    },
+    {
+      "id": "L-end-27",
+      "depends_on": [
+        "L-end-26"
+      ],
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ (F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n) (c k : ℕ), 0 < c ∧ PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ ∀ x, (x ∈ L → (1 : ℝ) / 2 + 1 / ((c * (x.length + 1) ^ k : ℕ) : ℝ) ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 2 - 1 / ((c * (x.length + 1) ^ k : ℕ) : ℝ))) → L ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Inverse-polynomial gap amplification for BQP: any language decided by a uniform polynomial-size QGate family with completeness ≥ 1/2 + 1/poly(|x|) and soundness ≤ 1/2 - 1/poly(|x|) lies in BQP, removing the need for a constant separation gap.",
+      "sketch": "Let g(n) = c (n + 1)^k ≥ 1 and m(n) = 2 g(n)² + 1. Construct a uniform poly-size QGate family running m(n) independent copies of F n on CNOT-copied input blocks and disjoint ancillas, followed by a uniform O(m(n)²) fresh QGate.rnand dynamic-programming majority network testing Hamming weight ≥ (m(n) + 1)/2. By Chebyshev's inequality Var(X) ≤ m/4, the error probability is at most g(n)² / (4 m(n)) < 1/8 < 1/3 on both sides (or apply L-end-26).",
+      "dead": []
+    },
+    {
+      "id": "L-end-28",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ (F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n) (c k : ℕ), PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ ∀ x, (x ∈ L → (1 : ℝ) ≤ ((c * (x.length + 1) ^ k : ℕ) : ℝ) * PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x = 0)) → L ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "One-sided inverse-polynomial error amplification (RQP ⊆ BQP): any language accepted with probability ≥ 1/poly(|x|) on YES instances and probability 0 on NO instances by a uniform polynomial-size QGate family lies in BQP. Directly bridges one-sided quantum algorithms such as Shor period-finding witnesses into BQP.",
+      "sketch": "If c = 0 then L = ∅ ∈ BQP. For c ≥ 1, let g(n) = c (n + 1)^k ≥ 1 and m(n) = 2 g(n). Run m(n) independent copies of F n on CNOT-copied input blocks and disjoint ancillas, and combine their m(n) output wires with a linear chain of m(n) - 1 fresh 3-gate QGate.rnand OR gadgets. For x ∉ L acceptance stays 0 ≤ 1/3; for x ∈ L acceptance is 1 - (1 - p)^{2 g(n)} ≥ 1 - (1 - 1/g(n))^{2 g(n)} ≥ 3/4 > 2/3.",
+      "dead": []
+    },
+    {
+      "id": "L-end-29",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (h : ℕ) (L : PEqualBQP.UniformLanguages.DecisionLanguage), (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, ∃ S : Finset (Fin (F n).gates.length), S.card ≤ h ∧ ∀ i : Fin (F n).gates.length, (∃ q : Fin (n + (F n).ancillas), (F n).gates.get i = PEqualBQP.UniformLanguages.QGate.H q) → i ∈ S) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Constant-Hadamard-count BQP collapses to P: generalizes Wave 8's 0-Hadamard classical-basis theorem (L-end-18) to any fixed constant h : ℕ of Hadamard gates alongside arbitrary polynomial counts of rnand, T, and CNOT gates.",
+      "sketch": "Maintain the scaled statevector (√2)^k ψ as a sparse list of at most 2^k ≤ 2^h pairs (basis string y, ℤ[ω] 4-tuple (a,b,c,d)) with integer magnitudes ≤ 2^h. Each rnand/CNOT permutes keys, each T rotates (a,b,c,d) ↦ (-d,a,b,c) on y q = 1, and each H doubles the list (≤ 2^h entries) without needing intermediate merging. Group equal final keys and evaluate exact normSq sums U + V√2 in ℤ[√2] to test probOne ≥ 1/2 in deterministic polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-30",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (t : ℕ) (L : PEqualBQP.UniformLanguages.DecisionLanguage), (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, (∀ g ∈ (F n).gates, (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.H q) ∨ (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.T q) ∨ (∃ c t' : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.CNOT c t')) ∧ ∃ S : Finset (Fin (F n).gates.length), S.card ≤ t ∧ ∀ i : Fin (F n).gates.length, (∃ q : Fin (n + (F n).ancillas), (F n).gates.get i = PEqualBQP.UniformLanguages.QGate.T q) → i ∈ S) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Constant-T-count Clifford+T BQP collapses to P: generalizes Wave 8–9 Gottesman–Knill theorems (L-end-19, L-end-21) to uniform polynomial-size {H, T, CNOT} families containing at most a fixed constant t : ℕ of non-Clifford T gates.",
+      "sketch": "Propagate the readout observable Z_output backwards in the Heisenberg picture as a linear combination of Pauli strings X^a Z^b with scaled ℤ[ω] coefficients (common denominator (√2)^k). Clifford gates H and CNOT map each Pauli string to a single Pauli string with ±1 sign; each T gate either scales I/Z by √2 = ω - ω³ or splits X/Y into two Pauli terms (T† X T = (X - Y)/√2, T† Y T = (X + Y)/√2). Thus at most 2^t terms with O(t)-bit coefficients arise; evaluating ⟨initial x | O | initial x⟩ sums only a = 0 terms in exact polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-31",
+      "depends_on": [
+        "L-end-29"
+      ],
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (c d : ℕ) (L : PEqualBQP.UniformLanguages.DecisionLanguage), (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, ∃ S : Finset (Fin (F n).gates.length), S.card ≤ c * Nat.log 2 (n + 1) + d ∧ ∀ i : Fin (F n).gates.length, (∃ q : Fin (n + (F n).ancillas), (F n).gates.get i = PEqualBQP.UniformLanguages.QGate.H q) → i ∈ S) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Logarithmic-Hadamard-count BQP collapses to P (O(log n) Hadamards): upgrades L-end-29 from constant h to c * Nat.log 2 (n + 1) + d Hadamard gates alongside arbitrary polynomial rnand, T, and CNOT gates, proving ω(log n) Hadamards are strictly necessary for any P ≠ BQP separation.",
+      "sketch": "Extend L-end-29's exact sparse ℤ[ω] branch simulator from fixed capacity 2^h to dynamic polynomial capacity 2^{c Nat.log 2 (n + 1) + d} ≤ 2^d (n + 1)^c. Each branch integer coordinate has magnitude ≤ 2^{c log₂(n+1) + d} (O(log n) bits). Sort the ≤ 2^d (n + 1)^c final basis entries to merge identical keys and compare exact ℤ[√2] Born weight against 1/2 in deterministic polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-32",
+      "depends_on": [
+        "L-end-30"
+      ],
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (c d : ℕ) (L : PEqualBQP.UniformLanguages.DecisionLanguage), (∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, (∀ g ∈ (F n).gates, (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.H q) ∨ (∃ q : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.T q) ∨ (∃ c' t' : Fin (n + (F n).ancillas), g = PEqualBQP.UniformLanguages.QGate.CNOT c' t')) ∧ ∃ S : Finset (Fin (F n).gates.length), S.card ≤ c * Nat.log 2 (n + 1) + d ∧ ∀ i : Fin (F n).gates.length, (∃ q : Fin (n + (F n).ancillas), (F n).gates.get i = PEqualBQP.UniformLanguages.QGate.T q) → i ∈ S) ∧ ∀ x, (x ∈ L → (2 : ℝ) / 3 ≤ PEqualBQP.UniformLanguages.acceptance F x) ∧ (x ∉ L → PEqualBQP.UniformLanguages.acceptance F x ≤ (1 : ℝ) / 3)) → L ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Logarithmic-T-count Clifford+T BQP collapses to P (O(log n) non-Clifford T gates): upgrades L-end-30 from constant t to c * Nat.log 2 (n + 1) + d T gates in uniform polynomial-size {H, T, CNOT} families, proving ω(log n) non-Clifford magic gates are strictly necessary for quantum speedup.",
+      "sketch": "Extend L-end-30's backward Heisenberg Pauli-sum propagator to k ≤ c Nat.log 2 (n + 1) + d T gates: the total number of Pauli terms is bounded by 2^k ≤ 2^d (n + 1)^c (polynomial in n) and every scaled ℤ[ω] integer coordinate has O(c log n + d) bits. Propagating all terms backwards through the polynomial-size {H, T, CNOT} circuit and summing the a = 0 expectations ⟨initial x | Z^b | initial x⟩ decides L in deterministic polynomial TM0 time.",
+      "dead": []
+    },
+    {
+      "id": "L-end-33",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, (∃ (f : PEqualBQP.UniformLanguages.Word → Bool) (c k : ℕ), PEqualBQP.UniformLanguages.PolyTransduces id (fun w => [f w]) ∧ ∀ x : PEqualBQP.UniformLanguages.Word, (x ∈ L → 2 * 2 ^ (c * (x.length + 1) ^ k) ≤ 3 * (Finset.univ.filter (fun ρ : PEqualBQP.Bits (c * (x.length + 1) ^ k) => f (x ++ List.ofFn (fun i => decide (ρ i = 1))) = true)).card) ∧ (x ∉ L → 3 * (Finset.univ.filter (fun ρ : PEqualBQP.Bits (c * (x.length + 1) ^ k) => f (x ++ List.ofFn (fun i => decide (ρ i = 1))) = true)).card ≤ 2 ^ (c * (x.length + 1) ^ k))) → L ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Randomized classical computation sits inside BQP (BPP ⊆ BQP inside PEqualBQP.UniformLanguages): any language decided with bounded two-sided error (2/3, 1/3) by a PolyTransduces deterministic TM0 verifier reading input x concatenated with r(|x|) = c (|x| + 1)^k uniform random bits lies in BQP.",
+      "sketch": "Compile the deterministic PolyTransduces verifier f (which lies in P) into a uniform poly-size fresh NAND family G via L-end-7. On input length n, let r = c (n + 1)^k and m = n + r; allocate r + (G m).ancillas work wires, apply QGate.H to wires [n, n + r) to create the uniform superposition 2^{-r/2} ∑_ρ |x, ρ, 0…0⟩, and append compile (G m) on wires [0, m + (G m).ancillas). Since G m is Fresh, distinct ρ remain orthogonal and acceptance equals |{ρ | f (x ++ ρ) = true}| / 2^r.",
+      "dead": []
+    },
+    {
+      "id": "L-end-34",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (k : ℕ) (L A : PEqualBQP.UniformLanguages.DecisionLanguage) (q : Fin k → PEqualBQP.UniformLanguages.Word → PEqualBQP.UniformLanguages.Word) (E : PEqualBQP.UniformLanguages.Word → Bool), A ∈ PEqualBQP.UniformLanguages.BQP → (∀ i : Fin k, PEqualBQP.UniformLanguages.PolyTransduces id (q i)) → PEqualBQP.UniformLanguages.PolyTransduces id (fun w => [E w]) → (∀ (x : PEqualBQP.UniformLanguages.Word) (a : Fin k → Bool), (∀ i : Fin k, a i = true ↔ q i x ∈ A) → (x ∈ L ↔ E (List.ofFn a ++ x) = true)) → L ∈ PEqualBQP.UniformLanguages.BQP",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Bounded-query truth-table reduction closure of BQP (≤_{k-tt}^p closure): strictly extends Wave 9 Karp closure (L-end-23) from 1 query to arbitrary fixed k-query polynomial-time truth-table reductions to any oracle language A ∈ BQP.",
+      "sketch": "For each i : Fin k, the pullback L_i = {x | q i x ∈ A} lies in BQP by Karp closure (L-end-23), and constant-precision amplification (L-end-17) yields uniform poly-size QGate families F_i with two-sided error ≤ 1/(3(k + 1)). Compile the PolyTransduces evaluator E into a uniform fresh NAND family H_E via L-end-7. On input x of length n, run F_0 n, …, F_{k-1} n on disjoint CNOT-copied blocks and feed their k output wires plus x into compile (H_E (k + n)); by the union bound all k answers match 1_A(q i x) with probability ≥ 1 - k/(3(k + 1)) > 2/3.",
+      "dead": []
+    },
+    {
+      "id": "L-end-35",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ L : PEqualBQP.UniformLanguages.DecisionLanguage, L ∈ PEqualBQP.UniformLanguages.BQP → ∃ (s : ℕ) (M : PEqualBQP.UniformLanguages.Machine s) (c k : ℕ) (f : PEqualBQP.UniformLanguages.Word → Bool), (∀ x, x ∈ L ↔ f x = true) ∧ ∀ x, PEqualBQP.UniformLanguages.OutputsWithin M x [f x] (2 ^ (c * (x.length + 1) ^ k))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "Unconditional classical exponential-time upper bound BQP ⊆ EXP inside PEqualBQP.UniformLanguages: every language in BQP is decided by a deterministic TM0 machine halting within 2^{c (|x| + 1)^k} steps, completing the foundational inclusion chain P ⊆ BPP ⊆ BQP ⊆ EXP.",
+      "sketch": "Given uniform poly-size F deciding L with total wires w(n) and gates G(n) bounded by p(n) = c_s (n + 1)^{k_s}, run the unary generator on 1^n in poly(n) steps, then simulate runQ (F n).gates on ket (initial x ancillas) using a full 2^{w(n)}-entry array of exact scaled ℤ[ω] 4-tuples (integer bit-length ≤ G(n) + 2 = O(p(n))). Simulating each gate takes O(p(n)^2 4^{p(n)}) TM0 steps; summing normSq over output = 1 entries and comparing exact U + V√2 against 2^{#H - 1} decides L in total time ≤ 2^{c (n + 1)^k}.",
+      "dead": []
     }
   ]
 }
