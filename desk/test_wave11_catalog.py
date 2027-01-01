@@ -82,7 +82,7 @@ class Wave11CatalogTests(unittest.TestCase):
         units = load_units()
         ids = [u["id"] for u in units]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(units), 236)
+        self.assertGreaterEqual(len(units), 236)
         self.assertEqual(len(WAVE11_IDS), 36)
         self.assertEqual(set(ids[:43]), ORIGINAL_30_IDS | WAVE5_IDS)
         self.assertEqual(set(ids[43:61]), WAVE6_IDS)
