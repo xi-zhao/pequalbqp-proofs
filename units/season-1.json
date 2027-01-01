@@ -3545,6 +3545,750 @@
       "context": "Finite symmetric-difference (asymptotic patching) invariance of PEqualBQP.UniformLanguages.P: modifying membership on any finite set of binary words preserves membership in P. Complements the base-case finite-language lemma (L-end-24) and Boolean closure lemmas (L-end-4, L-end-10, L-end-11), allowing asymptotic complexity arguments in P to ignore any finite prefix of input lengths.",
       "sketch": "First prove a single-word patching lemma: given L ∈ P decided by a clocked TM0 machine M : Machine s in time c * (|x| + 1)^k, a word w : Word, and a target bit ans : Bool, build patchMachine M w ans : Machine (s + 2 * w.length + 3) with w.length + 1 prefix-check states, w.length + 1 rewind states, one halt state, and a shifted copy of M. On input x, scan right up to w.length cells comparing against w without modifying the tape; if x = w (reaching none at index w.length), write some ans and halt in w.length + 1 steps with right₀ = ListBlank.mk [some ans]; on the first mismatch at index i ≤ w.length, preserve the cell with .write a, rewind left i steps (restoring the exact initial tape TM0.init (x.map some) via (T.move .right).move .left = T), and enter the shifted copy of M, halting within (c + 2 * w.length + 3) * (|x| + 1)^k steps. Conclude by Finset.induction_on on the finite symmetric difference ((L₁ \\ L₂) ⊔ (L₂ \\ L₁)).toFinset, patching one word at a time.",
       "dead": []
+    },
+    {
+      "id": "L-fnd-46",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (V : AddSubgroup (PEqualBQP.Bits w × PEqualBQP.Bits w)), let symp : (PEqualBQP.Bits w × PEqualBQP.Bits w) → (PEqualBQP.Bits w × PEqualBQP.Bits w) → Fin 2 := fun u v => ∑ q : Fin w, (u.1 q * v.2 q + u.2 q * v.1 q); let R : Set (PEqualBQP.Bits w × PEqualBQP.Bits w) := {v | v ∈ V ∧ ∀ u ∈ V, symp v u = 0}; ∃ r : ℕ, Nat.card V = 4 ^ r * Nat.card R",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Alternating GF(2) symplectic rank parity theorem: proves that for every w-qubit Pauli phase-space subgroup V ⊆ Bits w × Bits w and its symplectic radical R = {v ∈ V | ∀ u ∈ V, symp v u = 0}, the quotient dimension is even so |V| = 4^r · |R| for some r : ℕ. Provides the reusable symplectic-splitting core shared by the central-splitter pruning bound (C1a) and stabilizer-subspace normal forms across Pillars A and C.",
+      "sketch": "Establish that symp is symmetric, biadditive over Fin 2, and alternating (symp v v = 0 since a*b + b*a = 0 in Fin 2), and note R forms an AddSubgroup of V. Proceed by strong induction on dim V = Nat.log 2 (Nat.card V): if V ⊆ R then |V| = |R| so r = 0. Otherwise pick x ∈ V \\ R and y ∈ V with symp x y = 1; the hyperbolic plane H = {0, x, y, x + y} has cardinality 4, intersects R trivially, and splits V = H ⊕ V' where V' = {v ∈ V | symp v x = 0 ∧ symp v y = 0} satisfies R(V') = R(V) and |V| = 4 · |V'| (dim V' = dim V - 2). Applying the induction hypothesis to V' yields r' with |V'| = 4^r' · |R|, giving |V| = 4^(r'+1) · |R|.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-47",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (U W P : AddSubgroup (PEqualBQP.Bits w)), let dim : AddSubgroup (PEqualBQP.Bits w) → ℕ := fun H => Nat.log 2 (Nat.card H); dim ((U ⊔ P) ⊓ (W ⊔ P)) - dim P ≤ dim (U ⊓ W) + dim P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact Grassmann quotient cutwidth inequality over GF(2)^w: for any three subspaces U, W, P ⊆ Bits w with dim H = log₂ |H|, proves dim((U ⊔ P) ⊓ (W ⊔ P)) - dim P ≤ dim(U ⊓ W) + dim P (sharp whenever P splits a generator between U and W). Bounds the increase in X-cutwidth b_X when quotienting or splitting off a central subgroup P of dimension ≤ 2r in Pillar C's 4^r · 2^bX sparse Walsh simulation.",
+      "sketch": "Show that every subgroup H ≤ Bits w has cardinality 2^(dim H) (by Lagrange's theorem and Nat.dvd_prime_pow), yielding monotonicity (H ≤ K → dim H ≤ dim K) and the modular Grassmann identity dim(H ⊔ K) + dim(H ⊓ K) = dim H + dim K (via the second isomorphism theorem (H ⊔ K)/K ≃ H/(H ⊓ K)). Apply Grassmann to (U ⊔ P, W ⊔ P), (U, P), (W, P), (U ⊔ W, P), and (U, W), note (U ⊔ P) ⊔ (W ⊔ P) = (U ⊔ W) ⊔ P, and use dim((U ⊔ W) ⊓ P) ≤ dim P to obtain dim((U ⊔ P) ⊓ (W ⊔ P)) ≤ dim(U ⊓ W) + 2 · dim P. Subtract dim P (noting P ≤ (U ⊔ P) ⊓ (W ⊔ P)) with omega.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-48",
+      "program": "fnd",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (ψ v : PEqualBQP.Amp n) (δ : ℝ), (∑ x : PEqualBQP.Bits n, Complex.normSq (ψ x)) = 1 → 0 ≤ δ → δ < 1 → (∑ x : PEqualBQP.Bits n, Complex.normSq (v x - ψ x)) ≤ δ ^ 2 → 0 < (∑ x : PEqualBQP.Bits n, Complex.normSq (v x)) ∧ (1 - δ ^ 2) * (∑ x : PEqualBQP.Bits n, Complex.normSq (v x)) ≤ Complex.normSq (∑ x : PEqualBQP.Bits n, star (ψ x) * v x)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Optimal line-projection fidelity lower bound: proves that every vector v within Euclidean distance δ ∈ [0, 1) of a unit target state ψ is nonzero and has squared overlap |⟨ψ, v⟩|² / ‖v‖² ≥ 1 - δ² (tight at v = (1 - δ²)ψ + δ√(1 - δ²)ψ_⊥). Converts ℓ₂-distance approximate stabilizer rank bounds χ_δ into multiplicative fidelity-vs-rank inequalities across Pillar A (Labib–Russo 2612.22763).",
+      "sketch": "Let s = ∑ x, normSq (v x) and α = ∑ x, star (ψ x) * v x. Expanding normSq (v x - ψ x) = normSq (v x) - 2 * (star (ψ x) * v x).re + normSq (ψ x) and summing over x yields s - 2 * α.re + 1 ≤ δ², i.e., s + (1 - δ²) ≤ 2 * α.re. If s = 0, then 1 ≤ δ², contradicting 0 ≤ δ < 1; hence 0 < s. Squaring both nonnegative sides of s + (1 - δ²) ≤ 2 * α.re and applying (s + (1 - δ²))² - 4 * s * (1 - δ²) = (s - (1 - δ²))² ≥ 0 gives (1 - δ²) * s ≤ (α.re)² ≤ (α.re)² + (α.im)² = Complex.normSq α.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-49",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let D : Matrix (Fin 2) (Fin 2) ℂ := (1 / (Real.sqrt 2 : ℂ)) • (PEqualBQP.matX + !![0, -Complex.I; Complex.I, 0]); (∃ C : PEqualBQP.Circuit 1, C.IsClifford ∧ C.mat = PEqualBQP.onQubit 0 D) ∧ (1 / 2 : ℂ) • ((1 : Matrix (Fin 2) (Fin 2) ℂ) + D) = Matrix.of (fun i j => PEqualBQP.magicT 1 (fun _ => i) * star (PEqualBQP.magicT 1 (fun _ => j))) ∧ ∀ (n L : ℕ) (w : PEqualBQP.Amp n), 1 ≤ L → (∑ x : PEqualBQP.Bits n, Complex.normSq (w x)) = 1 → let ψ : PEqualBQP.Amp n := PEqualBQP.magicT n; let α : ℂ := ∑ x : PEqualBQP.Bits n, star (ψ x) * w x; let F : ℝ := Complex.normSq α; 0 < F → let Ds : PEqualBQP.Bits n → PEqualBQP.Op n := fun s => Matrix.of (fun x y => ∏ q : Fin n, if s q = 1 then D (x q) (y q) else if x q = y q then (1 : ℂ) else 0); (∀ x y : PEqualBQP.Bits n, (1 / ((2 : ℂ) ^ n)) * (∑ s : PEqualBQP.Bits n, Ds s x y) = ψ x * star (ψ y)) ∧ (1 / ((2 : ℝ) ^ (n * L))) * (∑ tup : Fin L → PEqualBQP.Bits n, ∑ x : PEqualBQP.Bits n, Complex.normSq ((1 / ((L : ℂ) * α)) * (∑ i : Fin L, (Ds (tup i)).mulVec w x) - ψ x)) = (1 - F) / ((L : ℝ) * F)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Single-qubit T-state Clifford twirl operator D = (X + Y)/√2 and exact Kalra–Sinha averaging variance identity: proves D is realized exactly (including global phase) by a 1-qubit Clifford circuit with (I + D)/2 = |T⟩⟨T|, so the uniform n-qubit twirl D^s averages to |T⟩⟨T|^⊗n, and averaging L ≥ 1 i.i.d. twirl samples (1/(Lα)) ∑ D^{s_i} w on any unit state w with overlap α = ⟨T^⊗n, w⟩ and fidelity F = |α|² > 0 achieves exact mean-squared error (1 - F)/(L·F). Powers tensor-power fidelity amplification (L-fnd-50) and the single-qubit T-state test (codex_round3 Section 4).",
+      "sketch": "Exhibit the 5-gate 1-qubit Clifford circuit C = [Gate.H 0, Gate.S 0, Gate.H 0, Gate.Sdg 0, Gate.H 0] (so C.mat = H * S† * H * S * H = onQubit 0 D, matching D = !![0, ω*; ω, 0] entrywise including global phase). Check (I + D)/2 = !![1/2, ω*/2; ω/2, 1/2] = |T⟩⟨T| using ω = (1+i)/√2 and (√2)² = 2. For n qubits, Fintype.prod_sum factors 2^(-n) ∑_s Ds s x y = ∏_q ((δ_{x_q,y_q} + D_{x_q,y_q})/2) = ψ x * star (ψ y). Since D is Hermitian and involutive (D² = I), each Ds s is unitary, so ‖Ds s *ᵥ w‖² = ‖w‖² = 1. Setting Y_s = Ds s *ᵥ w - α • ψ, we have E_s[Y_s] = 0 and E_s[‖Y_s‖²] = E_s[1 - 2 Re(α* ⟨ψ, Ds s *ᵥ w⟩) + F] = 1 - F; expanding ‖(1/(Lα)) ∑_i Y_{tup i}‖² kills all i ≠ j cross terms by independence and yields L(1 - F)/(L² F) = (1 - F)/(L F).",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-50",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (c : ℝ), 0 < c → (∀ ε : ℝ, 0 < ε → ∃ N : ℕ, ∀ (n R : ℕ) (u : PEqualBQP.Amp n), N ≤ n → PEqualBQP.StabRankLE u R → (∑ x : PEqualBQP.Bits n, Complex.normSq (u x - PEqualBQP.magicT n x)) ≤ 1 / 4 → (2 : ℝ) ^ ((c - ε) * (n : ℝ)) ≤ (R : ℝ)) → ∀ (m R : ℕ) (v : PEqualBQP.Amp m), 1 ≤ m → PEqualBQP.StabRankLE v R → (2 : ℝ) ^ (c * (m : ℝ)) * Complex.normSq (∑ x : PEqualBQP.Bits m, star (PEqualBQP.magicT m x) * v x) ≤ (R : ℝ) * (∑ x : PEqualBQP.Bits m, Complex.normSq (v x)) ∧ ∀ δ : ℝ, 0 ≤ δ → δ < 1 → (∑ x : PEqualBQP.Bits m, Complex.normSq (v x - PEqualBQP.magicT m x)) ≤ δ ^ 2 → (1 - δ ^ 2) * (2 : ℝ) ^ (c * (m : ℝ)) ≤ (R : ℝ)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Tensor-power fidelity amplification for magicT: upgrades any asymptotic constant-error (δ = 1/2, squared error 1/4) stabilizer-rank lower bound χ_{1/2}(T^⊗n) ≥ 2^{(c-ε)n} into the exact universal fidelity-vs-rank inequality 2^{cm} |⟨T^⊗m, v⟩|² ≤ R ‖v‖² and the full 0 ≤ δ < 1 approximate rank bound χ_δ(T^⊗m) ≥ (1 - δ²) 2^{cm} for every m ≥ 1 (Labib–Russo Theorem 1; codex_round3 Section 3.4). Instantiates cleanly for both c = 0.003403 and candidate c = 0.006806.",
+      "sketch": "If v = 0 or F = |⟨magicT m, v⟩|² / ‖v‖² = 0, the first bound is immediate (0 ≤ R ‖v‖²). Otherwise 0 < F ≤ 1 and R ≥ 1. Suppose for contradiction R < 2^{cm} · F, so log₂(R/F) < c·m; set ε = (c - log₂(R/F)/m)/2 > 0 and obtain N from the hypothesis. For any integer j ≥ 1 with j·m ≥ N, form the unit j-fold tensor power w = (v/‖v‖)^⊗j : Amp (j*m), which has StabRankLE w (R^j) (by concatenating Clifford circuits on disjoint m-qubit blocks) and |⟨magicT (j*m), w⟩|² = F^j. Choose L = ⌈4 F^{-j}⌉ ≥ 1; by L-fnd-49 and finite averaging over Fin L → Bits (j*m), some tuple gives u = (1/(Lα)) ∑_i D^{tup i} w with ‖u - magicT (j*m)‖² ≤ (1 - F^j)/(L F^j) ≤ 1/4 and StabRankLE u (L · R^j) (since each D^{tup i} is Clifford). Applying the hypothesis yields 2^{(c-ε)jm} ≤ L · R^j ≤ 5 (R/F)^j, contradicting (2^{(c-ε)m} / (R/F))^j > 5 for sufficiently large j. The second conjunct follows directly by combining the first with L-fnd-48 and canceling ‖v‖² > 0.",
+      "dead": [],
+      "depends_on": [
+        "L-fnd-48",
+        "L-fnd-49"
+      ]
+    },
+    {
+      "id": "L-fnd-51",
+      "program": "fnd",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let idx : ∀ {M : ℕ}, Fin M → Fin 3 → Fin (3 * M) := fun {M} j k => ⟨3 * j.val + k.val, Nat.lt_of_lt_of_le (Nat.add_lt_add_left k.isLt (3 * j.val)) (Nat.mul_le_mul_left 3 j.isLt)⟩; let cczState : ∀ M : ℕ, PEqualBQP.Amp (3 * M) := fun M x => (∏ j : Fin M, if x (idx j 0) = 1 ∧ x (idx j 1) = 1 ∧ x (idx j 2) = 1 then (-1 : ℂ) else 1) / (Real.sqrt 2 : ℂ) ^ (3 * M); ∀ (M R : ℕ) (δ : ℝ), 1 ≤ M → 0 ≤ δ → (∃ v : PEqualBQP.Amp (4 * M), PEqualBQP.StabRankLE v R ∧ (∑ x : PEqualBQP.Bits (4 * M), Complex.normSq (v x - PEqualBQP.magicT (4 * M) x)) ≤ δ ^ 2) → ∃ w : PEqualBQP.Amp (3 * M), PEqualBQP.StabRankLE w R ∧ (∑ x : PEqualBQP.Bits (3 * M), Complex.normSq (w x - cczState M x)) ≤ δ ^ 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Ancilla-free 4-T-to-1-CCZ error-preserving branch transfer (Labib–Russo Section 5.2 / codex_round3 Section 3.4): proves that any R-term stabilizer approximation to |T⟩^{⊗4M} within squared ℓ₂ error δ² yields an R-term stabilizer approximation to |CCZ⟩^{⊗M} within the same squared error δ² without increasing R. Directly transfers every CCZ approximate rank lower bound χ_δ(CCZ^⊗M) ≥ 2^{cM} to χ_δ(T^⊗4M) ≥ 2^{(c/4)4M} (e.g., 0.027224 → 0.006806).",
+      "sketch": "On each 4-qubit block (0,1,2,3), apply the 4-qubit Clifford U₄ = [Sdg 2, Sdg 3, CNOT 2 0, CNOT 2 1, CNOT 0 3, CNOT 1 3, CNOT 2 3], mapping |x₀,x₁,x₂,x₃⟩ to |a,b,z,p⟩ with x₀ = a⊕z, x₁ = b⊕z, x₂ = z, x₃ = a⊕b⊕z⊕p and phase ω^{x₀+x₁-x₂-x₃}. On branch p = 0, applying the 3-qubit Clifford C₀ = [H 2, Sdg 2, H 2] yields exact (1/√2)|CCZ⟩; on branch p = 1, applying C₁ = [H 2, S 2, X 0, X 1, Z 2] also yields exact (1/√2)|CCZ⟩. Applying U₄^{⊗M} to v preserves StabRankLE _ R and ℓ₂ distance to magicT (4*M). Slice the output by the M parity bits b : Bits M, apply C_b = ⊗_{j<M} C_{b_j} to each 3M-qubit slice, and rescale by (√2)^M to define w_b. By orthogonality of the 2^M slices and unitarity of C_b, 2^(-M) ∑_b ‖w_b - cczState M‖² = ‖v - magicT (4*M)‖² ≤ δ², so some b₀ achieves ‖w_{b₀} - cczState M‖² ≤ δ². Since computational-basis Z-projection preserves stabilizer states up to scalar (L-sim-40 Part 2) and Cliffords preserve stabilizer states, StabRankLE w_{b₀} R holds.",
+      "dead": []
+    },
+    {
+      "id": "L-fnd-52",
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let W := PEqualBQP.UniformLanguages.Word; let num := PEqualBQP.UniformLanguages.field; let pr : W → W → W := fun a b => num a.length ++ a ++ b; let encGF : ℕ × W × W → W := fun p => pr (num p.1) (pr p.2.1 p.2.2); let bits : ∀ {d : ℕ}, PEqualBQP.Bits d → W := fun v => List.ofFn (fun i => decide (v i = 1)); ∃ gf2InSpan : ℕ × W × W → Bool, PEqualBQP.UniformLanguages.PolyTransduces encGF (fun p => [gf2InSpan p]) ∧ ∀ (d : ℕ) (l : List (PEqualBQP.Bits d)) (v : PEqualBQP.Bits d), gf2InSpan (d, l.flatMap bits, bits v) = true ↔ v ∈ AddSubgroup.closure {a | a ∈ l}",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Executable GF(2) Gaussian elimination TM0 completeness (extracted from verified C1b L_v2_pfun_bin_walsh): proves there exists a single deterministic polynomial-time TM0 transducer deciding subspace membership v ∈ span(l) over GF(2)^d under decodable prefix-framed encoding encGF (handling arbitrary dimension d including d = 0, empty/duplicate rows, and overspecified row lists). Supplies the verified classical linear-algebra oracle behind Pillar C's polynomial-time subspace pruning and stabilizer-tableaux algorithms.",
+      "sketch": "Implement pivot-based GF(2) Gaussian elimination over Word rows of width d: recursively select the first row with a 1 in column c (if any), XOR it into all remaining rows with a 1 in column c (and into the target v if v_c = 1), drop column c from the active pivot scan, and continue across c = 0, ..., d - 1; accept iff the reduced target v is all zeros. Show correctness by induction on the eliminated column prefix using that elementary row additions and row reordering preserve AddSubgroup.closure and target membership modulo the span. Compile the outer loop (at most d pivot steps, each scanning ≤ m rows of width d) into a single TM0 machine via Turing.TM0.step simulation with explicit polynomial time bound in |encGF p|.",
+      "dead": [],
+      "depends_on": [
+        "L-fnd-46"
+      ]
+    },
+    {
+      "id": "L-fnd-53",
+      "program": "fnd",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (η b : ℝ) (c : (Fin 7 → ℕ) → ℝ), 0 < η → 0 < b → b < 1 → c 0 = 0 → (∀ u v : Fin 7 → ℕ, c (u + v) ≤ c u + c v) → c (Pi.single 0 1) ≤ 0 → c (Pi.single 1 1) ≤ 0 → c (Pi.single 2 1) ≤ 0 → c (Pi.single 3 1) ≤ 2 * η * b → c (Pi.single 4 1) ≤ η → c (Pi.single 5 1) ≤ η → c (Pi.single 6 1) ≤ η * (1 + b) → (let yb : ℝ := Real.sqrt (1 - b ^ 2); Real.sqrt ((η * b - -(η * b)) ^ 2 + (η * yb - η * yb) ^ 2) = 2 * η * b ∧ Real.sqrt ((η * b) ^ 2 + (η * yb) ^ 2) = η ∧ Real.sqrt ((-(η * b)) ^ 2 + (η * yb) ^ 2) = η) ∧ ∀ (nA nB ℓ eAB eAO eBO gABO : ℕ), eAB + eAO + gABO ≤ nA → eAB + eBO + gABO ≤ nB → eAO + eBO + gABO ≤ ℓ → let qA : ℕ := nA - (eAB + eAO + gABO); let qB : ℕ := nB - (eAB + eBO + gABO); let qO : ℕ := ℓ - (eAO + eBO + gABO); let m : Fin 7 → ℕ := ![qA, qB, qO, eAB, eAO, eBO, gABO]; let cost : ℝ := η * (2 * b * (eAB : ℝ) + (eAO : ℝ) + (eBO : ℝ) + (1 + b) * (gABO : ℝ)); cost = η * (b * ((nA : ℝ) + (nB : ℝ)) + (1 - b) * (ℓ : ℝ) - b * ((qA : ℝ) + (qB : ℝ)) - (1 - b) * (qO : ℝ)) ∧ c m ≤ cost ∧ cost ≤ η * (b * ((nA : ℝ) + (nB : ℝ)) + (1 - b) * (ℓ : ℝ)) ∧ (qA = 0 → qB = 0 → qO = 0 → cost = η * (b * ((nA : ℝ) + (nB : ℝ)) + (1 - b) * (ℓ : ℝ))) ∧ (nA = nB → ∀ K : ℕ, 1 ≤ K → cost + η * (1 + b) * (Real.log (K : ℝ) / Real.log 2) ≤ η * (2 * (nA : ℝ) - (1 - b) * (2 * (nA : ℝ) - (ℓ : ℝ)) + (1 + b) * (Real.log (K : ℝ) / Real.log 2)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Tripartite stabilizer normal-form planar cost charging lemma (Labib–Russo Lemma 4 / Lu–Ding Lemma 2.2 / codex_round3 Section 3.4): pairs the exact Euclidean triangle geometry at (ηA_b, ηB_b, O) (side lengths 2ηb, η, η and semiperimeter η(1+b)) with any subadditive planar cost c on tripartite Bravyi–Fattal–Gottesman normal-form counts (q_A, q_B, q_O, e_AB, e_AO, e_BO, g_ABO) over (n_A, n_B, ℓ) qubits. Proves the exact dual-cut charging identity, sharp upper bound c(m) ≤ η(b(n_A+n_B) + (1-b)ℓ), zero-local-qubit tightness, and the symmetric n_A = n_B = k K-term sum-rule cost η(2k - (1-b)(2k-ℓ) + (1+b)log₂ K) needed for Pillar A's one-sided tensor-cost step.",
+      "sketch": "For the triangle geometry, substitute yb² = 1 - b² (valid since 0 < b < 1) and simplify with Real.sqrt_sq using η > 0 and b > 0. For the subadditive bound, prove by induction that for any m : Fin 7 → ℕ, c m ≤ ∑ i : Fin 7, (m i : ℝ) * c (Pi.single i 1) using c 0 = 0 and subadditivity applied to m = ∑ i, m i • Pi.single i 1; substitute the seven generator upper bounds (0, 0, 0, 2ηb, η, η, η(1+b)) to obtain c m ≤ cost. Rewrite (qA : ℝ) = nA - eAB - eAO - gABO (and similarly for qB, qO using the three ≤ hypotheses via Nat.cast_sub) and verify the exact dual-cut identity 2b·eAB + eAO + eBO + (1+b)·gABO = b(eAB+eAO+gABO) + b(eAB+eBO+gABO) + (1-b)(eAO+eBO+gABO) by ring. Since η > 0, b > 0, 1 - b > 0, and qA, qB, qO ≥ 0, the slack term is nonpositive (and zero when qA = qB = qO = 0). When nA = nB, ring simplifies b(2nA) + (1-b)ℓ = 2nA - (1-b)(2nA - ℓ), completing the K-term bound.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-41",
+      "program": "sim",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (k : ℕ) (β₁ β₂ x y : PEqualBQP.Bits k), let sgn : PEqualBQP.Bits k → PEqualBQP.Bits k → ℂ := fun a b => if PEqualBQP.dot a b then -1 else 1; let B : PEqualBQP.Amp (k + k) := fun z => if ∀ q : Fin k, z (Fin.natAdd k q) = z (Fin.castAdd k q) + x q then sgn y (fun q => z (Fin.castAdd k q)) / (Real.sqrt 2 : ℂ) ^ k else 0; let P : PEqualBQP.Op k := Matrix.diagonal (fun a => sgn β₁ a) * Matrix.of (fun a b => if a = b + β₂ then (1 : ℂ) else 0); let D : PEqualBQP.Op (k + k) := Matrix.of (fun u v => P (fun q => u (Fin.castAdd k q)) (fun q => v (Fin.castAdd k q)) * P (fun q => u (Fin.natAdd k q)) (fun q => v (Fin.natAdd k q))); D.conjTranspose * D = 1 ∧ D.mulVec B = (sgn β₁ x * sgn β₂ y) • B",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Local Bell Pauli eigenvalue and unitarity identity on k+k qubits: defines the Bell basis vector B_{x,y} = 2^{-k/2} ∑_t (-1)^{y·t} |t, t+x⟩ and the symmetric tensor-product Pauli D_{β₁,β₂} = (Z^{β₁} X^{β₂}) ⊗ (Z^{β₁} X^{β₂}), proving D_{β₁,β₂} is unitary and acts diagonally on every Bell state with exact sign (-1)^{β₁·x + β₂·y} and zero extra phase. Powers the bipartite twirl in L-sim-44 that eliminates cross-column residual coherence.",
+      "sketch": "Unitarity follows from P† P = 1, since Z^{β₁} is real diagonal with ±1 entries and X^{β₂} is the involutive bit-flip permutation a ↦ a + β₂ (so D = P ⊗ P satisfies D† D = 1). For the eigenvalue identity, expand (D *ᵥ B)(u₁, u₂) = sgn β₁ u₁ * sgn β₁ u₂ * B(u₁ + β₂, u₂ + β₂). In Fin 2, u₂ + β₂ = (u₁ + β₂) + x iff u₂ = u₁ + x, so mismatched entries vanish identically; on matched entries, sgn β₁ u₁ * sgn β₁ (u₁ + x) = sgn β₁ x (the 2 β₁·u₁ term cancels mod 2) and sgn y (u₁ + β₂) = sgn β₂ y * sgn y u₁ by bilinearity of dot mod 2, leaving (sgn β₁ x * sgn β₂ y) • B.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-42",
+      "program": "sim",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (k : ℕ) (S : Finset (PEqualBQP.Bits (k + k))) (a b : PEqualBQP.Bits (k + k) → PEqualBQP.Amp (k + k)), (1 / ((2 : ℝ) ^ (k + k))) * ∑ β : PEqualBQP.Bits (k + k), ∑ i : PEqualBQP.Bits (k + k), ∑ j : PEqualBQP.Bits (k + k), Complex.normSq (∑ s ∈ S, (if PEqualBQP.dot β s then (-1 : ℂ) else 1) * a s i * star (b s j)) = ∑ s ∈ S, (∑ i : PEqualBQP.Bits (k + k), Complex.normSq (a s i)) * (∑ j : PEqualBQP.Bits (k + k), Complex.normSq (b s j))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Exact finite Bell column-sign cross-term cancellation identity: averaging the Frobenius norm squared of ∑_{s ∈ S} (-1)^{β·s} a_s b_s† uniformly over all 2^{2k} phase vectors β ∈ 𝔽₂^{2k} cancels every off-diagonal column pair (s ≠ t) exactly, reducing the mean squared error to the diagonal sum ∑_{s ∈ S} ‖a_s‖₂² ‖b_s‖₂². Prevents coherent residual columns from blowing up the squared error by an |S| factor in the doubled approximate stabilizer rank argument.",
+      "sketch": "Rewrite Complex.normSq z = (z * star z).re and expand the finite sum over s, t ∈ S; since each sign χ_β(s) = (-1)^{dot β s} is real, it factors out as χ_β(s) χ_β(t) = χ_β(s + t). Swap the β-sum inside and apply character orthogonality on Bits (k + k): if s = t every term is 1 so the sum equals 2^{k+k}; if s ≠ t pick q with s q ≠ t q and pair β with Function.update β q (1 - β q) to cancel terms in pairs to 0. Dividing by 2^{k+k} collapses t = s, yielding ∑_{s ∈ S} ∑_{i,j} normSq (a s i) * normSq (b s j), which factors as ∑_{s ∈ S} (∑_i normSq (a s i)) * (∑_j normSq (b s j)).",
+      "dead": []
+    },
+    {
+      "id": "L-sim-43",
+      "program": "sim",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (U W₁ W₂ : PEqualBQP.Op n), U * U.conjTranspose - (W₁ * U.conjTranspose + U * W₂.conjTranspose - W₁ * W₂.conjTranspose) = (U - W₁) * (U - W₂).conjTranspose ∧ W₁ * U.conjTranspose + U * W₂.conjTranspose - W₁ * W₂.conjTranspose = W₁ * (U - W₂).conjTranspose + U * W₂.conjTranspose",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Exact bilinear residual cancellation and one-sided 2-term factorization for arbitrary complex matrices U, W₁, W₂ ∈ Op n: replacing U U† by Q = W₁ U† + U W₂† - W₁ W₂† eliminates all first-order errors leaving exact residual (U - W₁)(U - W₂)†, and Q splits as W₁(U - W₂)† + U W₂† so each summand carries stabilizer structure on only one side (avoiding tensoring two approximations inside one triangle).",
+      "sketch": "Apply Matrix.conjTranspose_sub ((U - W₂)† = U† - W₂†) together with Matrix.mul_sub, Matrix.sub_mul, and noncommutative ring normalization (abel/noncomm_ring) to expand both (U - W₁)(U† - W₂†) and W₁(U† - W₂†) + U W₂† directly to the target identities.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-44",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (k : ℕ) (S : Finset (PEqualBQP.Bits (k + k))) (W₁ W₂ : PEqualBQP.Op (k + k)) (ε₁ ε₂ : ℝ), 0 ≤ ε₁ → 0 ≤ ε₂ → let sgnK : PEqualBQP.Bits k → PEqualBQP.Bits k → ℂ := fun a b => if PEqualBQP.dot a b then -1 else 1; let sgnKK : PEqualBQP.Bits (k + k) → PEqualBQP.Bits (k + k) → ℂ := fun a b => if PEqualBQP.dot a b then -1 else 1; let B : PEqualBQP.Bits k → PEqualBQP.Bits k → PEqualBQP.Amp (k + k) := fun x y z => if ∀ q : Fin k, z (Fin.natAdd k q) = z (Fin.castAdd k q) + x q then sgnK y (fun q => z (Fin.castAdd k q)) / (Real.sqrt 2 : ℂ) ^ k else 0; let U : PEqualBQP.Op (k + k) := Matrix.of (fun i s => if s ∈ S then B (fun q => s (Fin.castAdd k q)) (fun q => s (Fin.natAdd k q)) i else 0); (∀ i s : PEqualBQP.Bits (k + k), s ∉ S → W₁ i s = 0 ∧ W₂ i s = 0) → (∀ s ∈ S, (∑ i : PEqualBQP.Bits (k + k), Complex.normSq ((U - W₁) i s)) ≤ ε₁) → (∀ s ∈ S, (∑ i : PEqualBQP.Bits (k + k), Complex.normSq ((U - W₂) i s)) ≤ ε₂) → ∃ β : PEqualBQP.Bits (k + k), let P : PEqualBQP.Op k := Matrix.diagonal (fun a => sgnK (fun q => β (Fin.castAdd k q)) a) * Matrix.of (fun a b => if a = b + (fun q => β (Fin.natAdd k q)) then (1 : ℂ) else 0); let D : PEqualBQP.Op (k + k) := Matrix.of (fun u v => P (fun q => u (Fin.castAdd k q)) (fun q => v (Fin.castAdd k q)) * P (fun q => u (Fin.natAdd k q)) (fun q => v (Fin.natAdd k q))); let W₂t : PEqualBQP.Op (k + k) := D * W₂ * Matrix.diagonal (fun s => sgnKK β s); let Q : PEqualBQP.Op (k + k) := W₁ * U.conjTranspose + U * W₂t.conjTranspose - W₁ * W₂t.conjTranspose; (∑ i : PEqualBQP.Bits (k + k), ∑ j : PEqualBQP.Bits (k + k), Complex.normSq ((U * U.conjTranspose - Q) i j)) ≤ (S.card : ℝ) * ε₁ * ε₂",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Twirled Frobenius-error existence bound for the doubled approximate stabilizer rank construction (Section 3.3): given a Bell-column sector matrix U supported on S ⊆ Bits (k+k) and two column-supported approximations W₁, W₂ with per-column squared residual bounds ε₁, ε₂ ≥ 0, there exists a local Pauli twirl β ∈ Bits (k+k) such that W̃₂ = D_β W₂ Δ_β yields bilinear reconstruction Q = W₁ U† + U W̃₂† - W₁ W̃₂† with squared Frobenius error ‖U U† - Q‖_F² ≤ |S| · ε₁ · ε₂ (on coherent equal-error residuals, avoiding the |S|² blowup).",
+      "sketch": "Write β = (β₁, β₂) and each label s = (x, y) via castAdd/natAdd. By L-sim-41 and dot-splitting across Fin (k + k), D_β is unitary and D_β * U = U * Δ_β, so U - W̃₂ = D_β * (U - W₂) * Δ_β (since Δ_β² = 1). By L-sim-43, U U† - Q = (U - W₁) * Δ_β * (U - W₂)† * D_β†. Right multiplication by unitary D_β† preserves the Frobenius norm squared, so ‖U U† - Q‖_F² = ∑_{i,j} normSq (∑_{s ∈ S} sgnKK β s * (U - W₁) i s * star ((U - W₂) j s)) using support on S. Averaging uniformly over β : Bits (k + k) via L-sim-42 gives ∑_{s ∈ S} ‖(U - W₁)_s‖₂² ‖(U - W₂)_s‖₂² ≤ |S| · ε₁ · ε₂; since Bits (k + k) is nonempty, at least one β achieves the bound.",
+      "dead": [],
+      "depends_on": [
+        "L-sim-41",
+        "L-sim-42",
+        "L-sim-43"
+      ]
+    },
+    {
+      "id": "L-sim-45",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ ξ : PEqualBQP.Bits 3, let sgn : PEqualBQP.Bits 3 → PEqualBQP.Bits 3 → ℂ := fun a b => if PEqualBQP.dot a b then -1 else 1; let c₁ : PEqualBQP.Amp 3 := fun x => (if x 0 = 1 ∧ x 1 = 1 ∧ x 2 = 1 then (-1 : ℂ) else 1) / (Real.sqrt 2 : ℂ) ^ 3; let Xξ : PEqualBQP.Op 3 := Matrix.of (fun x y => if ∀ q : Fin 3, x q = y q + ξ q then (1 : ℂ) else 0); ∃ (C : PEqualBQP.Circuit 3) (u : ℂ), PEqualBQP.Circuit.IsClifford C ∧ Complex.normSq u = 1 ∧ u • PEqualBQP.Circuit.mat C = PEqualBQP.ccz * Xξ * PEqualBQP.ccz ∧ ∀ e : PEqualBQP.Bits 3, (u • PEqualBQP.Circuit.mat C).mulVec (fun x => sgn e x * c₁ x) = (sgn ξ e) • (fun x => sgn e x * c₁ x)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Single-copy CCZ twirl Clifford identity (k = 1 core of Section 3.2): shows that for every ξ ∈ Bits 3, the conjugated operator CCZ · X^ξ · CCZ lies in the 3-qubit Clifford group (realized explicitly by Z, CZ, X gates and a unit scalar u ∈ {±1}) and diagonalizes the entire orthogonal Pauli-Z error basis {Z^e c₁ : e ∈ Bits 3} of the CCZ magic state with exact eigenvalue (-1)^{ξ·e}. Enables random Clifford twirling to orthogonalize all Z^e errors using a single copy of CCZ per site.",
+      "sketch": "Since x₀ x₁ x₂ ⊕ (x₀ ⊕ ξ₀)(x₁ ⊕ ξ₁)(x₂ ⊕ ξ₂) has degree at most 2 in (x₀, x₁, x₂) for every ξ ∈ Bits 3, explicitly construct (u, C) for all 8 cases: [] for 000; [CZ 1 2, X 0] for 100 and its permutations for 010, 001; [Z 2, CZ 0 2, CZ 1 2, X 0, X 1] for 110 and permutations for 101, 011; and (-1, [Z 0, Z 1, Z 2, CZ 0 1, CZ 0 2, CZ 1 2, X 0, X 1, X 2]) for 111. Each circuit uses only Z, CZ, X (so IsClifford holds) and normSq u = 1; entrywise verification over Bits 3 proves u • C.mat = ccz * Xξ * ccz. Finally, ccz² = 1 and ccz commutes with Z^e, while X^ξ flips |x⟩ ↦ |x + ξ⟩ so shifting x ↦ x + ξ in Z^e c₁ extracts sgn e ξ = sgn ξ e.",
+      "dead": []
+    },
+    {
+      "id": "L-sim-46",
+      "program": "sim",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "(∀ (n : ℕ) (P P' : PEqualBQP.Op n) (u e : PEqualBQP.Amp n) (d : ℂ), P.conjTranspose = P → P * P = P → P'.conjTranspose = P' → P' * P' = P' → P' * P = P → P'.mulVec (d • u + e) = d • u + e → (∑ x : PEqualBQP.Bits n, Complex.normSq (u x)) = 1 → (∑ x : PEqualBQP.Bits n, star (e x) * u x) = 0 → (∑ x : PEqualBQP.Bits n, Complex.normSq (((1 - P').mulVec u) x)) ≤ 2 * Complex.normSq (1 - d) * (∑ x : PEqualBQP.Bits n, Complex.normSq (((1 - P).mulVec u) x)) + 2 * (∑ x : PEqualBQP.Bits n, Complex.normSq (e x))) ∧ (∀ (D : ℕ → ℝ) (δ : ℝ), 0 ≤ δ → (∀ j : ℕ, 0 ≤ D j) → D 0 ≤ 1 → (∀ j : ℕ, D (j + 1) ≤ (1 : ℝ) / 2 * D j + 2 * δ) → ∀ J : ℕ, D J ≤ ((1 : ℝ) / 2) ^ J + 4 * δ)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Single-copy orthogonal projection contraction lemma and geometric error recurrence (Section 3.2): proves (1) extending an orthogonal projector P to P' containing a noisy trial vector v = d • u + e yields ‖(1 - P') u‖² ≤ 2 |1 - d|² ‖(1 - P) u‖² + 2 ‖e‖², and (2) unrolling any non-negative recurrence D(j+1) ≤ (1/2) D(j) + 2δ with D(0) ≤ 1 and δ ≥ 0 yields D(J) ≤ 2^{-J} + 4δ for all J. With E|1-d|² ≤ 1/4 and E‖e‖² ≤ δ = (9/2) M 2^{-ℓ}, this yields residual bound ε_k ≤ 2^{-2k} + 18 M 2^{-ℓ} after J = 2k trials.",
+      "sketch": "First part (one-step projection contraction): let P' project onto span(im P, v) where v = d • u + e with e ⊥ u and ‖u‖ = 1. Since v ∈ im P' and im P ⊆ im P', ‖(1 - P') u‖^2 ≤ ‖(1 - P')(u - v)‖^2 ≤ ‖(1 - P)((1 - d) u - e)‖^2 ≤ 2 |1 - d|^2 ‖(1 - P) u‖^2 + 2 ‖e‖^2. When (d, e) comes from a fresh independent trial conditioned on past trials with E[|1 - d|^2 | past] ≤ 1/4 and E[‖e‖^2 | past] ≤ δ, taking conditional expectation yields D (j + 1) ≤ (1/2) D j + 2 δ; induction on J with D 0 ≤ 1 gives D J ≤ (1/2)^J + 4 δ.",
+      "dead": [],
+      "depends_on": [
+        "L-sim-45"
+      ]
+    },
+    {
+      "id": "L-sim-47",
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let x : ℝ := 61767 / 100000; let u : ℝ := 85672 / 100000; let b : ℝ := 57331 / 100000; let ρ : ℝ := 21507 / 100000; let y : ℝ → ℝ := fun z => Real.sqrt (1 - z ^ 2); let W : ℝ → ℝ := fun z => 2 * (z + y z); let L : ℝ → ℝ → ℝ := fun a z => 1 - a * z - y a * y z; let lam : ℝ := 4 * (1 - y u) / W u; let Cx : ℝ := 1 - Real.log (1 + (2 : ℝ) ^ (-lam)) / Real.log 2 - 4 * L x u / W u; lam < 1 ∧ (215077 : ℝ) / 1000000 < Cx ∧ (27225 : ℝ) / 1000000 < ((1 - b) * (ρ / 2) - 2 * L x b) / (1 + b)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] Exact rational constant certificate for the doubled approximate stabilizer rank exponent (Section 3.4 & Appendix A): proves unconditionally with zero external axioms that at rational parameters x = 0.61767, u = 0.85672, b = 0.57331, ρ = 0.21507 we have λ < 1, C_x(u) > 0.215077 > ρ, and ((1 - b)(ρ/2) - 2 L_x(b))/(1 + b) > 0.027225 (so rate/4 > 0.006806 per T state). Supplies the numerical certificate for the candidate doubled CCZ exponent 0.027224 and T exponent 0.006806 when paired with external planar compatible-cost inputs.",
+      "sketch": "Enclose y(x), y(u), y(b) by 20-digit rational brackets via Real.le_sqrt and Real.sqrt_le_iff with integer squares (verified by norm_num). Bound W(u) ∈ [Wlo, Whi] and λ ∈ [llo, lhi] with lhi ≈ 0.7056 < 1. Bound ln(z) = 2 ∑_{i < 15} v^{2i+1}/(2i+1) + R with v = (z-1)/(z+1) ∈ [0, 1/3] and 0 ≤ R ≤ 2 v^{31}/(31(1-v²)) via the geometric-series tail bound for Real.log((1+v)/(1-v)). Bound 2^{-llo} = exp(-llo · ln 2) above by the reciprocal of the degree-16 Taylor lower sum of exp(llo · ln 2), then round up to an 18-digit rational z_hi to certify Cx > 0.215077196 > 0.215077. Finally substitute the lower bounds on y(x), y(b) into L_x(b) to prove ((1-b)(ρ/2) - 2 L_x(b))/(1+b) > 0.027225286 > 0.027225.",
+      "dead": [],
+      "depends_on": [
+        "L-sim-44",
+        "L-sim-46"
+      ]
+    },
+    {
+      "id": "L-sim-48",
+      "program": "sim",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (x b γ : ℝ) (k ℓ N : ℕ) (H_W : ℝ → ℝ), 0 < x → x < 1 → 0 < b → b < 1 → 1 ≤ N → 0 < γ → let y : ℝ → ℝ := fun z => Real.sqrt (1 - z ^ 2); let L_x : ℝ → ℝ := fun z => 1 - x * z - y x * y z; let wire : ℝ → ℝ := fun η => 2 * (k : ℝ) * Real.sqrt (1 - 2 * η * (1 - L_x b) + η ^ 2) + 2 * (k : ℝ); (∀ η : ℝ, 0 < η → η < 1 → H_W η ≤ η * (2 * (k : ℝ) - (1 - b) * (2 * (k : ℝ) - (ℓ : ℝ)) + (1 + b) * Real.log (N : ℝ) / Real.log 2)) → (∀ η : ℝ, 0 < η → η < 1 → (x - η * b) ^ 2 + (y x - η * y b) ^ 2 = 1 - 2 * η * (1 - L_x b) + η ^ 2 ∧ 0 < 1 - 2 * η * (1 - L_x b) + η ^ 2 ∧ H_W η + wire η ≤ 4 * (k : ℝ) + η * ((1 + b) * Real.log (N : ℝ) / Real.log 2 - (1 - b) * (2 * (k : ℝ) - (ℓ : ℝ)) + 2 * (k : ℝ) * L_x b) + (k : ℝ) * η ^ 2) ∧ ((1 + b) * Real.log (N : ℝ) / Real.log 2 - (1 - b) * (2 * (k : ℝ) - (ℓ : ℝ)) + 2 * (k : ℝ) * L_x b ≤ -γ * (k : ℝ) → ∃ η : ℝ, 0 < η ∧ η < 1 ∧ H_W η + wire η ≤ 4 * (k : ℝ) - (η * γ / 2) * (k : ℝ))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar A: 2x Approx StabRank] One-sided planar cost contraction inequality (Section 3.4 Steps 3–4, explicitly parameterized by a compatible cost function H_W : ℝ → ℝ with ZERO hidden axioms): shows that if the scaled triangle cost satisfies H_W η ≤ η (2k - (1-b)(2k-ℓ) + (1+b) log₂ N) and the four connecting wires carry exact Euclidean length 2k ‖A_x - η A_b‖ + 2k, then (1) total cost is bounded by 4k + η[(1+b) log₂ N - (1-b)(2k-ℓ) + 2k L_x(b)] + k η², and (2) whenever the linear bracket is at most -γ k (γ > 0), there exists 0 < η < 1 achieving linear cost gap H_W η + wire η ≤ 4k - (η γ / 2) k. Isolates the exact quantitative core independently of external planar compatibility theorems.",
+      "sketch": "Since 0 < x, b < 1, both A_x = (x, y x) and A_b = (b, y b) lie on the unit circle (x² + y_x² = b² + y_b² = 1), giving (x - η b)² + (y x - η y b)² = 1 - 2η(1 - L_x b) + η². By AM–GM, x b + y x y b ≤ 1 so L_x b ≥ 0, hence 1 - 2η(1 - L_x b) + η² ≥ (1 - η)² > 0 for η ∈ (0, 1). Apply the elementary bound √(1 + t) ≤ 1 + t/2 (verified by squaring since RHS = 1 - η(1 - L_x b) + η²/2 > 0 and RHS² - (1 + t) = t²/4 ≥ 0) to get wire η ≤ 4k - 2kη + 2kη L_x b + kη²; adding H_W η cancels the ±2kη terms and yields the exact Step-3 bound. For Step 4, choose η = min (γ / 2) (1 / 2) ∈ (0, 1), so η ≤ γ / 2 gives η(-γ k) + k η² = -η(γ - η) k ≤ -(η γ / 2) k.",
+      "dead": [],
+      "depends_on": [
+        "L-sim-44",
+        "L-sim-47"
+      ]
+    },
+    {
+      "id": "L-deq-44",
+      "program": "deq",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (a b : ℤ) (t : ℕ), ((a : ℝ) + (b : ℝ) * Real.sqrt 2) / (Real.sqrt 2) ^ t ≤ 0 ↔ ((a ≤ 0 ∧ b ≤ 0) ∨ (a < 0 ∧ 0 < b ∧ 2 * b ^ 2 ≤ a ^ 2) ∨ (0 < a ∧ b < 0 ∧ a ^ 2 ≤ 2 * b ^ 2))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Denominator-free 1/2-threshold sign equivalence in Z[sqrt 2]: proves that dividing a + b*sqrt(2) by (sqrt 2)^t preserves nonpositivity for every t : N and reduces the sign test to exact integer comparisons and squares. Powers exact zero-rounding acceptance threshold decisions in sparse Walsh simulation (L-deq-49, L-deq-51).",
+      "sketch": "Since Real.sqrt 2 > 0, (Real.sqrt 2)^t > 0, so dividing preserves <= 0 and reduces the goal to (a : R) + (b : R) * Real.sqrt 2 <= 0. Split on the signs of a and b: when a <= 0 and b <= 0 the sum is trivially <= 0; when a >= 0 and b >= 0 with at least one positive the sum is > 0; when a < 0 and 0 < b rewrite to b*sqrt(2) <= -a and square both nonnegative sides to obtain 2*b^2 <= a^2 (using Real.sq_sqrt); symmetrically when 0 < a and b < 0 rewrite to a <= (-b)*sqrt(2) and square to obtain a^2 <= 2*b^2.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-45",
+      "program": "deq",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (F FT : PEqualBQP.Bits w →+ PEqualBQP.Bits w), (∀ z x : PEqualBQP.Bits w, ∑ i : Fin w, FT z i * x i = ∑ i : Fin w, z i * F x i) → let symp := fun (u v : PEqualBQP.Bits w × PEqualBQP.Bits w) => ∑ i : Fin w, (u.1 i * v.2 i + u.2 i * v.1 i); ∀ (a z a' z' : PEqualBQP.Bits w), F a = a → F a' = a' → ((a, z) + (a, FT z) = ((0 : PEqualBQP.Bits w), z + FT z)) ∧ symp (0, z + FT z) (a', z') = 0",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] X-span projection transpose residual orthogonality over GF(2): for any additive map F : Bits w ->+ Bits w and its GF(2) transpose FT, proves that replacing a Pauli (a, z) with F a = a by (a, FT z) produces a pure-Z residual (0, z + FT z) that symplectically commutes with every (a', z') satisfying F a' = a'. Supplies the algebraic orthogonality behind the 4^r * 2^bX key-compression map in L-deq-47.",
+      "sketch": "In characteristic 2 (Fin 2), a + a = 0, so (a, z) + (a, FT z) = (0, z + FT z). Expanding symp (0, z + FT z) (a', z') yields sum_i (z i + FT z i) * a' i = (sum_i z i * a' i) + (sum_i FT z i * a' i). Applying the transpose identity to the second sum turns it into sum_i z i * F a' i, which equals sum_i z i * a' i by F a' = a'. Adding the two identical Fin 2 sums gives 0.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-46",
+      "program": "deq",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (a z : PEqualBQP.Bits w), let chi : PEqualBQP.Bits w → PEqualBQP.Bits w → ℤ := fun f y => ∏ i : Fin w, (-1 : ℤ) ^ ((f i).val * (y i).val); let pauliOp : PEqualBQP.Bits w → PEqualBQP.Bits w → PEqualBQP.Op w := fun x p => Matrix.of fun i j => if i = j + x then Complex.I ^ (∑ k : Fin w, (x k).val * (p k).val) * (chi p j : ℂ) else 0; (∀ q : Fin w, let U := PEqualBQP.UniformLanguages.QGate.mat (PEqualBQP.UniformLanguages.QGate.H q); U * pauliOp a z * U.conjTranspose = (if a q = 1 ∧ z q = 1 then (-1 : ℂ) else 1) • pauliOp (Function.update a q (z q)) (Function.update z q (a q))) ∧ (∀ c t : Fin w, c ≠ t → let U := PEqualBQP.UniformLanguages.QGate.mat (PEqualBQP.UniformLanguages.QGate.CNOT c t); U * pauliOp a z * U.conjTranspose = (if a c = 1 ∧ z t = 1 ∧ a t = z c then (-1 : ℂ) else 1) • pauliOp (Function.update a t (a t + a c)) (Function.update z c (z c + z t)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact local {H, CNOT} Pauli conjugation formulas on PEqualBQP.UniformLanguages.QGate: proves H q swaps (a q, z q) with sign flip iff a q = 1 and z q = 1, and CNOT c t (c != t) updates a t += a c and z c += z t with sign flip iff a c = 1, z t = 1, and a t = z c. Connects Clifford circuit preprocessing directly to the Pauli-label dynamics used in pruned Walsh simulation.",
+      "sketch": "For H q, expand (U * pauliOp a z * U^H) i j using that onQubit q matH acts as matH on coordinate q and Kronecker delta on all j != q. Factor the sum over the four values of (x q, y q) in Fin 2 x Fin 2 and verify H I H = I, H X H = Z, H Z H = X, H Y H = -Y while the phase factor I^(sum a_k z_k) * chi z j adjusts solely on qubit q. For CNOT c t (c != t), use that U is a self-inverse permutation matrix sending basis vector |x> to |update x t (x t + x c)>; substitute indices directly into Matrix.mul_apply, compare X-shift (a t += a c), Z-character (z c += z t), and check the 16 cases of (a c, z c, a t, z t) in (Fin 2)^4 to verify the exact phase sign.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-47",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (w r : ℕ) (V : AddSubgroup (PEqualBQP.Bits w × PEqualBQP.Bits w)) (F FT : PEqualBQP.Bits w →+ PEqualBQP.Bits w) (H : AddSubgroup (PEqualBQP.Bits w)), let symp := fun (u v : PEqualBQP.Bits w × PEqualBQP.Bits w) => ∑ i : Fin w, (u.1 i * v.2 i + u.2 i * v.1 i); let R := {v : PEqualBQP.Bits w × PEqualBQP.Bits w | v ∈ V ∧ ∀ u ∈ V, symp v u = 0}; (∀ z x : PEqualBQP.Bits w, ∑ i : Fin w, FT z i * x i = ∑ i : Fin w, z i * F x i) → (∀ x : PEqualBQP.Bits w, ∃ v ∈ V, v.1 = F x) → (∀ v ∈ V, F v.1 = v.1) → Nat.card V = 4 ^ r * Nat.card R → (∀ v ∈ V, ∀ u ∈ V, symp (v.1, FT v.2) (u.1, FT u.2) = symp v u) ∧ {p : (PEqualBQP.Bits w × PEqualBQP.Bits w) × PEqualBQP.Bits w | ∃ v ∈ V, v.1 ∈ H ∧ p = ((v.1, FT v.2), v.1)}.ncard ≤ 4 ^ r * Nat.card H",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact 4^r * 2^bX fiber cardinality bound via X-projection transpose (from verified C2 key_rad and card_keys): given V <= Bits w x Bits w with symplectic radical R and |V| = 4^r * |R|, and a GF(2)-linear projection F onto X_V with transpose FT, proves both symplectic preservation on V and that {((a, FT z), a) | (a, z) in V and a in H} has ncard <= 4^r * |H| for every subgroup H <= Bits w.",
+      "sketch": "Symplectic preservation follows from L-deq-45 / the transpose identity: for v, u in V, F v.1 = v.1 and F u.1 = u.1 give sum_i (v.1 i * FT u.2 i + FT v.2 i * u.1 i) = sum_i (u.2 i * F v.1 i + v.2 i * F u.1 i) = symp v u. For the cardinality bound, define f : V ->+ (Bits w x Bits w) x Bits w by v |-> ((v.1, FT v.2), v.1). If v in R has v.1 = 0, then for every basis vector e_i there exists u in V with u.1 = F e_i, so (FT v.2) i = sum_j v.2 j * (F e_i) j = symp v u = 0; hence FT v.2 = 0 and f v = 0. Choose a preimage rep(p) in V for each p in the target set S, and map (p, c) in S x R to (rep(p) + c, p.2) in V x H. Injectivity holds because matching first components forces rep(p) + rep(b) in R and matching second components forces (rep(p) + rep(b)).1 = 0, whence f(rep(p) + rep(b)) = 0 and p = b, then c = e. Since 0 in R implies |R| >= 1, cancelling |R| from |S|*|R| <= |V|*|H| = 4^r*|R|*|H| yields S.ncard <= 4^r * Nat.card H.",
+      "dead": [],
+      "depends_on": [
+        "L-deq-45"
+      ]
+    },
+    {
+      "id": "L-deq-48",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (u d m : ℕ) (active : Fin m → PEqualBQP.Bits u) (mask : Fin m → PEqualBQP.Bits d) (code : PEqualBQP.Bits u → PEqualBQP.Bits u → ℤ) (valSign : Fin m → ℤ) (l : List (Fin m)) (T T' : (PEqualBQP.Bits u × PEqualBQP.Bits d) → ℤ × ℤ), let Key := PEqualBQP.Bits u × PEqualBQP.Bits d; let Table := Key → ℤ × ℤ; let scale := fun (k : ℤ) (v : ℤ × ℤ) => (k * v.1, k * v.2); let step := fun (T : Table) (g : Fin m) (p : Key) => let h := p + (active g, mask g); (if code (active g) p.1 = 0 then (2 * (T p).2, (T p).1) else T p) + scale (valSign g * code (active g) h.1) (T h); let span := fun l' : List (Fin m) => AddSubgroup.closure {f | f ∈ l'.map mask}; (∀ p : Key, p.2 ∈ span l → T p = T' p) → ∀ i : PEqualBQP.Bits u, l.foldl step T (i, 0) = l.foldl step T' (i, 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact zero-frequency Walsh pruning invariance (core local pruning lemma from verified B3): for any active/mask/code/valSign tables and any gate list l, if two DP tables T, T' agree on all keys p whose mask coordinate p.2 lies in span(l), then folding step along l yields identical outputs on every zero-frequency key (i, 0).",
+      "sketch": "Induct on l generalizing T and T'. Base case l = []: since 0 belongs to the subgroup span [], hypothesis gives T (i, 0) = T' (i, 0). Inductive step l = g :: rest: assume T and T' agree on span (g :: rest). For any p with p.2 in span rest, monotonicity gives p.2 in span (g :: rest), and since mask g in span (g :: rest), the shifted key h = p + (active g, mask g) also satisfies h.2 = p.2 + mask g in span (g :: rest). Thus T p = T' p and T h = T' h, so step T g p = step T' g p. Applying the induction hypothesis to rest concludes the proof.",
+      "dead": []
+    },
+    {
+      "id": "L-deq-49",
+      "program": "deq",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let W := PEqualBQP.UniformLanguages.Word; let S := Bool × W; let num := PEqualBQP.UniformLanguages.field; let pr := fun (a b : W) => num a.length ++ a ++ b; let encS := fun (p : S) => pr [p.1] p.2; let encSS := fun (p : S × S) => pr (encS p.1) (encS p.2); let bv := fun (l : W) => l.foldr (fun b n => (b.toNat : ℤ) + 2 * n) (0 : ℤ); let sv := fun (p : S) => (if p.1 then (-1 : ℤ) else 1) * bv p.2; ∃ (sbinAdd : S × S → S) (sbinNeg sbinDouble : S → S) (sbinLeSqrt2Zero : S × S → Bool), PEqualBQP.UniformLanguages.PolyTransduces encSS (fun p => encS (sbinAdd p)) ∧ PEqualBQP.UniformLanguages.PolyTransduces encS (fun p => encS (sbinNeg p)) ∧ PEqualBQP.UniformLanguages.PolyTransduces encS (fun p => encS (sbinDouble p)) ∧ PEqualBQP.UniformLanguages.PolyTransduces encSS (fun p => [sbinLeSqrt2Zero p]) ∧ ∀ a b : S, sv (sbinAdd (a, b)) = sv a + sv b ∧ sv (sbinNeg a) = -sv a ∧ sv (sbinDouble a) = 2 * sv a ∧ (sbinLeSqrt2Zero (a, b) = true ↔ (sv a : ℝ) + (sv b : ℝ) * Real.sqrt 2 ≤ 0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Polynomial-time signed binary bignum Z[sqrt 2] arithmetic and sign decider in UniformLanguages.PolyTransduces (exact TM0 projection of verified C1b): constructs sbinAdd, sbinNeg, sbinDouble, and sbinLeSqrt2Zero on S = Bool x Word under prefix-free pairing pr(a, b) = field(len a) ++ a ++ b, deciding (sv a) + (sv b)*sqrt(2) <= 0 exactly in polynomial time.",
+      "sketch": "Implement schoolbook little-endian unsigned binary binAdd, binSub, binLe, and binMul on Word using TM0 decodable prefix-framed combinators, then lift to sign-magnitude pairs S = Bool x Word: sbinNeg flips the sign bit, sbinDouble prepends false, sbinAdd compares magnitudes via binLe and dispatches to binAdd or binSub with the winning sign, and sbinLeSqrt2Zero computes the squares a^2 and 2*b^2 via binMul and binDouble and applies the denominator-free sign equivalence of L-deq-44. All four operations are exact projections of verified C1b.",
+      "dead": [],
+      "depends_on": [
+        "L-deq-44"
+      ]
+    },
+    {
+      "id": "L-deq-50",
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (w u d m : ℕ) (E : PEqualBQP.Bits u → PEqualBQP.Bits w × PEqualBQP.Bits w), (∀ i j, E (i+j)=E i+E j) → let B := PEqualBQP.Bits; let O := PEqualBQP.Op w; let Tb := B u×B d→ℤ×ℤ; let I := Complex.I; let r2 := Real.sqrt 2; let chi : ∀ {n}, B n→B n→ℤ := fun f y => ∏ i,(-1:ℤ)^((f i).val*(y i).val); let pO : B w→B w→O := fun a z => Matrix.of fun i j => if i=j+a then I^(∑ k,(a k).val*(z k).val)*(chi z j:ℂ) else 0; let P := fun i => pO (E i).1 (E i).2; let rt := fun (s:ℤ) (M:O) => (↑(Real.cos (Real.pi/8)):ℂ)•(1:O)+(-(s:ℂ)*↑(Real.sin (Real.pi/8))*I)•M; ∃ c : B u→B u→ℤ, (∀ i j,(c i j=0∧P i*P j=P j*P i)∨(c i j^2=1∧P i*P j=-(P j*P i)∧I•(P i*P j)=(c i j:ℂ)•P (j+i)))∧ ∀ (x:B w) (BF:B d→O) (fl:B d→B w) (s rs:Fin m→ℤ) (ac:Fin m→B u) (mk:Fin m→B d) (z:Fin m→B w) (q:Fin m) (L:List (Fin m)), let Z := fun g => pO 0 (z g); let A := fun g => (rs g:ℂ)•(P (ac g)*BF (mk g)*Z g); BF 0=1→(∀ a b,BF (a+b)=BF a*BF b)→(∀ a,(BF a).conjTranspose=BF a)→(∀ a i,BF a*P i=P i*BF a)→(∀ g a,Z g*BF a=BF a*Z g)→(∀ g i,Z g*P i=P i*Z g)→fl 0=0→Function.Injective fl→(∀ a i j,i≠j+fl a→BF a i j=0)→(∀ i a,(E i).1=fl a→fl a=0)→(∀ g,s g^2=1)→(∀ g,rs g^2=1)→let vs := fun g => s g*rs g*chi (z g) x; let ex := fun sg M => let U := L.foldr (fun g V => rt (sg g) (M g)*V) 1;(U.conjTranspose*((sg q:ℂ)•M q)*U).mulVec (PEqualBQP.ket x) x; let sc := fun (k:ℤ) (v:ℤ×ℤ) => (k*v.1,k*v.2); let st := fun (T:Tb) g p => let h:=p+(ac g,mk g);(if c (ac g) p.1=0 then (2*(T p).2,(T p).1) else T p)+sc (vs g*c (ac g) h.1) (T h); let pr := fun l (T:Tb) p => @ite _ (p.2 ∈ AddSubgroup.closure {f|f∈l.map mk}) (Classical.propDecidable _) (T p) 0; let T := (L.foldl (fun (a:List (Fin m)×Tb) g => (a.1.tail,pr a.1.tail (st a.2 g))) (L,pr L fun p => if p=(ac q,mk q) then (vs q,0) else 0)).2; let ans := ∑ i:B u,sc (if (E i).1=0 then chi (E i).2 x else 0) (T (i,0)); ex s A=(∑ y:B d,ex (fun g => vs g*chi (mk g) y) (fun g => P (ac g)))/(2:ℂ)^d∧ex s A=((ans.1:ℂ)+(ans.2:ℂ)*↑r2)/(↑r2:ℂ)^L.length",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Signed central-sector averaging and exact pruned (Z x Z) quantum expectation recovery (compact form of verified B3): for any linear Pauli family P i, commuting Hermitian involution family BF with injective flip disjoint from E's X support, and pure-Z phases Z g, proves that expct s A equals both the 2^d-sector average over Walsh characters chi (mk g) y and the exact Z[sqrt 2] value recovered from the future-span pruned DP table run L [] divided by (sqrt 2)^|L|. Note: the bilinear code coefficient acts solely as the anticommutation indicator/sign on E.",
+      "sketch": "Choose the GF(2)-bilinear symplectic phase code c for the linear Pauli family P i so P i * P j = P j * P i when c i j = 0 and I * (P i * P j) = c i j * P (j + i) when c i j = +-1. Commute each pure-Z factor Z g past all P and BF gates to act on |x> as eigenvalue chi (z g) x, absorbing Z g and rs g into valSign vs g = s g * rs g * chi (z g) x. Diagonalize the commuting involutions BF a in the Walsh character basis chi a y to split expct s A into the average over y in Bits d of sector expectations with signs vs g * chi (mk g) y; orthogonality (P i * BF f) x x = 0 for f != 0 isolates the f = 0 coefficient. By L-deq-48, future-span pruning preserves every (i, 0) entry of the exact Heisenberg (Z x Z) DP recurrence (doubling/swapping on c = 0, adding scaled anticommuting neighbor on c = +-1), and summing chi (E i).2 x on X-free entries recovers expct s A exactly divided by (sqrt 2)^|L|.",
+      "dead": [],
+      "depends_on": [
+        "L-deq-46",
+        "L-deq-47",
+        "L-deq-48"
+      ]
+    },
+    {
+      "id": "L-deq-51",
+      "program": "deq",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let W := PEqualBQP.UniformLanguages.Word;let B := PEqualBQP.Bits;let num := PEqualBQP.UniformLanguages.field; let pr := fun (a b:W) => num a.length++a++b; let enc := fun (p:List ℕ×List W) => pr (p.1.flatMap num) (p.2.foldr pr []); let bt : ∀ {d}, B d→W := fun v => List.ofFn fun i => decide (v i=1); let chi : ∀ {n}, B n→B n→ℤ := fun f y => ∏ i,(-1:ℤ)^((f i).val*(y i).val); let pO : ∀ {w}, B w→B w→PEqualBQP.Op w := fun a z => Matrix.of fun i j => if i=j+a then Complex.I^(∑ k,(a k).val*(z k).val)*(chi z j:ℂ) else 0; ∃ f : List ℕ×List W→Bool,PEqualBQP.UniformLanguages.PolyTransduces enc (fun p => [f p])∧ ∀ (w u d m:ℕ) (E:B u→B w×B w) (c:B u→B u→ℤ) (ac:Fin m→B u) (mk:Fin m→B d) (vs:Fin m→ℤ) (q:Fin m) (L:List (Fin m)) (x:B w) (bg:ℕ), (∀ i j,E (i+j)=E i+E j)→let P := fun i => pO (E i).1 (E i).2;let Tb := B u×B d→ℤ×ℤ; (∀ i j,(c i j=0∧P i*P j=P j*P i)∨(c i j^2=1∧P i*P j=-(P j*P i)∧Complex.I•(P i*P j)=(c i j:ℂ)•P (j+i)))→ (∀ g,vs g^2=1)→let sc := fun (k:ℤ) (v:ℤ×ℤ) => (k*v.1,k*v.2); let st := fun (T:Tb) g p => let h:=p+(ac g,mk g);(if c (ac g) p.1=0 then (2*(T p).2,(T p).1) else T p)+sc (vs g*c (ac g) h.1) (T h); let prn := fun l (T:Tb) p => @ite _ (p.2 ∈ AddSubgroup.closure {f|f∈l.map mk}) (Classical.propDecidable _) (T p) 0; let run := fun (pa fu:List (Fin m)) => (pa.foldl (fun (a:List (Fin m)×Tb) g => (a.1.tail,prn a.1.tail (st a.2 g))) (pa++fu,prn (pa++fu) fun p => if p=(ac q,mk q) then (vs q,0) else 0)).2; let ans := ∑ i:B u,sc (if (E i).1=0 then chi (E i).2 x else 0) (run L [] (i,0)); let e := fun (i j:Fin u) => if i=j then (1:Fin 2) else 0;let ng := fun g => decide (vs g=-1); let fb := fun (h:Fin u→B w) => (List.ofFn h).flatMap bt; (∀ pa fu,L=pa++fu→{p|run pa fu p≠0}.ncard≤bg)→(f ([w,u,d,L.length,bg],[fb (fun i=>(E (e i)).1)++fb (fun i=>(E (e i)).2),(L.map ac).flatMap bt,(L.map mk).flatMap bt,L.map ng,bt (ac q),bt (mk q),[ng q],bt x])=true↔(ans.1:ℝ)+(ans.2:ℝ)*Real.sqrt 2≤0)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Budgeted sparse pruned Walsh table PolyTransduces TM0 decider (compact form of verified C1b's sparseWalshDecide theorem): using prefix-free list encoding enc (ns, ws) = pr (ns.flatMap field) (ws.foldr pr []), constructs a single finite TM0 machine f deciding exact nonpositivity ans.1 + ans.2 * sqrt(2) <= 0 of the B3 pruned Walsh DP output whenever every prefix/suffix cut L = pa ++ fu satisfies live.ncard <= bg.",
+      "sketch": "Since enc (ns, ws) is bijectively and polytime decodable into the 5 naturals [w, u, d, |L|, bg] and 8 bit-words [basis, active, mask, neg, ac q, mk q, neg q, x], compose a polytime TM0 re-encoder translating enc into verified C1b's encI format with C1b's sparseWalshDecide TM0 machine. Internally, sparseWalshDecide maintains a sparse list of nonzero ((Bits u x Bits d) x (S x S)) entries capped by bg, computes the symplectic code on the fly from the linear Pauli basis, runs GF(2) Gaussian elimination for membership in span (future), updates entries via L-deq-49's exact signed binary Z[sqrt 2] arithmetic (justified by L-deq-48's pruning invariance), sums X-free (i, 0) entries weighted by chi (E i).2 x, and decides nonpositivity via sbinLeSqrt2Zero.",
+      "dead": [],
+      "depends_on": [
+        "L-deq-48",
+        "L-deq-49"
+      ]
+    },
+    {
+      "id": "L-sep-35",
+      "program": "sep",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "let bitDot : ∀ {n : ℕ}, PEqualBQP.Bits n → PEqualBQP.Bits n → ℕ := fun {n} s x => ∑ i : Fin n, (s i).1 * (x i).1; let paritySign : ℕ → ℝ := fun k => if k % 2 = 0 then 1 else -1; let F₁ : PEqualBQP.Bits 3 → ℝ := fun x => if x 0 = 1 ∧ x 1 = 1 ∧ x 2 = 1 then -1 else 1; ∀ s : PEqualBQP.Bits 3, |((1 : ℝ) / 8) * ∑ x : PEqualBQP.Bits 3, F₁ x * paritySign (bitDot s x)| = if s = 0 then (3 : ℝ) / 4 else (1 : ℝ) / 4",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact Walsh-Fourier spectrum of the single-block 3-bit AND phase function F₁(x) = (-1)^{x₀x₁x₂} on Bits 3: the DC coefficient (s = 0) has magnitude 6/8 = 3/4 and every non-zero frequency s ≠ 0 has magnitude 2/8 = 1/4. Because max_s |F̂₁(s)| = 3/4, tensoring m disjoint 3-bit blocks in F_m yields an L∞ Fourier bound (3/4)^m that pairs with the Clifford diagonal-difference ℓ₁ ≤ 1 bound (L-sep-38) via Hölder's inequality to drive the (3/4)^m decay in L-sep-39.",
+      "sketch": "Write F₁ x = 1 - 2 · 1_{x = (1,1,1)} on Bits 3. For s = 0, paritySign 0 = 1 so the sum equals 7 · 1 + (-1) = 6 and |(1/8) · 6| = 3/4. For s ≠ 0, pick i : Fin 3 with s i = 1 and pair each x with x ⊕ e_i to show ∑ x, paritySign (bitDot s x) = 0, leaving -2 · paritySign (bitDot s (1,1,1)) ∈ {2, -2} whose normalized magnitude is 1/4.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-36",
+      "program": "sep",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (w : ℕ) (q : Fin w) (M : PEqualBQP.Op w), let c0 : ℂ := ((1 / 2 : ℝ) : ℂ); let c1 : ℂ := ((1 / 2 - 1 / Real.sqrt 2 : ℝ) : ℂ); let c2 : ℂ := ((1 / Real.sqrt 2 : ℝ) : ℂ); Matrix.conjTranspose (PEqualBQP.Gate.T q).mat * M * (PEqualBQP.Gate.T q).mat = c0 • M + c1 • (Matrix.conjTranspose (PEqualBQP.Gate.Z q).mat * M * (PEqualBQP.Gate.Z q).mat) + c2 • (Matrix.conjTranspose (PEqualBQP.Gate.S q).mat * M * (PEqualBQP.Gate.S q).mat) ∧ Matrix.conjTranspose (PEqualBQP.Gate.Tdg q).mat * M * (PEqualBQP.Gate.Tdg q).mat = c0 • M + c1 • (Matrix.conjTranspose (PEqualBQP.Gate.Z q).mat * M * (PEqualBQP.Gate.Z q).mat) + c2 • (Matrix.conjTranspose (PEqualBQP.Gate.Sdg q).mat * M * (PEqualBQP.Gate.Sdg q).mat) ∧ |(1 / 2 : ℝ)| + |(1 / 2 - 1 / Real.sqrt 2 : ℝ)| + |(1 / Real.sqrt 2 : ℝ)| = Real.sqrt 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Exact Bennink quasiprobability channel decomposition for Heisenberg conjugation by T and T† on any qubit q of any w-qubit operator M: T† M T = (1/2) M + (1/2 - 1/√2) Z† M Z + (1/√2) S† M S, and analogously T M T† replaces S with S†, with exact ℓ₁ coefficient sum |1/2| + |1/2 - 1/√2| + |1/√2| = √2. Each outside T or T† gate therefore splits into three Clifford channels at multiplicative ℓ₁ cost √2, feeding directly into the linear lower bound L-sep-40.",
+      "sketch": "Compute entry (x, y) of (onQubit q g)† * M * (onQubit q g) for any diagonal single-qubit gate g = diag(1, α) with |α| = 1: it equals (if x q = y q then 1 else if x q = 0 then α else conj α) * M x y. Check all four cases of (x q, y q) ∈ {0, 1}²: on the diagonal, c0 + c1 + c2 = 1; for (0, 1), c0 - c1 + c2 * i = (1 + i)/√2 = omega (and -i gives star omega for Tdg/Sdg); for (1, 0), take conjugates. For the ℓ₁ norm, use 1 < √2 < 2 so 1/2 - 1/√2 < 0 and 1/2 + (1/√2 - 1/2) + 1/√2 = √2.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-37",
+      "program": "sep",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "let rotPi8 : ∀ {w : ℕ}, ℝ → PEqualBQP.Op w → PEqualBQP.Op w := fun {_} s P => ((Real.cos (Real.pi / 8) : ℝ) : ℂ) • (1 : PEqualBQP.Op _) + (((-s * Real.sin (Real.pi / 8) : ℝ) : ℂ) * Complex.I) • P; ∀ (w : ℕ) (A UΔ : PEqualBQP.Op w), Matrix.conjTranspose A = A → A * A = 1 → Matrix.conjTranspose UΔ = UΔ → UΔ * UΔ = 1 → let X : PEqualBQP.Op w := A * UΔ; let J : PEqualBQP.Op w := X * X; Matrix.conjTranspose J = -J → J * J = -1 → let D : PEqualBQP.Op w := ((1 / Real.sqrt 2 : ℝ) : ℂ) • (1 + J); Matrix.conjTranspose D * D = 1 ∧ rotPi8 (-1) UΔ * A * rotPi8 1 UΔ = ((1 / Real.sqrt 2 : ℝ) : ℂ) • A + (((Real.sqrt 2 - 1) / 2 : ℝ) : ℂ) • (A * D) + (((-1 / 2 : ℝ) : ℂ) * Complex.I) • (X * D) ∧ |(1 / Real.sqrt 2 : ℝ)| + |((Real.sqrt 2 - 1) / 2 : ℝ)| + |(-1 / 2 : ℝ)| = Real.sqrt 2",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Conditional 3-term interleaved-deletion matrix identity with coefficient ℓ₁-norm √2: whenever Hermitian involutions A and UΔ satisfy that J = (A UΔ)² is anti-Hermitian with J² = -1, the operator D = (1/√2)(I + J) is unitary and conjugating A by rotPi8(1, UΔ) expands as (1/√2) A + ((√2 - 1)/2) (A D) + (-i/2) (A UΔ D) with |1/√2| + |(√2 - 1)/2| + |-1/2| = √2. This is strictly a conditional algebraic identity (it assumes J† = -J and J² = -1 rather than deriving a (√2)^k multi-deletion circuit bound; the unconditional multi-deletion bound in L-sep-42 pays (1 + 1/√2)^k).",
+      "sketch": "For unitarity of D, expand D† D = (1/2)(1 + J†)(1 + J) = (1/2)(1 - J)(1 + J) = (1/2)(1 - J²) = 1. For the conjugation identity, expand rotPi8 (-1) UΔ * A * rotPi8 1 UΔ using c = cos(π/8), s = sin(π/8), 2cs = sin(π/4) = 1/√2, c² = (1 + 1/√2)/2, and s² = (1 - 1/√2)/2 to get c² A + s² (UΔ A UΔ) + i c s (UΔ A - A UΔ). Using A² = UΔ² = 1 and J = A UΔ A UΔ with J² = -1, observe UΔ A UΔ = A J, UΔ A = -A UΔ J = -X J, and rewrite both sides in the span of A, A J, X, X J using D = (1/√2)(1 + J) and X D = (1/√2)(X + X J). Finally, √2 > 1 gives (√2 - 1)/2 > 0, so the absolute-value sum is 1/√2 + (√2 - 1)/2 + 1/2 = √2.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-38",
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let padZero : ∀ {n a : ℕ}, PEqualBQP.Bits n → PEqualBQP.Bits (n + a) := fun {n _} x i => if h : i.1 < n then x ⟨i.1, h⟩ else 0; let xorBits : ∀ {n : ℕ}, PEqualBQP.Bits n → PEqualBQP.Bits n → PEqualBQP.Bits n := fun {_} x y i => x i + y i; let bitDot : ∀ {n : ℕ}, PEqualBQP.Bits n → PEqualBQP.Bits n → ℕ := fun {n} s x => ∑ i : Fin n, (s i).1 * (x i).1; let paritySign : ℕ → ℝ := fun k => if k % 2 = 0 then 1 else -1; ∀ (n a : ℕ) (C : PEqualBQP.Circuit (n + a)), C.IsClifford → ∀ h : PEqualBQP.Bits n, let d : PEqualBQP.Bits n → ℂ := fun x => C.mat (padZero x) (padZero x); ∑ s : PEqualBQP.Bits n, Real.sqrt (Complex.normSq (((1 / ((2 ^ n : ℕ) : ℝ) : ℝ) : ℂ) * ∑ x : PEqualBQP.Bits n, star (d x) * d (xorBits x h) * (paritySign (bitDot s x) : ℂ))) ≤ 1",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Ancilla-general Clifford diagonal-difference Fourier ℓ₁ ≤ 1 bound: for any Clifford circuit C on n input qubits plus a arbitrary zero-initialized ancillas and any shift h ∈ Bits n, setting d(x) = ⟨padZero x | C | padZero x⟩, the Walsh-Fourier ℓ₁ norm of x ↦ conj(d(x)) · d(x ⊕ h) is at most 1. This isolates the stabilizer-state quadratic-phase structure in the zero-ancilla projection and directly enables the single-Clifford F_m correlation decay (L-sep-39) without restricting ancilla count.",
+      "sketch": "Insert the Pauli projector |padZero x⟩⟨padZero x| = 2^{-(n+a)} ∑_z (-1)^{z·padZero x} Z^z into conj(d x) * d (x ⊕ h) to express each shifted product as an average of ⟨padZero x| C† Z^z X^{(h, 0^a)} C X^{(h, 0^a)} |padZero x⟩. Since Clifford conjugation normalizes the Pauli group (up to global phase ±1, ±i; equivalently double-index Choi affine support with global phase), each inner term is either zero or a unit-modulus scalar times a single Walsh character, so the sum of Fourier magnitudes is bounded by 1.",
+      "dead": []
+    },
+    {
+      "id": "L-sep-39",
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let padZero : ∀ {n a : ℕ}, PEqualBQP.Bits n → PEqualBQP.Bits (n + a) := fun {n _} x i => if h : i.1 < n then x ⟨i.1, h⟩ else 0; let f3XOR : ∀ (m : ℕ), PEqualBQP.Bits (3 * m) → Bool := fun m x => decide ((∑ j : Fin m, (x ⟨3 * j.1, Nat.lt_of_lt_of_le (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _))) (Nat.mul_le_mul_left 3 j.2)⟩).1 * (x ⟨3 * j.1 + 1, Nat.lt_of_lt_of_le (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)) (Nat.mul_le_mul_left 3 j.2)⟩).1 * (x ⟨3 * j.1 + 2, Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.mul_le_mul_left 3 j.2)⟩).1) % 2 = 1); let Fm : ∀ (m : ℕ), PEqualBQP.Bits (3 * m) → ℝ := fun m x => if f3XOR m x = true then -1 else 1; ∀ (m a : ℕ) (C : PEqualBQP.Circuit (3 * m + a)), C.IsClifford → let d : PEqualBQP.Bits (3 * m) → ℂ := fun x => C.mat (padZero x) (padZero x); Real.sqrt (Complex.normSq (((1 / ((2 ^ (3 * m) : ℕ) : ℝ) : ℝ) : ℂ) * ∑ x : PEqualBQP.Bits (3 * m), (Fm m x : ℂ) * d x)) ≤ ((3 : ℝ) / 4) ^ m",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Ancilla-general single-Clifford correlation decay on the m-block 3-AND-XOR parity function F_m: for any Clifford circuit C on 3m + a qubits with arbitrary ancillas a, the normalized correlation |E_{x ∈ Bits (3m)} F_m(x) ⟨padZero x | C | padZero x⟩| is at most (3/4)^m. This exponential decay is the core stabilizer-inapproximability engine behind both the free third-level-core T-count bound (L-sep-40) and the interleaved π/8-deletion bound (L-sep-42).",
+      "sketch": "Do NOT bound the Walsh ℓ1 norm of d directly (CZ already has ‖d̂‖_1 = 2 > 1). Instead square the correlation |E_x F_m(x) d(x)|^2 = E_h E_x F_m(x) F_m(x ⊕ h) conj(d(x)) d(x ⊕ h). For each fixed shift h, apply L-sep-38 (Fourier ℓ1 norm of conj(d(x)) d(x ⊕ h) is ≤ 1) so the inner x-expectation is bounded by max_s |Walsh_s(Δ_h F_m)|. Since Δ_h F_m factors across m independent 3-bit blocks where each single-block derivative Δ_{h_j} F_1 has maximum Walsh amplitude 1 (when h_j = 0) or 1/2 (for the 7 nonzero h_j), averaging over h_j gives average (1 + 7 * (1/2)) / 8 = 9/16, tensoring across m blocks gives (9/16)^m, and taking the square root yields (3/4)^m.",
+      "dead": [],
+      "depends_on": [
+        "L-sep-35",
+        "L-sep-38"
+      ]
+    },
+    {
+      "id": "L-sep-40",
+      "program": "sep",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let B := PEqualBQP.Bits; let padZero {n a : ℕ} (x : B n) : B (n + a) := fun i => if h : i.1 < n then x ⟨i.1, h⟩ else 0; let xorBits {n : ℕ} (x y : B n) : B n := fun i => x i + y i; let bitDot {n : ℕ} (s x : B n) : ℕ := ∑ i, (s i).1 * (x i).1; let paritySign (k : ℕ) : ℝ := if k % 2 = 0 then 1 else -1; let f3XOR (m : ℕ) (x : B (3 * m)) : Bool := decide ((∑ j : Fin m, let h : 3 * j.1 + 3 ≤ 3 * m := Nat.mul_le_mul_left 3 j.2; (x ⟨3 * j.1, Nat.le_of_succ_le (Nat.le_of_succ_le h)⟩).1 * (x ⟨3 * j.1 + 1, Nat.le_of_succ_le h⟩).1 * (x ⟨3 * j.1 + 2, h⟩).1) % 2 = 1); let Fm (m : ℕ) (x : B (3 * m)) : ℝ := if f3XOR m x then -1 else 1; let pauliOp {w : ℕ} (a b : B w) : PEqualBQP.Op w := Matrix.of fun y x => if y = xorBits x a then Complex.I ^ bitDot a b * (paritySign (bitDot b x) : ℂ) else 0; let isThirdLevelCore {w : ℕ} (D : PEqualBQP.Op w) : Prop := D.conjTranspose * D = 1 ∧ ∀ a b : B w, ∃ (C : PEqualBQP.Circuit w) (θ : ℝ), C.IsClifford ∧ D.conjTranspose * pauliOp a b * D = Complex.exp (Complex.I * (θ : ℂ)) • C.mat; ∀ (m a k : ℕ) (D : PEqualBQP.Op (3 * m + a)) (Cpre Cpost : PEqualBQP.Circuit (3 * m + a)) (q : Fin (3 * m + a)), isThirdLevelCore D → Cpre.tCount + Cpost.tCount ≤ k → let U := Cpost.mat * D * Cpre.mat; let g (x : B (3 * m)) : ℝ := ((U.conjTranspose * PEqualBQP.onQubit q PEqualBQP.matZ * U) (padZero x) (padZero x)).re; |(1 / ((2 ^ (3 * m) : ℕ) : ℝ)) * ∑ x : B (3 * m), Fm m x * g x| ≤ (Real.sqrt 2) ^ k * ((3 : ℝ) / 4) ^ m ∧ ((∀ x : B (3 * m), (1 : ℝ) / 3 ≤ Fm m x * g x) → 16 ^ m ≤ 9 * 2 ^ k * 9 ^ m)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Free third-level Clifford-hierarchy core linear T-count lower bound on f_m: for any unitary D on 3m + a qubits that maps every Pauli operator into a Clifford up to global phase (including any free commuting T-layer or CCZ layer), sandwiching D between circuits Cpre and Cpost with Cpre.tCount + Cpost.tCount ≤ k yields readout bias |E_x F_m(x) g(x)| ≤ (√2)^k · (3/4)^m on zero-ancilla inputs. Whenever F_m(x) g(x) ≥ 1/3 pointwise, squaring forces the exact integer bound 16^m ≤ 9 · 2^k · 9^m (k ≥ m·log₂(16/9) - log₂ 9 ≈ 0.830m - 3.170), giving an Ω(m) lower bound on outside T/T† gates.",
+      "sketch": "Apply the Bennink conjugation decomposition (L-sep-36) recursively to every T and T† gate in Cpost, expanding Cpost.mat† * Z_q * Cpost.mat into a complex linear combination of Clifford conjugates of Z_q (hence phased Pauli operators) whose coefficient ℓ₁ sum is at most (√2)^{Cpost.tCount}. Conjugate each Pauli operator through D using isThirdLevelCore D to obtain a phased Clifford operator C_j.mat, then expand conjugation by Cpre.mat via L-sep-36 again at cost (√2)^{Cpre.tCount}. For each resulting Clifford term C', apply the single-Clifford correlation decay L-sep-39 (since Re(e^{iθ} E_x F_m d) ≤ |E_x F_m d| ≤ (3/4)^m) and combine by the triangle inequality. For the integer threshold, average 1/3 ≤ F_m(x) g(x) to get 1/3 ≤ (√2)^k (3/4)^m, clear denominators to 4^m ≤ 3 (√2)^k 3^m, and square both sides.",
+      "dead": [],
+      "depends_on": [
+        "L-sep-36",
+        "L-sep-39"
+      ]
+    },
+    {
+      "id": "L-sep-41",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let B := PEqualBQP.Bits; ∀ m : ℕ, let w := 3 * m + 1; let wk : Fin w := ⟨3 * m, Nat.lt_succ_self _⟩; let f3 (x : B (3 * m)) : Bool := decide ((∑ j : Fin m, let h : 3 * j.1 + 3 ≤ 3 * m := Nat.mul_le_mul_left 3 j.2; (x ⟨3 * j.1, Nat.le_of_succ_le (Nat.le_of_succ_le h)⟩).1 * (x ⟨3 * j.1 + 1, Nat.le_of_succ_le h⟩).1 * (x ⟨3 * j.1 + 2, h⟩).1) % 2 = 1); let dot (s x : B w) := ∑ i, (s i).1 * (x i).1; let P (a b : B w) : PEqualBQP.Op w := Matrix.of fun y x => if y = fun i => x i + a i then Complex.I ^ dot a b * (if dot b x % 2 = 0 then (1 : ℂ) else -1) else 0; let R (s : ℝ) (M : PEqualBQP.Op w) : PEqualBQP.Op w := ((Real.cos (Real.pi / 8) : ℝ) : ℂ) • 1 + (((-s * Real.sin (Real.pi / 8) : ℝ) : ℂ) * Complex.I) • M; let cr (u v : B w × B w) (q : Fin w) : ℕ := (u.1 q).1 * (v.2 q).1 + (u.2 q).1 * (v.1 q).1; let si (u v : B w × B w) : ZMod 2 := ((∑ q, cr u v q : ℕ) : ZMod 2); let Zw := PEqualBQP.onQubit wk PEqualBQP.matZ; ∃ (C : PEqualBQP.Circuit w) (t : ℕ) (ax : Fin t → B w × B w) (sg : Fin t → ℝ) (Cf : PEqualBQP.Circuit w) (qA : B w × B w) (qS θ0 : ℝ), C.tCount = 12 * m ∧ t = 12 * m ∧ Cf.IsClifford ∧ (∀ j, sg j = 1 ∨ sg j = -1) ∧ (qS = 1 ∨ qS = -1) ∧ (∀ x : B w, ∃ θ : ℝ, C.mat.mulVec (PEqualBQP.ket x) = Complex.exp (Complex.I * (θ : ℂ)) • PEqualBQP.ket (Function.update x wk (x wk + if f3 (fun i => x ⟨i.1, Nat.lt_succ_of_lt i.2⟩) then (1 : Fin 2) else 0))) ∧ (∀ inp : B (3 * m), let x0 : B w := fun i => if h : i.1 < 3 * m then inp ⟨i.1, h⟩ else 0; ((C.mat.conjTranspose * Zw * C.mat) x0 x0).re = if f3 inp then -1 else 1) ∧ C.mat = Complex.exp (Complex.I * (θ0 : ℂ)) • (Cf.mat * (List.ofFn fun j => R (sg j) (P (ax j).1 (ax j).2)).foldl (fun a M => M * a) 1) ∧ Cf.mat.conjTranspose * Zw * Cf.mat = (qS : ℂ) • P qA.1 qA.2 ∧ (∀ j i, i ≠ wk → (ax j).1 i = 0) ∧ (∀ i, i ≠ wk → qA.1 i = 0) ∧ (∀ j1 j2, si (ax j1) (ax j2) = ((cr (ax j1) (ax j2) wk : ℕ) : ZMod 2)) ∧ (∀ j, si (ax j) qA = ((cr (ax j) qA wk : ℕ) : ZMod 2)) ∧ (1 ≤ m → ∃ j1 j2, si (ax j1) (ax j2) = 1)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Rank-2 single-work-qubit counterexample to naive low-rank easiness on f_m: for every m : ℕ, there exists an exact circuit C on 3m + 1 qubits with C.tCount = 12m that flips the single work qubit wk by f3XOR m inp (up to phase), realizes exact Z_wk expectation Fm m inp on zero-initialized wk, and compiles into t = 12m π/8 Pauli rotations followed by a Clifford Cfin such that every rotation axis and the conjugated readout axis qA have X-support confined solely to {wk}. Consequently all symplectic Gram inner products depend solely on wk (at most rank 2 over ZMod 2), yet for m ≥ 1 the axes contain a non-commuting pair—showing that bounded symplectic rank alone does not prevent exact computation of f_m with O(m) T-gates, contrasting with the free single-layer linear lower bound in L-sep-40 and L-sep-42.",
+      "sketch": "Build a 3-input-plus-target C³X block gadget using 12 T/T† gates (two paired 6-T/T† controlled-phase layers sandwiched by H on wk, or equivalently a 4-T/6-T relative-phase decomposition paired so residual phases cancel while accumulating the exact phase-free bit flip x_wk ↦ x_wk ⊕ x₀x₁x₂) whose non-Clifford gates push through Cliffords into 12 π/8 Pauli rotations with X-support only on wk (since input qubits 3j, 3j+1, 3j+2 only ever act as controls and see Z-type Pauli factors when propagating through CNOT/CZ/T). Concatenate the m disjoint blocks on the shared work qubit wk to get C.tCount = 12m and t = 12m, verify the computational-basis action and Z_wk expectation inductively, check Cfin† Z_wk Cfin = ±P(qA) with qA.1 supported on {wk}, deduce the wk-only symplectic inner product formulas directly from vanishing X-coordinates away from wk, and exhibit two non-commuting rotations (one X-type and one Z/Y-type on wk) when 1 ≤ m.",
+      "dead": [],
+      "depends_on": [
+        "L-sep-35"
+      ]
+    },
+    {
+      "id": "L-sep-42",
+      "program": "sep",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let B := PEqualBQP.Bits; let padZero {n a : ℕ} (x : B n) : B (n + a) := fun i => if h : i.1 < n then x ⟨i.1, h⟩ else 0; let dot {n : ℕ} (s x : B n) := ∑ i, (s i).1 * (x i).1; let f3XOR (m : ℕ) (x : B (3 * m)) : Bool := decide ((∑ j : Fin m, let h : 3 * j.1 + 3 ≤ 3 * m := Nat.mul_le_mul_left 3 j.2; (x ⟨3 * j.1, Nat.le_of_succ_le (Nat.le_of_succ_le h)⟩).1 * (x ⟨3 * j.1 + 1, Nat.le_of_succ_le h⟩).1 * (x ⟨3 * j.1 + 2, h⟩).1) % 2 = 1); let Fm (m : ℕ) (x : B (3 * m)) : ℝ := if f3XOR m x then -1 else 1; let pauliOp {w : ℕ} (a b : B w) : PEqualBQP.Op w := Matrix.of fun y x => if y = fun i => x i + a i then Complex.I ^ dot a b * (if dot b x % 2 = 0 then (1 : ℂ) else -1) else 0; let rotPi8 {w : ℕ} (s : ℝ) (P : PEqualBQP.Op w) : PEqualBQP.Op w := ((Real.cos (Real.pi / 8) : ℝ) : ℂ) • 1 + (((-s * Real.sin (Real.pi / 8) : ℝ) : ℂ) * Complex.I) • P; ∀ (m a t k : ℕ) (axes : Fin t → B (3 * m + a) × B (3 * m + a)) (signs : Fin t → ℝ) (S : Finset (Fin t)) (Cfin : PEqualBQP.Circuit (3 * m + a)) (q : Fin (3 * m + a)), Cfin.IsClifford → (∀ j, signs j = 1 ∨ signs j = -1) → S.card ≤ k → (∀ i j, i ∉ S → j ∉ S → pauliOp (axes i).1 (axes i).2 * pauliOp (axes j).1 (axes j).2 = pauliOp (axes j).1 (axes j).2 * pauliOp (axes i).1 (axes i).2) → let U := Cfin.mat * (List.ofFn fun j => rotPi8 (signs j) (pauliOp (axes j).1 (axes j).2)).foldl (fun acc M => M * acc) 1; let g (x : B (3 * m)) : ℝ := ((U.conjTranspose * PEqualBQP.onQubit q PEqualBQP.matZ * U) (padZero x) (padZero x)).re; |(1 / ((2 ^ (3 * m) : ℕ) : ℝ)) * ∑ x : B (3 * m), Fm m x * g x| ≤ (1 + 1 / Real.sqrt 2) ^ k * ((3 : ℝ) / 4) ^ m",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar C: Resource Dichotomy & 4^r*2^bX Pruning] Interleaved-deletion linear lower bound for arbitrary π/8 Pauli rotation lists on f_m: if deleting at most k rotations (indexed by S) from a list of t rotations exp(-i s_j (π/8) P_j) leaves a pairwise-commuting core, then after any final Clifford Cfin and any Z_q readout with arbitrary ancillas a, the correlation satisfies |E_x F_m(x) g(x)| ≤ (1 + 1/√2)^k · (3/4)^m. This generalizes the pre/post split in L-sep-40 to arbitrarily interleaved deletions (such as the non-commuting wk rotations in L-sep-41) and enforces k ≥ m · log(4/3)/log(1 + 1/√2) - O(1) ≈ 0.538m - O(1) deleted rotations for 1/3-bias computation of f_m.",
+      "sketch": "Simultaneously diagonalize the pairwise-commuting core Pauli operators {P_j : j ∉ S} by a Clifford circuit W so each surviving rotation becomes a diagonal Z-type π/8 rotation, hence a single-qubit T/T† conjugated by CNOT/H, forming a commuting third-level-hierarchy product D. Expand each deleted rotation j ∈ S using the exact identity rotPi8(±1, P_j) = cos(π/8) I ∓ i sin(π/8) P_j (or conjugate Pauli observables through rotPi8(±1, P_j) using cos²(π/8) M + sin²(π/8) P_j M P_j ± i cos(π/8) sin(π/8) [P_j, M], whose coefficient ℓ₁ sum is cos²(π/8) + sin²(π/8) + 2 cos(π/8) sin(π/8) = 1 + sin(π/4) = 1 + 1/√2!). Commute every inserted Pauli P_j through the surviving commuting rotations via the Clifford-image property (or insert directly into the core Clifford product), reducing the full expectation to a linear combination of single-Clifford correlations with total ℓ₁ weight ≤ (1 + 1/√2)^k. Apply L-sep-39 to each term and sum by the triangle inequality.",
+      "dead": [],
+      "depends_on": [
+        "L-sep-39"
+      ]
+    },
+    {
+      "id": "L-bar-34",
+      "program": "bar",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ n : ℕ, 1 ≤ n → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun x => (-1 : ℂ) ^ PEqualBQP.weight x * t x; let D : Matrix (Fin 2) (Fin 2) ℂ := ((1 : ℂ) / (Real.sqrt 2 : ℂ)) • (PEqualBQP.matX + !![0, -Complex.I; Complex.I, 0]); ((1 : ℂ) / (2 : ℂ) ^ (n - 1)) • (∑ s : PEqualBQP.Bits n, if PEqualBQP.weight s % 2 = 0 then Matrix.of (fun y x : PEqualBQP.Bits n => ∏ i : Fin n, if s i = 1 then D (y i) (x i) else if y i = x i then (1 : ℂ) else 0) else 0) = Matrix.of (fun y x : PEqualBQP.Bits n => t y * star (t x) + tz y * star (tz x))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Even-weight D = (X + Y)/√2 twirl projector identity: for every n ≥ 1, averaging the Kronecker product ∏_{i : s_i = 1} D_i over all 2^{n-1} even-weight subsets s : Bits n yields the exact rank-2 magic-plane projector P_* = |t⟩⟨t| + |tz⟩⟨tz|, where |t⟩ = magicT n and |tz⟩ = Z^{⊗n}|t⟩ are the ±1 eigenstates of D^{⊗n} on every even-weight subset. Provides the exact operator identity underlying the single-bit dual-copy readout test.",
+      "sketch": "First observe D = !![0, star omega; omega, 0], since (1 + I)/√2 = omega and (1 - I)/√2 = star omega. Thus for every a, b : Fin 2, (1 + D)_{a,b}/2 = T_a * star (T_b) and (1 - D)_{a,b}/2 = (Z T)_a * star ((Z T)_b) where T = ![1/√2, omega/√2] and Z T = ![1/√2, -omega/√2]. Expanding the products over i : Fin n via Finset.prod_add gives t y * star (t x) = 2^{-n} ∑_s K_s(y, x) and tz y * star (tz x) = 2^{-n} ∑_s (-1)^{weight s} K_s(y, x), where K_s(y, x) = ∏_i (if s i = 1 then D (y i) (x i) else δ_{y i, x i}). Adding the two equations cancels odd-weight terms (1 + (-1)^{weight s} = 0) and doubles even-weight terms (1 + 1 = 2), leaving 2^{-(n-1)} ∑_{weight s even} K_s(y, x).",
+      "dead": []
+    },
+    {
+      "id": "L-bar-35",
+      "program": "bar",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "let D : Matrix (Fin 2) (Fin 2) ℂ := ((1 : ℂ) / (Real.sqrt 2 : ℂ)) • (PEqualBQP.matX + !![0, -Complex.I; Complex.I, 0]); let U : PEqualBQP.Circuit 2 := [PEqualBQP.Gate.CNOT 0 1] ++ List.replicate 7 (PEqualBQP.Gate.T 0) ++ [PEqualBQP.Gate.T 1, PEqualBQP.Gate.CNOT 0 1] ++ List.replicate 7 (PEqualBQP.Gate.T 1) ++ [PEqualBQP.Gate.CNOT 0 1, PEqualBQP.Gate.H 0]; Matrix.conjTranspose (PEqualBQP.Circuit.mat U) * Matrix.diagonal (fun x : PEqualBQP.Bits 2 => if x 0 = 0 then (1 : ℂ) else 0) * PEqualBQP.Circuit.mat U = ((1 : ℂ) / 2) • (1 + Matrix.of (fun y x : PEqualBQP.Bits 2 => D (y 0) (x 0) * D (y 1) (x 1)))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Pairwise D ⊗ D positive-eigenspace {H, T, CNOT} macro identity: the 19-gate {H, T, CNOT}-only circuit U implementing (H ⊗ I) · CX · (I ⊗ T^7) · CX · (T^7 ⊗ T) · CX (in PEqualBQP.Circuit.mat head-acts-first order) maps the +1 eigenspace of D ⊗ D exactly onto the |0⟩ subspace of qubit 0, i.e., U† · (|0⟩⟨0| ⊗ I) · U = (I + D ⊗ D)/2. Enables compiling each even-weight D_S measurement in the dual-copy test using only {H, T, CNOT}.",
+      "sketch": "Write out the 19-gate {H, T, CNOT} circuit U = [CNOT 0 1] ++ replicate 7 (T 0) ++ [T 1, CNOT 0 1] ++ replicate 7 (T 1) ++ [CNOT 0 1, H 0] (head acts first, matching (H ⊗ I) CX (I ⊗ T^7) CX (T^7 ⊗ T) CX). After the first CNOT, basis state |a, b⟩ maps to |a, a ⊕ b⟩; the diagonal phase macro T_0^7 T_1 CNOT_{0,1} T_1^7 CNOT_{0,1} applies phase ω^{-a + (a ⊕ b) - b} = ω^{-2ab} = (-i)^{ab} on the post-CNOT bits (equivalently diag(1, 1, 1, -i) up to qubit relabeling), and the final H 0 projects onto the positive eigenspace of D ⊗ D spanned by (|00⟩ + i|11⟩)/√2 and (|01⟩ + |10⟩)/√2.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-36",
+      "program": "bar",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (A : PEqualBQP.Op n), 1 ≤ n → Matrix.conjTranspose A = A → Matrix.trace A = 1 → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun x => (-1 : ℂ) ^ PEqualBQP.weight x * t x; let P : PEqualBQP.Op n := Matrix.of (fun y x => t y * star (t x) + tz y * star (tz x)); let E : PEqualBQP.Op n := ((1 : ℂ) / 2) • (1 + P); let fst : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.castAdd n i); let snd : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.natAdd n i); let kron : PEqualBQP.Op n → PEqualBQP.Op n → PEqualBQP.Op (n + n) := fun X Y => Matrix.of (fun y x => X (fst y) (fst x) * Y (snd y) (snd x)); let sw : PEqualBQP.Op (n + n) := Matrix.of (fun y x => if fst y = snd x ∧ snd y = fst x then (1 : ℂ) else 0); let M : PEqualBQP.Op (n + n) := ((3 : ℂ) / 4) • kron E E + ((1 : ℂ) / 16) • (1 - sw); (Matrix.trace (M * kron A A)).re = (3 * (1 + (Matrix.trace (P * A)).re) ^ 2 + 1 - ∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, Complex.normSq (A i j)) / 16",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Dual-copy acceptance polynomial for arbitrary trace-1 Hermitian (possibly indefinite/signed) surrogate operators A: applying the single-bit readout effect M_n = (3/4) E⊗E + (1/16)(I - SWAP) with E = (I + P_*)/2 to two identical copies A ⊗ A yields exact real score (3(1 + Re Tr(P_* A))^2 + 1 - ||A||_F^2) / 16, where the negative-SWAP term automatically penalizes excessive Hilbert–Schmidt norm without any positivity or coefficient bound.",
+      "sketch": "Using the bijection Bits (n + n) ≃ Bits n × Bits n given by (fst, snd), prove kron X1 Y1 * kron X2 Y2 = kron (X1 * X2) (Y1 * Y2) and trace (kron X Y) = trace X * trace Y. Hence trace (kron E E * kron A A) = (trace (E * A))^2 = ((1 + trace (P * A)) / 2)^2 using trace A = 1. Since Pᴴ = P and Aᴴ = A, trace (P * A) is self-conjugate, hence real, giving (3/4) * Re (trace (E * A)^2) = 3 * (1 + (trace (P * A)).re)^2 / 16. For the SWAP term, trace (sw * kron A A) = ∑_{i,j} A j i * A i j = ∑_{i,j} star (A i j) * A i j = ∑_{i,j} Complex.normSq (A i j) by Aᴴ = A, and trace (kron A A) = (trace A)^2 = 1. Combining both terms yields the exact identity.",
+      "dead": []
+    },
+    {
+      "id": "L-bar-37",
+      "program": "bar",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (A : PEqualBQP.Op n), 1 ≤ n → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun x => (-1 : ℂ) ^ PEqualBQP.weight x * t x; let P : PEqualBQP.Op n := Matrix.of (fun y x => t y * star (t x) + tz y * star (tz x)); Matrix.conjTranspose A = A → Matrix.trace A = 1 → 8 ≤ 3 * (1 + (Matrix.trace (P * A)).re) ^ 2 + 1 - ∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, Complex.normSq (A i j) → (∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, Complex.normSq (A i j)) ≤ 21 * max (Complex.normSq (∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, star (t i) * A i j * t j)) (Complex.normSq (∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, star (tz i) * A i j * tz j))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Sharp Cauchy–Schwarz 1/21 overlap lower bound: any trace-1 Hermitian operator A whose dual-copy acceptance score satisfies p(A) ≥ 1/2 (equivalently 8 ≤ 3(1 + u)^2 + 1 - F with u = Re Tr(P_* A) and F = ||A||_F^2) must satisfy max(|⟨t|A|t⟩|^2, |⟨tz|A|tz⟩|^2) ≥ ||A||_F^2 / 21. This constant is tight: at n ≥ 2, A = (2/3)|t⟩⟨t| + (2/3)|tz⟩⟨tz| + λ|e⟩⟨e| + μ|f⟩⟨f| with λ+μ = -1/3, λ^2+μ^2 = 76/9 achieves p(A) = 1/2 and F = 28/3 = 21·(4/9).",
+      "sketch": "Write a = ∑_{i,j} star (t i) * A i j * t j and b = ∑_{i,j} star (tz i) * A i j * tz j. By Aᴴ = A, both a and b are self-conjugate (hence real: a = a.re, b = b.re, normSq a = a.re^2, normSq b = b.re^2), and expanding P = |t⟩⟨t| + |tz⟩⟨tz| gives trace (P * A) = a + b, so u = a.re + b.re. From the hypothesis 7 + F ≤ 3(1 + u)^2 and the algebraic Cauchy–Schwarz identity (7 + F)(F + 7u^2) - 7F(1 + u)^2 = (F - 7u)^2 ≥ 0, obtain 7F(7 + F) ≤ 21F(1 + u)^2 ≤ 3(7 + F)(F + 7u^2). Since F ≥ 0 implies 7 + F > 0, cancel 7 + F to get 4F ≤ 21u^2. Finally u^2 = (a.re + b.re)^2 ≤ 4 max(a.re^2, b.re^2), so dividing by 4 yields F ≤ 21 * max(normSq a, normSq b).",
+      "dead": [],
+      "depends_on": [
+        "L-bar-36"
+      ]
+    },
+    {
+      "id": "L-bar-38",
+      "program": "bar",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (A : PEqualBQP.Op n) (R : ℕ), 1 ≤ n → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun x => (-1 : ℂ) ^ PEqualBQP.weight x * t x; let P : PEqualBQP.Op n := Matrix.of (fun y x => t y * star (t x) + tz y * star (tz x)); let vecA : PEqualBQP.Amp (n + n) := fun z => A (fun i => z (Fin.castAdd n i)) (fun j => z (Fin.natAdd n j)); Matrix.conjTranspose A = A → Matrix.trace A = 1 → PEqualBQP.StabRankLE vecA R → 8 ≤ 3 * (1 + (Matrix.trace (P * A)).re) ^ 2 + 1 - ∑ i : PEqualBQP.Bits n, ∑ j : PEqualBQP.Bits n, Complex.normSq (A i j) → ∃ v : PEqualBQP.Amp (n + n), PEqualBQP.StabRankLE v R ∧ 21 * ∑ z : PEqualBQP.Bits (n + n), Complex.normSq (v z - PEqualBQP.magicT (n + n) z) ≤ 20",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Geometry-free single-bit to constant-error stabilizer rank reduction: for every n ≥ 1, if a trace-1 Hermitian operator A has vectorized stabilizer rank StabRankLE (vec A) R (allowing arbitrary entangling stabilizers across row and column registers) and passes the single-bit dual-copy readout threshold p(A) ≥ 1/2, then there exists v : Amp (n + n) with StabRankLE v R and squared ℓ₂ error ||v - magicT (n + n)||_2^2 ≤ 20/21. Uses zero external tensor-geometry assumptions and plugs directly into any exponential approximate stabilizer rank lower bound.",
+      "sketch": "Apply L-bar-37 to obtain F ≤ 21 * max(|⟨t|A|t⟩|^2, |⟨tz|A|tz⟩|^2), where F = ∑_{i,j} normSq (A i j) = ||vecA||_2^2 > 0 (since trace A = 1 forces A ≠ 0). Notice ⟨s|A|s⟩ = ⟨s ⊗ star s | vecA⟩. Using i * star omega = omega and (-1) * (-1) = 1, the local Clifford unitary U_1 = I^{⊗n} ⊗ S^{⊗n} maps t ⊗ star t to t ⊗ t = magicT (n + n), while U_2 = Z^{⊗n} ⊗ (Z S)^{⊗n} maps tz ⊗ star tz to magicT (n + n). Pick U ∈ {U_1, U_2} corresponding to the larger overlap and set w = U.mulVec vecA. Appending the Clifford circuit for U preserves StabRankLE w R, unitarity preserves ||w||_2^2 = F, and |⟨magicT (n + n) | w⟩|^2 ≥ F / 21. Take the orthogonal projection v = (star ⟨magicT (n + n) | w⟩ / F) • w: scaling preserves StabRankLE v R, and ||v - magicT (n + n)||_2^2 = 1 - |⟨magicT (n + n) | w⟩|^2 / F ≤ 20 / 21.",
+      "dead": [],
+      "depends_on": [
+        "L-bar-34",
+        "L-bar-37"
+      ]
+    },
+    {
+      "id": "L-bar-39",
+      "program": "bar",
+      "level": "solid",
+      "kind": "refute",
+      "statement": "¬ (∃ n : ℕ, 2 ≤ n ∧ ∀ σ : PEqualBQP.Op (n + n), Matrix.conjTranspose σ = σ → Matrix.trace σ = 1 → PEqualBQP.StabRankLE (fun z : PEqualBQP.Bits ((n + n) + (n + n)) => σ (fun i => z (Fin.castAdd (n + n) i)) (fun j => z (Fin.natAdd (n + n) j))) 2 → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun x => (-1 : ℂ) ^ PEqualBQP.weight x * t x; let P : PEqualBQP.Op n := Matrix.of (fun y x => t y * star (t x) + tz y * star (tz x)); let E : PEqualBQP.Op n := ((1 : ℂ) / 2) • (1 + P); let fst : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.castAdd n i); let snd : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.natAdd n i); let sw : PEqualBQP.Op (n + n) := Matrix.of (fun y x => if fst y = snd x ∧ snd y = fst x then (1 : ℂ) else 0); let M : PEqualBQP.Op (n + n) := ((3 : ℂ) / 4) • Matrix.of (fun y x => E (fst y) (fst x) * E (snd y) (snd x)) + ((1 : ℂ) / 16) • (1 - sw); (¬ ∃ A B : PEqualBQP.Op n, ∀ y x, σ y x = A (fst y) (fst x) * B (snd y) (snd x)) → (Matrix.trace (M * σ)).re ≠ (3 : ℝ) / 4)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Sharp rank-2 correlated non-product counterexample for every n ≥ 2 (boundary refutation for L-bar-38): once the identical-product restriction A ⊗ A is dropped in favor of an arbitrary non-product trace-1 Hermitian joint operator σ on 2n qubits, even vectorized stabilizer rank 2 suffices to hit the exact ideal YES acceptance rate 3/4 for EVERY n ≥ 2 (ruling out the trivial n = 2 rank-1 product stabilizer ψ = (|01⟩+|10⟩)/√2). Demarcates the exact scope of Pillar B.",
+      "sketch": "For ANY fixed n ≥ 2, let a = |0^n⟩, b = |0^{n-1} 1⟩, ψ_- = (a ⊗ b - b ⊗ a)/√2, d = 2^{1-n}, s = 5 - (3/2)(1 + d)^2 > 0, and σ = (1 + s)|ψ_-⟩⟨ψ_-| - s|aa⟩⟨aa|. Then σᴴ = σ, trace σ = 1, vec(|aa⟩⟨aa|) and vec(|ψ_-⟩⟨ψ_-|) are stabilizer states (giving StabRankLE (vec σ) 2), and σ is non-product because σ_{(aa),(aa)} = -s ≠ 0 and σ_{(ab),(ba)} = -(1+s)/2 ≠ 0 while σ_{(aa),(ba)} = 0 (contradicting A_{a,b} B_{a,a} = 0 when A_{a,b} ≠ 0 and B_{a,a} ≠ 0; equivalently the 2×2 minor on {aa, ab, ba, bb} is nonzero). On span{a, b}, P_* compresses to d I_2, so Re Tr(M_n σ) = 3(1 + d)^2/16 + (1 + s)/8 = 3/4.",
+      "dead": [],
+      "depends_on": [
+        "L-bar-36"
+      ]
+    },
+    {
+      "id": "L-bar-40",
+      "program": "bar",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "∀ (n : ℕ) (x : PEqualBQP.Bits n), 1 ≤ n → let t := PEqualBQP.magicT n; let tz : PEqualBQP.Amp n := fun y => (-1 : ℂ) ^ PEqualBQP.weight y * t y; let P : PEqualBQP.Op n := Matrix.of (fun y z => t y * star (t z) + tz y * star (tz z)); let E : PEqualBQP.Op n := ((1 : ℂ) / 2) • (1 + P); let fst : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.castAdd n i); let snd : PEqualBQP.Bits (n + n) → PEqualBQP.Bits n := fun z i => z (Fin.natAdd n i); let kron : PEqualBQP.Op n → PEqualBQP.Op n → PEqualBQP.Op (n + n) := fun X Y => Matrix.of (fun y z => X (fst y) (fst z) * Y (snd y) (snd z)); let sw : PEqualBQP.Op (n + n) := Matrix.of (fun y z => if fst y = snd z ∧ snd y = fst z then (1 : ℂ) else 0); let M : PEqualBQP.Op (n + n) := ((3 : ℂ) / 4) • kron E E + ((1 : ℂ) / 16) • (1 - sw); let vx : PEqualBQP.Amp n := fun y => (-1 : ℂ) ^ (∑ i : Fin n, (x i).val * (y i).val) * t y; let Ax : PEqualBQP.Op n := Matrix.of (fun y z => vx y * star (vx z)); (Matrix.trace (M * kron Ax Ax)).re = if ∀ i j : Fin n, x i = x j then (3 : ℝ) / 4 else (3 : ℝ) / 16",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Exact ideal dual-copy acceptance gap on Z^x |t⟩: for every n ≥ 1 and input string x : Bits n, feeding two copies of the pure state v_x = Z^x |t⟩ into the single-bit readout effect M_n (implementable via the pairwise {H, T, CNOT} macro of L-bar-35) produces exact acceptance probability 3/4 when x is constant (all 0s or all 1s) and 3/16 otherwise. Cleanly separates the triviality of the underlying ALL-EQUAL promise/decision language (in P / AC⁰) from the exponential rank barrier forcing any faithful A ⊗ A surrogate to achieve constant-error magic-state approximation.",
+      "sketch": "Since v_x is a unit vector (normSq (v_x y) = 2^{-n} for every y : Bits n), A_x = |v_x⟩⟨v_x| is Hermitian with trace A_x = 1 and Frobenius norm squared ∑_{y,z} normSq (A_x y z) = (∑_y normSq (v_x y))^2 = 1. Thus the dual-copy acceptance polynomial reduces to 3(1 + u)^2 / 16 where u = (trace (P * A_x)).re = |⟨t | v_x⟩|^2 + |⟨tz | v_x⟩|^2. By Boolean character orthogonality on Bits n, ⟨t | v_x⟩ = 2^{-n} ∑_y (-1)^{x · y} = if x = 0 then 1 else 0, and ⟨tz | v_x⟩ = 2^{-n} ∑_y (-1)^{(x + 1) · y} = if x = (fun _ => 1) then 1 else 0. Since n ≥ 1, x = 0 and x = (fun _ => 1) are disjoint and their disjunction is equivalent to ∀ i j : Fin n, x i = x j. Constant strings yield u = 1 and score 3(1 + 1)^2 / 16 = 3/4; non-constant strings yield u = 0 and score 3(1 + 0)^2 / 16 = 3/16.",
+      "dead": [],
+      "depends_on": [
+        "L-bar-35"
+      ]
+    },
+    {
+      "id": "L-bar-41",
+      "program": "bar",
+      "level": "hard",
+      "kind": "refute",
+      "statement": "¬ (∀ G : Fin 3 → PEqualBQP.Bits 4, (∀ c : Fin 3 → Fin 2, (∀ j : Fin 4, ∑ i : Fin 3, c i * G i j = 0) → c = 0) → ∀ s : PEqualBQP.Bits 3, (Finset.univ.filter fun p : PEqualBQP.Bits 4 × PEqualBQP.Bits 4 => (fun i : Fin 3 => ∑ j : Fin 4, G i j * (p.1 j * p.2 j)) = s).card ≤ 2 * 2 ^ (2 * 4 - 3))",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": false,
+      "context": "[Pillar B: Single-Bit 1/21 Readout Barrier] Sharp code-choice counterexample for Bell singlet-syndrome sectors (refuting the naive claim that arbitrary full-rank binary parity-check matrices suffice for Labib–Russo's partial-swap sector cap |S_s| ≤ 2 · 2^{2k-r}): at k = 4, r = 3, the full-rank matrix G = [3, 5, 9] (rows 0011, 0101, 1001 LSB-first) produces syndrome-0 sector size 82 > 64 = 2 · 2^{2·4-3}. Documents a concrete falsification gate separating arbitrary full-rank codes from properly chosen random/balanced codes.",
+      "sketch": "Instantiate G 0 = ![1, 1, 0, 0], G 1 = ![1, 0, 1, 0], G 2 = ![1, 0, 0, 1] (corresponding to row masks 3, 5, 9 LSB-first) and s = 0. Linear independence over Fin 2 is immediate: evaluating ∑ i, c i * G i j = 0 at j = 1, 2, 3 gives c 0 = 0, c 1 = 0, c 2 = 0, so c = 0. For s = 0, the syndrome condition (G (x * y)) = 0 says x_0 y_0 + x_i y_i = 0 in Fin 2 for i = 1, 2, 3, i.e., all four products x_j y_j ∈ Fin 2 coincide. When all four products equal 0, each pair (x_j, y_j) has 3 choices ((0,0), (0,1), (1,0)), giving 3^4 = 81 labels; when all four equal 1, each pair must be (1,1), giving 1^4 = 1 label. These two disjoint families yield |S_0| = 81 + 1 = 82 > 64 = 2 * 2 ^ (2 * 4 - 3) (full sector distribution: [82, 30, 30, 18, 30, 18, 18, 30]).",
+      "dead": []
+    },
+    {
+      "id": "L-end-42",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "(∀ c d : ℕ, ∃ t : ℕ, ¬ PEqualBQP.StabRankLE (PEqualBQP.magicT t) (t + c * (t + 1) ^ d)) → ¬ ∃ (k : ℕ → ℕ) (tail : ℕ → PEqualBQP.UniformLanguages.Word), PEqualBQP.UniformLanguages.PolyTransduces (fun t => List.replicate t true) (fun t => PEqualBQP.UniformLanguages.field (k t) ++ tail t) ∧ ∀ t, PEqualBQP.StabRankLE (PEqualBQP.magicT t) (k t)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] Explicit-printing obstruction (¬ H_38) against L-end-38's Bravyi–Gosset premise: any super-polynomial exact stabilizer rank lower bound on magicT t refutes the existence of a polynomial-time TM0 transducer that outputs a word beginning with field (k t) certifying StabRankLE (magicT t) (k t). Thus explicit term-printing cannot drive the P = BQP equality track under Dec 2026 exponential exact rank lower bounds.",
+      "sketch": "Assume toward a contradiction that a TM0 machine M : Machine s runs in time c * (t + 1) ^ d on input List.replicate t true and outputs field (k t) ++ tail t with StabRankLE (magicT t) (k t) for every t. Choose t from the hypothesis so that ¬ StabRankLE (magicT t) (t + c * (t + 1) ^ d). By the TM0 tape-advance bound (as in L_end_7.SizeBd.output_bound), (field (k t) ++ tail t).length ≤ t + c * (t + 1) ^ d, hence k t < t + c * (t + 1) ^ d. Pad the Fin (k t) linear combination witnessing StabRankLE (magicT t) (k t) with zero coefficients on the stabilizer state ket0 t = ([] : Circuit t).out to obtain StabRankLE (magicT t) (t + c * (t + 1) ^ d), contradicting the choice of t.",
+      "dead": []
+    },
+    {
+      "id": "L-end-43",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "∃ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.QGate n, PEqualBQP.UniformLanguages.Uniform F PEqualBQP.UniformLanguages.QGate.code ∧ PEqualBQP.UniformLanguages.PolySize F ∧ (∀ n, ∀ g ∈ (F n).gates, (∃ q, g = PEqualBQP.UniformLanguages.QGate.H q ∨ g = PEqualBQP.UniformLanguages.QGate.T q) ∨ (∃ c t, g = PEqualBQP.UniformLanguages.QGate.CNOT c t)) ∧ (∀ n, 1 ≤ n → ∃ (h : n ≤ (F n).ancillas) (pref suf : List (PEqualBQP.UniformLanguages.QGate (n + (F n).ancillas))), (F n).gates = pref ++ suf ∧ ∀ (x : PEqualBQP.UniformLanguages.Word) (hx : x.length = n) (y : PEqualBQP.Bits (n + (F n).ancillas)), PEqualBQP.UniformLanguages.runQ pref (PEqualBQP.ket (hx ▸ PEqualBQP.UniformLanguages.initial x (F n).ancillas)) y = if ∀ i : Fin n, y ⟨i.val, Nat.lt_of_lt_of_le i.isLt (Nat.le_add_right n _)⟩ = (hx ▸ PEqualBQP.UniformLanguages.initial x (F n).ancillas) ⟨i.val, Nat.lt_of_lt_of_le i.isLt (Nat.le_add_right n _)⟩ then PEqualBQP.magicT n (fun j => y ⟨n + j.val, Nat.add_lt_add_left (Nat.lt_of_lt_of_le j.isLt h) n⟩) else 0) ∧ (∀ x, PEqualBQP.UniformLanguages.acceptance F x = 0) ∧ (∅ : Set PEqualBQP.UniformLanguages.Word) ∈ PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] High-rank intermediate state vs. trivial total language: constructs a uniform polynomial-size {H, T, CNOT} family F (using only H and T) that prepares the n-qubit magic state magicT n on ancillas [n, 2n) after a prefix of its gate list, yet uncomputes it cleanly so acceptance F x = 0 for every word x (deciding ∅ ∈ P with full 2/3 vs. 1/3 gap). Separates intermediate stabilizer rank from decision complexity.",
+      "sketch": "Define F 0 with ancillas = 1, output = 0, gates = [], and for n ≥ 1 set ancillas = n, output = ⟨n, _⟩, pref = (finRange n).map (H (n + ·)) ++ (finRange n).map (T (n + ·)), and suf applying T^7 then H on each ancilla n + j (for j : Fin n). Since H and T on distinct wires commute, T^7 * T = diag(1, ω^8) = I, and H^2 = I, runQ (pref ++ suf) is the identity, so acceptance F x = probOne output (ket (initial x _)) = 0 for all x. On the prefix pref, each ancilla evolves |0⟩ ↦ (|0⟩ + ω|1⟩)/√2, producing tensor product magicT n on wires [n, 2n) while keeping input wires [0, n) unchanged. Uniformity holds because the O(n)-gate unary-encoded description of length O(n^2) is emitted by a polynomial-time TM0 counter machine; PolySize holds with n + n + 10n ≤ 12(n+1); ∅ ∈ P via the constant-false 2-state TM0 (write false, halt).",
+      "dead": []
+    },
+    {
+      "id": "L-end-44",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "let Q:=PEqualBQP.UniformLanguages.QGate;let qc:=@PEqualBQP.UniformLanguages.QGate.code;let W:=PEqualBQP.UniformLanguages.Word;let fd:=PEqualBQP.UniformLanguages.field;let PT(ι:Type)(a b:ι→W):=PEqualBQP.UniformLanguages.PolyTransduces a b;let Pg:=PEqualBQP.UniformLanguages.Program Q;let Un:=fun F=>PEqualBQP.UniformLanguages.Uniform F qc;let ac:=PEqualBQP.UniformLanguages.acceptance;(∀(p:ℝ)(m:ℕ),|(m:ℝ)/12-p|<1/12→((2:ℝ)/3≤p→6≤m)∧(p≤(1:ℝ)/3→m<6))∧((∀ F:∀ n,Pg n,Un F→PT W id (fun x=>fd x.length++x++(F x.length).code qc))→(∀(ι:Type)(a b:ι→W)(m:ι→ℕ),PT ι a b→PT ι b (fun i=>fd (m i))→PT ι a (fun i=>fd (m i)))→(∀(ι:Type)(a:ι→W)(m:ι→ℕ),PT ι a (fun i=>fd (m i))→PT ι a (fun i=>[decide (6≤m i)]))→(∀(ι:Type)(x:ι→W)(C:∀ i,Pg (x i).length),∃ m:ι→ℕ,PT ι (fun i=>fd (x i).length++x i++(C i).code qc) (fun i=>fd (m i))∧∀ i,|(m i:ℝ)/12-PEqualBQP.UniformLanguages.probOne (C i).output (PEqualBQP.UniformLanguages.runQ (C i).gates (PEqualBQP.ket (PEqualBQP.UniformLanguages.initial (x i) (C i).ancillas)))|<1/12)→∀ F:∀ n,Pg n,Un F→(∀ x,ac F x≤(1:ℝ)/3∨(2:ℝ)/3≤ac F x)→({x|(2:ℝ)/3≤ac F x}:PEqualBQP.UniformLanguages.DecisionLanguage)∈PEqualBQP.UniformLanguages.P)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] Universal 1/12-estimator threshold step (R_end_8_1 forward bridge): proves the exact rounding separation |(m : ℝ) / 12 - p| < 1 / 12 ⇒ (2/3 ≤ p → 6 ≤ m) ∧ (p ≤ 1/3 → m < 6), and lifts it via the R_end_8_1 TM0 pairing, composition, and threshold lemmas to show any universal PolyTransduces 1/12-estimator places every 2/3-vs-1/3 gapped uniform QGate family (even without PolySize) in P.",
+      "sketch": "For the arithmetic claim, rw [abs_lt] gives p - 1/12 < m/12 < p + 1/12. When 2/3 ≤ p, 7 < m by linarith and exact_mod_cast, so 6 ≤ m; when p ≤ 1/3, m < 5, so m < 6. For the lift, instantiate hEstimate on ι := Word, x := id, C := fun w => F w.length, compose with hPair F hFu via hCompose, apply hThreshold to obtain PolyTransduces id (fun w => [decide (6 ≤ m w)]), and match membership in {x | 2/3 ≤ acceptance F x} against 6 ≤ m x using the gap hypothesis and the arithmetic claim.",
+      "dead": []
+    },
+    {
+      "id": "L-end-45",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "∀ (p : ℝ) (b : Fin 12 → Bool), 0 ≤ p → p ≤ 1 → (∀ j : Fin 12, (((j.val : ℝ) + 1 / 2) / 12 + 1 / 48 ≤ p → b j = true) ∧ (p ≤ ((j.val : ℝ) + 1 / 2) / 12 - 1 / 48 → b j = false)) → let m := (Finset.univ.filter (fun j : Fin 12 => b j = true)).card; |(m : ℝ) / 12 - p| ≤ 1 / 16 ∧ |(m : ℝ) / 12 - p| < 1 / 12",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] 12-bucket promise-decider to 1/12-estimator converse: quantifies the reverse half of the equivalence between R_end_8_1.hEstimate and universal promise-BQP decision. Given p ∈ [0, 1] and 12 threshold bits b : Fin 12 → Bool separated by gray zones of half-width 1/48 around (j + 1/2)/12, the YES count m satisfies |m/12 - p| ≤ 1/16 < 1/12 (at most one gray zone is hit).",
+      "sketch": "Observe the 12 open gray zones ((4j+1)/48, (4j+3)/48) for j : Fin 12 are pairwise disjoint (spacing 4/48 > width 2/48). Split on whether p lies in some gray zone k or between consecutive gray zones (including [0, 1/48] and [47/48, 1]). If p ∈ [(4k-1)/48, (4k+1)/48], then b j = true for all j < k and b j = false for all j ≥ k, so m = k and |4k/48 - p| ≤ 1/48 ≤ 1/16. If p ∈ ((4k+1)/48, (4k+3)/48), then b j = true for all j < k and b j = false for all j > k, so m ∈ {k, k+1}; in either case |m/12 - p| < 3/48 = 1/16 < 1/12. Cleanly provable by norm_num / linarith and Finset cardinality bounds on Fin 12 (or fin_cases after letting k be the unique index).",
+      "dead": [],
+      "depends_on": [
+        "L-end-44"
+      ]
+    },
+    {
+      "id": "L-end-46",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let B:=PEqualBQP.Bits;let Q:=PEqualBQP.UniformLanguages.QGate;let qr(w:ℕ)(m:Q w→Type):=@PEqualBQP.UniformLanguages.QGate.rec w m;let qH{w}:=@PEqualBQP.UniformLanguages.QGate.H w;let qT{w}:=@PEqualBQP.UniformLanguages.QGate.T w;let qC{w}:=@PEqualBQP.UniformLanguages.QGate.CNOT w;let u{w}(f:B w)(q:Fin w)(v:Fin 2):=Function.update f q v;let sb{w}(q:Fin w):B w:=fun i=>if i=q then 1 else 0;let cg{w}(g:Q w)(p:ℤ×B w×B w):ℤ×B w×B w:=let s:=p.1;let a:=p.2.1;let z:=p.2.2;qr w (fun _=>ℤ×B w×B w) (fun _=>p) (fun q=>(if a q=1∧z q=1 then -s else s,u a q (z q),u z q (a q))) (fun _=>p) (fun c t=>if c=t then p else (if a c=1∧z t=1∧a t=z c then -s else s,u a t (a t+a c),u z c (z c+z t))) g;let pg{w}(gs:List (Q w)):List (Q w)×List (ℤ×B w×B w):=gs.foldl (fun st g=>qr w (fun _=>List (Q w)×List (ℤ×B w×B w)) (fun _=>(st.1++[g],st.2)) (fun _=>(st.1++[g],st.2)) (fun q=>(st.1,st.1.foldr cg (1,0,sb q)::st.2)) (fun _ _=>(st.1++[g],st.2)) g) ([],[]);let sy{w}(p v:B w×B w):Fin 2:=∑ q:Fin w,(p.1 q*v.2 q+p.2 q*v.1 q);let S:=@AddSubgroup.closure;let isT{w}(g:Q w):=qr w (fun _=>Bool) (fun _=>false) (fun _=>false) (fun _=>true) (fun _ _=>false) g;∀(w:ℕ)(gs:List (Q w))(out:Fin w),(∀ g∈gs,(∃ q,g=qH q∨g=qT q)∨(∃ c t,g=qC c t))→let p:=pg gs;let rs:=p.2;let qp:=p.1.foldr cg (1,0,sb out);let m:=rs.length+1;let qi:Fin m:=⟨rs.length,Nat.lt_succ_self _⟩;let ax j:=if h:j.val<rs.length then (rs[j.val]).2 else qp.2;let Li:=List.ofFn (fun j:Fin rs.length=>(⟨j.val,Nat.lt_succ_of_lt j.isLt⟩:Fin m));let V:=S (Set.range ax);let R:Set (B w×B w):={v|v∈V∧∀ t∈V,sy v t=0};let xS l:=S {a|∃ g∈l,(ax g).1=a};let bX:=(Finset.range (Li.length+1)).sup fun k=>Nat.log 2 (Nat.card ↥(xS (qi::Li.take k)⊓xS (Li.drop k)));rs.length=gs.countP isT∧(∃ r:ℕ,Nat.card V=4^r*Nat.card R∧r≤rs.length)∧bX≤rs.length",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] O(log n) T-gates imply logarithmic (r, bX): bridges L-end-32 into the C2 bounded-(r, bX) framework using the exact QGate.rec pushGates definition. For any {H, T, CNOT} gate list gs and output wire out, the pushed rotation count equals gs.countP isT, the symplectic half-rank satisfies r ≤ rots.length with Nat.card V = 4^r * Nat.card R, and the intrinsic X-cutwidth satisfies bX ≤ rots.length.",
+      "sketch": "First prove rots.length = gs.countP isT by induction on gs generalizing the foldl accumulator (only QGate.T prepends to st.2). Next, V is the AddSubgroup of the elementary abelian 2-group B w × B w generated by m = rots.length + 1 axes, so dim_𝔽₂ V ≤ rots.length + 1. Since sy is an alternating 𝔽₂-bilinear form (sy u u = 0 in Fin 2), the symplectic radical R has even codimension 2r in V, giving Nat.card V = 4^r * Nat.card R with 2r ≤ rots.length + 1, hence r ≤ rots.length (check rots.length = 0 giving r = 0 directly, and rots.length ≥ 1 giving 2r ≤ rots.length + 1 ≤ 2 * rots.length). Finally, for each cut k ≤ rots.length, dim_𝔽₂ (xS (qi :: Li.take k) ⊓ xS (Li.drop k)) ≤ min (k + 1) (rots.length - k) ≤ rots.length (at k = 0, Li.drop 0 has length rots.length; at k ≥ 1, rots.length - k < rots.length), so bX ≤ rots.length.",
+      "dead": []
+    },
+    {
+      "id": "L-end-47",
+      "program": "end",
+      "level": "solid",
+      "kind": "prove",
+      "statement": "let B:=PEqualBQP.Bits;let Q:=PEqualBQP.UniformLanguages.QGate;let qr(w:ℕ)(m:Q w→Type):=@PEqualBQP.UniformLanguages.QGate.rec w m;let u{w}(f:B w)(q:Fin w)(v:Fin 2):=Function.update f q v;let sb{w}(q:Fin w):B w:=fun i=>if i=q then 1 else 0;let cg{w}(g:Q w)(p:ℤ×B w×B w):ℤ×B w×B w:=let s:=p.1;let a:=p.2.1;let z:=p.2.2;qr w (fun _=>ℤ×B w×B w) (fun _=>p) (fun q=>(if a q=1∧z q=1 then -s else s,u a q (z q),u z q (a q))) (fun _=>p) (fun c t=>if c=t then p else (if a c=1∧z t=1∧a t=z c then -s else s,u a t (a t+a c),u z c (z c+z t))) g;let pg{w}(gs:List (Q w)):List (Q w)×List (ℤ×B w×B w):=gs.foldl (fun st g=>qr w (fun _=>List (Q w)×List (ℤ×B w×B w)) (fun _=>(st.1++[g],st.2)) (fun _=>(st.1++[g],st.2)) (fun q=>(st.1,st.1.foldr cg (1,0,sb q)::st.2)) (fun _ _=>(st.1++[g],st.2)) g) ([],[]);let sy{w}(p v:B w×B w):Fin 2:=∑ q:Fin w,(p.1 q*v.2 q+p.2 q*v.1 q);let S:=@AddSubgroup.closure;let isT{w}(g:Q w):=qr w (fun _=>Bool) (fun _=>false) (fun _=>false) (fun _=>true) (fun _ _=>false) g;let f3 m (x:B (3*m)):=decide ((∑ j:Fin m,∏ k:Fin 3,(x ⟨3*j.1+k.1,Nat.lt_of_lt_of_le (Nat.add_lt_add_left k.2 _) (Nat.mul_succ 3 j.1▸Nat.mul_le_mul_left 3 j.2)⟩).1)%2=1);∀ m:ℕ,let w:=3*m+1;let wk:Fin w:=⟨3*m,Nat.lt_succ_self _⟩;∃ gs:List (Q w),(∀ g∈gs,(∃ q,g=.H q∨g=.T q)∨(∃ c t,g=.CNOT c t))∧gs.countP isT=48*m∧gs.length=64*m∧(∀ inp:B (3*m),PEqualBQP.UniformLanguages.probOne wk (PEqualBQP.UniformLanguages.runQ gs (PEqualBQP.ket fun i=>if h:i.val<3*m then inp ⟨i.val,h⟩ else 0))=if f3 m inp then 1 else 0)∧(let p:=pg gs;let rs:=p.2;let n:=rs.length;let qi:Fin (n+1):=⟨n,Nat.lt_succ_self _⟩;let ax(j:Fin (n+1)):=if h:j.val<n then (rs[j.val]).2 else (p.1.foldr cg (1,0,sb wk)).2;let Li:=(List.finRange n).map (Fin.castSucc (n:=n));let V:=S (Set.range ax);let R:Set (B w×B w):={v|v∈V∧∀ t∈V,sy v t=0};let xS l:=S {a|∃ g∈l,(ax g).1=a};let bX:=(Finset.range (n+1)).sup fun k=>Nat.log 2 (Nat.card ↥(xS (qi::Li.take k)⊓xS (Li.drop k)));(∀ j,∀ i,i≠wk→(ax j).1 i=0)∧(∃ r:ℕ,Nat.card V=4^r*Nat.card R∧r≤1)∧bX≤1)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] Per-m {H, T, CNOT} circuit for f_m with exact T-count 48*m, length 64*m, and constant (r, bX) ≤ 1: uses the nested commutator G(A, B) = [H] ++ (A ++ T^7 ++ B ++ T)^2 ++ [H] on the single work qubit wk (no S/Sdg/Tdg primitives and no T^8 padding) to compute f_m exactly while keeping every pushed Pauli X-support on wk alone. Demonstrates per-m linear T-count with constant (r, bX) (a separate Uniform TM0 generator is not asserted here).",
+      "sketch": "For each 3-bit block j < m on wires (3j, 3j+1, 3j+2) and work qubit wk = 3m, define the 64-gate {H, T, CNOT} block B_j = G(G([CNOT (3j) wk], [CNOT (3j+1) wk]), [CNOT (3j+2) wk]) where G(A, B) = [H wk] ++ mid ++ mid ++ [H wk] and mid = A ++ replicate 7 (T wk) ++ B ++ [T wk] (6 T + 6 Tdg expanded to 48 T gates and 64 total gates per block, since T^7 = Tdg). Concatenating B_0, ..., B_{m-1} gives exact gs.countP isT = 48*m and gs.length = 64*m, acts as X_wk^{f3 m inp} up to input-dependent phase on every basis state, achieves exact probOne wk = f3 m inp on zero-work inputs, and conjugates every pushed Pauli axis purely on wk so a i = 0 for i ≠ wk, yielding r ≤ 1 and bX ≤ 1.",
+      "dead": []
+    },
+    {
+      "id": "L-end-48",
+      "program": "end",
+      "level": "hard",
+      "kind": "prove",
+      "statement": "let B:=PEqualBQP.Bits;let Q:=PEqualBQP.UniformLanguages.QGate;let qr(w:ℕ)(m:Q w→Type):=@PEqualBQP.UniformLanguages.QGate.rec w m;let u{w}(f:B w)(q:Fin w)(v:Fin 2):=Function.update f q v;let sb{w}(q:Fin w):B w:=fun i=>if i=q then 1 else 0;let cg{w}(g:Q w)(p:ℤ×B w×B w):ℤ×B w×B w:=let s:=p.1;let a:=p.2.1;let z:=p.2.2;qr w (fun _=>ℤ×B w×B w) (fun _=>p) (fun q=>(if a q=1∧z q=1 then -s else s,u a q (z q),u z q (a q))) (fun _=>p) (fun c t=>if c=t then p else (if a c=1∧z t=1∧a t=z c then -s else s,u a t (a t+a c),u z c (z c+z t))) g;let pg{w}(gs:List (Q w)):List (Q w)×List (ℤ×B w×B w):=gs.foldl (fun st g=>qr w (fun _=>List (Q w)×List (ℤ×B w×B w)) (fun _=>(st.1++[g],st.2)) (fun _=>(st.1++[g],st.2)) (fun q=>(st.1,st.1.foldr cg (1,0,sb q)::st.2)) (fun _ _=>(st.1++[g],st.2)) g) ([],[]);let sy{w}(p v:B w×B w):Fin 2:=∑ q:Fin w,(p.1 q*v.2 q+p.2 q*v.1 q);let S:=@AddSubgroup.closure;∀(c1 d1 c2 d2:ℕ)(L:Language Bool),(∃ F:∀ n,PEqualBQP.UniformLanguages.Program Q n,PEqualBQP.UniformLanguages.Uniform F (@PEqualBQP.UniformLanguages.QGate.code)∧PEqualBQP.UniformLanguages.PolySize F∧(∀ n,let C:=F n;let w:=n+C.ancillas;(∀ g∈C.gates,(∃ q,g=.H q)∨(∃ q,g=.T q)∨(∃ c' t',g=.CNOT c' t'))∧let p:=pg C.gates;let rs:=p.2;let qP:=p.1.foldr cg (1,0,sb C.output);let m:=rs.length+1;let qi:Fin m:=⟨rs.length,Nat.lt_succ_self _⟩;let ax(j:Fin m):=if h:j.val<rs.length then (rs[j.val]).2 else qP.2;let Li:=List.ofFn (fun j:Fin rs.length=>(⟨j.val,Nat.lt_succ_of_lt j.isLt⟩:Fin m));let V:=S {v|∃ j:Fin m,ax j=v};let R:Set (B w×B w):={v|v∈V∧∀ t∈V,sy v t=0};let xS l:=S {a|∃ g∈l,(ax g).1=a};let bX:=(Finset.range (Li.length+1)).sup fun k=>Nat.log 2 (Nat.card ↥(xS (qi::Li.take k)⊓xS (Li.drop k)));(∃ r:ℕ,Nat.card V=4^r*Nat.card R∧r≤c1*Nat.log 2 (n+1)+d1)∧bX≤c2*Nat.log 2 (n+1)+d2)∧∀ x,(x∈L→(2:ℝ)/3≤PEqualBQP.UniformLanguages.acceptance F x)∧(x∉L→PEqualBQP.UniformLanguages.acceptance F x≤(1:ℝ)/3))→L∈PEqualBQP.UniformLanguages.P",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] Bounded (r, bX) = O(log n) {H, T, CNOT} collapse to P: compact canonical catalog version of the verified C2 theorem (L_v2_bounded_rb_in_p). Uses a wider circuit promise than L-end-32 (via L-end-46; L-end-47 gives per-m f_m examples without proving Uniform): any decision language accepted with 2/3 vs. 1/3 gap by a uniform polynomial-size {H, T, CNOT} family whose pushed Pauli subgroup has symplectic half-rank r ≤ c1 * log2(n+1) + d1 and intrinsic X-cutwidth bX ≤ c2 * log2(n+1) + d2 lies in P. Strictly restricted to the promised logarithmic (r, bX) circuit class, not general BQP.",
+      "sketch": "Definitionally equivalent to the already verified L_v2_bounded_rb_in_P proof: push all Clifford gates (H, CNOT) to the front via QGate.rec pushGates to express acceptance as a diagonalized product of m = rs.length + 1 Pauli π/8 rotations and the final Z readout axis. Construct a symplectic splitter (C1a) factoring the pushed Pauli subgroup V (|V| = 4^r * |R|) into a central radical R and r hyperbolic pairs, yielding a 4^r-term sum over reduced Walsh/Fourier evaluations. Evaluate each term via dynamic programming over the X-cut ordering Li (C1b) with table size 2^{bX} per cut; since r, bX = O(log n), total DP state and bit-precision arithmetic stay polynomial in n and compile to a single clocked TM0 decider.",
+      "dead": [],
+      "depends_on": [
+        "L-end-46",
+        "L-end-47"
+      ]
+    },
+    {
+      "id": "L-end-49",
+      "program": "end",
+      "level": "warmup",
+      "kind": "prove",
+      "statement": "PEqualBQP.UniformLanguages.P ⊆ PEqualBQP.UniformLanguages.BQP → PEqualBQP.UniformLanguages.P ⊆ PEqualBQP.UniformLanguages.UniformNand → PEqualBQP.UniformLanguages.UniformNand ⊆ PEqualBQP.UniformLanguages.P → (PEqualBQP.UniformLanguages.BQP ⊆ PEqualBQP.UniformLanguages.P ↔ PEqualBQP.UniformLanguages.BQP = PEqualBQP.UniformLanguages.P) ∧ PEqualBQP.UniformLanguages.UniformNand = PEqualBQP.UniformLanguages.P ∧ ((∃ L ∈ PEqualBQP.UniformLanguages.BQP, ∀ F : ∀ n, PEqualBQP.UniformLanguages.Program PEqualBQP.UniformLanguages.Nand n, PEqualBQP.UniformLanguages.PolySize F → ∃ x, ¬ (x ∈ L ↔ PEqualBQP.UniformLanguages.answer F x = 1)) → ¬ (PEqualBQP.UniformLanguages.BQP ⊆ PEqualBQP.UniformLanguages.P) ∧ PEqualBQP.UniformLanguages.P ≠ PEqualBQP.UniformLanguages.BQP)",
+      "imports": [
+        "PEqualBQP.Defs"
+      ],
+      "reductions": true,
+      "context": "[Pillar D: Endgame Quantifier & Barrier Gaps] Elementary set-level quantifier map connecting the three endgame targets (L-end-8, L-end-2, L-end-3): given L-end-1 (P ⊆ BQP), L-end-7 (P ⊆ UniformNand), and L-end-9 (UniformNand ⊆ P), shows directly that BQP ⊆ P is equivalent to BQP = P and is refuted by any language in BQP outside non-uniform PolySize NAND (highlighting that R_end_3_1 asks for a non-uniform PolySize lower bound beyond uniform TM0 separation).",
+      "sketch": "Set-theoretic consequence of P ⊆ BQP, P ⊆ UniformNand, and UniformNand ⊆ P: the first equivalence is Set.Subset.antisymm_iff; for the second implication, if BQP ⊆ P and L ∈ BQP then L ∈ P ⊆ UniformNand gives a uniform PolySize NAND family deciding L, contradicting the non-uniform PolySize NAND lower bound hypothesis.",
+      "dead": []
     }
   ]
 }
